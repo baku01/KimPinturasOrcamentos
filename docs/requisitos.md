@@ -3,13 +3,18 @@
 Aplicação web de orçamentos de pintura por região. Site estático em React,
 publicado no GitHub Pages, sem backend próprio.
 
+## Prioridade
+
+Simplicidade. O essencial é formar um orçamento com custos consistentes. Na dúvida
+entre completo e simples, escolher o simples.
+
 ## Requisitos
 
 | ID | Requisito | Critério de aceite |
 |---|---|---|
 | R1 | Site estático no GitHub Pages | Build gera só arquivos estáticos; funciona sob o subcaminho `/<repositório>/`; recarregar qualquer tela não dá 404 |
 | R2 | Nenhum dado salvo no site | Orçamentos, clientes e configurações ficam só no navegador do usuário; sem analytics, telemetria ou backend; os destinos de rede são uma lista explícita e verificada por teste |
-| R3 | Composição de custos de pintura | Cálculo cobre área com descontos de vãos, rendimento por demão, perdas, embalagens inteiras, materiais, mão de obra, encargos, custos indiretos, impostos e lucro/BDI; fórmulas documentadas com fonte e cobertas por testes com valores conferidos à mão |
+| R3 | Custos simples e consistentes | Total = materiais + mão de obra + extras (andaime, deslocamento), mais três percentuais editáveis: despesas, imposto e lucro; materiais calculados por área, demãos, rendimento, perda e embalagens inteiras; valores padrão com fonte; a mesma entrada gera sempre o mesmo total na tela, no PDF e no orçamento salvo; preço ausente aparece como pendente, nunca como zero; fórmulas cobertas por testes com valores conferidos à mão |
 | R4 | Orçamento por região | Localização por GPS (com permissão) ou por CEP/cidade digitados; negar o GPS não bloqueia o uso |
 | R5 | Lojas da região | Lista lojas de tinta e material de construção próximas, com distância e site quando a fonte informar; ausência de site é mostrada como tal, nunca inventada |
 | R6 | Preços com procedência | Todo preço exibe origem (loja/URL, tabela de referência, IA ou digitado) e data; nenhum preço de exemplo é apresentado como real; o usuário pode editar qualquer preço |
