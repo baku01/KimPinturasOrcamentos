@@ -23,9 +23,9 @@ import {
   textoDoTotal,
   trocarEndereco,
 } from './comum';
+import type { OrigemDaPosicao } from './Localizar';
 import { Ambientes } from './orcamento/Ambientes';
 import { ClienteRegiao } from './orcamento/ClienteRegiao';
-import type { OrigemDaPosicao } from './orcamento/ClienteRegiao';
 import { Custos } from './orcamento/Custos';
 import { Ia } from './orcamento/Ia';
 import { Lojas } from './orcamento/Lojas';
@@ -172,7 +172,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
       <ClienteRegiao o={o} mudar={mudar} aoLocalizar={(de, origem) => setPosicao({ de, origem })} />
       <Ambientes o={o} mudar={mudar} />
       <Servicos o={o} r={r} mudar={mudar} />
-      <Custos o={o} r={r} mudar={mudar} />
+      <Custos o={o} r={r} mudar={mudar} semRascunho={semRascunho} />
       <Lojas o={o} lojas={lojas} origem={origemDaPosicao} aoAchar={(novas) => setAchadas({ de: coords, lojas: novas })} />
       <Ia o={o} lojas={lojas ?? []} mudar={mudar} />
       <Resumo o={o} r={r} mudar={mudar} />

@@ -1,4 +1,11 @@
 // Regras das telas sem React: o que entra, o que sai e o que precisa de confirmação.
+import type { Config } from '../../armazenamento';
+import {
+  aplicarDeslocamento,
+  custoDiario,
+  estimarKmIdaVolta,
+  sugerirDias,
+} from '../../deslocamento';
 import {
   CATALOGO,
   aplicarRegiao,
@@ -8,6 +15,8 @@ import {
 } from '../../padroes';
 import type {
   Ambiente,
+  Deslocamento,
+  Extra,
   Insumo,
   Medidas,
   Orcamento,
@@ -15,7 +24,7 @@ import type {
   Resultado,
   Superficie,
 } from '../../tipos';
-import { NOME_SUPERFICIE, numero } from '../comum';
+import { NOME_SUPERFICIE, dinheiro, numero } from '../comum';
 
 export const TODOS = 'todos';
 export type Onde = 'paredes' | 'teto';
@@ -268,4 +277,111 @@ const emOrdem = (valor: unknown) =>
 export function rascunhoTemConteudo(o: Orcamento, branco: Orcamento): boolean {
   const conteudo = (x: Orcamento) => emOrdem({ ...x, id: '', criadoEm: '', atualizadoEm: '' });
   return conteudo(o) !== conteudo(branco);
+}
+
+// --- Deslocamento -------------------------------------------------------------------------
+
+type Viagem = Pick<Config, 'base' | 'veiculo'>;
+
+const SEM_DADOS: Deslocamento = {
+  kmIdaVolta: Number.NaN,
+  kmEstimado: false,
+  consumoKmPorL: Number.NaN,
+  precoLitro: Number.NaN,
+  outrosPorDia: Number.NaN,
+};
+
+export const acharDeslocamento = (o: Orcamento): Extra | undefined =>
+  o.extras.find((x) => x.catalogoId === 'deslocamento' || x.deslocamento !== undefined);
+
+export const dadosDaViagem = (x: Extra | undefined): Deslocamento => x?.deslocamento ?? SEM_DADOS;
+
+/** Valor por dia posto pela pessoa, e não o que a conta daria. */
+export function custoDigitado(x: Extra | undefined): boolean {
+  return x !== undefined && x.preco.centavos !== null && x.preco.centavos !== custoDiario(dadosDaViagem(x));
+}
+
+export function kmEstimadoPara(o: Orcamento, base: Config['base']): number | null {
+  return base?.coords && o.regiao?.coords ? estimarKmIdaVolta(base.coords, o.regiao.coords) : null;
+}
+
+function comPreco(o: Orcamento, preco: Preco): Orcamento {
+  const id = acharDeslocamento(o)?.id;
+  return { ...o, extras: o.extras.map((x) => (x.id === id ? { ...x, preco } : x)) };
+}
+
+/** Um campo digitado no bloco. O custo por dia informado à mão não é refeito pela conta. */
+export function editarDeslocamento(
+  o: Orcamento,
+  parte: { km?: number; dias?: number; centavos?: number | null },
+  hoje: string,
+): Orcamento {
+  const antes = acharDeslocamento(o);
+  const dados = dadosDaViagem(antes);
+  const d = parte.km === undefined ? dados : { ...dados, kmIdaVolta: parte.km, kmEstimado: false };
+  const novo = aplicarDeslocamento(o, d, parte.dias ?? antes?.quantidade ?? 0, hoje);
+  if (parte.centavos !== undefined) {
+    return comPreco(
+      novo,
+      parte.centavos === null
+        ? { centavos: null, origem: null }
+        : { centavos: parte.centavos, origem: { tipo: 'digitado', data: hoje } },
+    );
+  }
+  return antes && custoDigitado(antes) ? comPreco(novo, antes.preco) : novo;
+}
+
+/**
+ * O que "Usar minhas configurações" e "Recalcular" colocam no orçamento; null sem os dados
+ * do veículo. Km digitado é mantido; "outros gastos" em branco conta como zero.
+ */
+export function calcularViagem(
+  o: Orcamento,
+  r: Resultado,
+  config: Viagem,
+  hoje: string,
+): { orcamento: Orcamento; extra: Extra } | null {
+  const v = config.veiculo;
+  if (!v || !(v.consumoKmPorL > 0) || !(v.precoLitro > 0)) return null;
+  const antes = acharDeslocamento(o);
+  const dados = dadosDaViagem(antes);
+  const digitouKm = !dados.kmEstimado && dados.kmIdaVolta > 0;
+  const estimado = kmEstimadoPara(o, config.base);
+  const d: Deslocamento = {
+    kmIdaVolta: digitouKm ? dados.kmIdaVolta : (estimado ?? Number.NaN),
+    kmEstimado: !digitouKm && estimado !== null,
+    consumoKmPorL: v.consumoKmPorL,
+    precoLitro: v.precoLitro,
+    outrosPorDia: v.outrosPorDia || 0,
+  };
+  let orcamento = aplicarDeslocamento(o, d, sugerirDias(r) ?? antes?.quantidade ?? 0, hoje);
+  // Sem km não há conta: o valor digitado continua valendo.
+  if (antes && custoDiario(d) === null && custoDigitado(antes)) orcamento = comPreco(orcamento, antes.preco);
+  const extra = acharDeslocamento(orcamento);
+  return extra ? { orcamento, extra } : null;
+}
+
+/** O que muda ao recalcular, em frases para a confirmação. */
+export function mudancasDaViagem(antes: Extra | undefined, depois: Extra): string[] {
+  const a = dadosDaViagem(antes);
+  const d = dadosDaViagem(depois);
+  const linha = (
+    nome: string,
+    de: number | null,
+    para: number | null,
+    escrever: (n: number) => string,
+  ) => {
+    const texto = (n: number | null) => (n === null || Number.isNaN(n) ? 'vazio' : escrever(n));
+    return texto(de) === texto(para) ? [] : [`${nome}: de ${texto(de)} para ${texto(para)}`];
+  };
+  const veiculoMudou =
+    !Object.is(a.consumoKmPorL, d.consumoKmPorL) ||
+    !Object.is(a.precoLitro, d.precoLitro) ||
+    !Object.is(a.outrosPorDia, d.outrosPorDia);
+  return [
+    ...linha('km de ida e volta', a.kmIdaVolta, d.kmIdaVolta, numero),
+    ...linha('dias', antes?.quantidade || null, depois.quantidade || null, numero),
+    ...linha('custo por dia', antes?.preco.centavos ?? null, depois.preco.centavos, dinheiro),
+    ...(veiculoMudou ? ['dados do veículo atualizados'] : []),
+  ];
 }

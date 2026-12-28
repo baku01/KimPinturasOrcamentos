@@ -3,7 +3,7 @@ import { buscarLojas, linkBuscaPreco } from '../../lojas';
 import type { Loja, Orcamento } from '../../tipos';
 import { CampoEscolha } from '../campos';
 import { dominio, focar, mensagemDeErro, numero, useOnline } from '../comum';
-import type { OrigemDaPosicao } from './ClienteRegiao';
+import type { OrigemDaPosicao } from '../Localizar';
 
 const RAIOS_KM = [5, 10, 20];
 

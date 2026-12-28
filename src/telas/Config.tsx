@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   apagarChave,
@@ -8,14 +8,17 @@ import {
   importarDados,
   lerChave,
   lerConfig,
+  lerRascunho,
+  obter,
   salvarConfig,
 } from '../armazenamento';
 import type { Config } from '../armazenamento';
 import { MODELOS } from '../ia';
 import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
-import { CampoEscolha, CampoTexto } from './campos';
-import { NOME_PROVEDOR, focar, hojeIso, mensagemDeErro } from './comum';
+import { Localizar } from './Localizar';
+import { CampoEscolha, CampoNumero, CampoTexto } from './campos';
+import { NOME_PROVEDOR, anunciar, focar, hojeIso, mensagemDeErro } from './comum';
 
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 const NOME_CHAVE: Record<Provedor, string> = {
@@ -23,8 +26,16 @@ const NOME_CHAVE: Record<Provedor, string> = {
   openai: 'Chave de API da OpenAI',
 };
 
-export function TelaConfig() {
+type Veiculo = NonNullable<Config['veiculo']>;
+
+const emCentavos = (reais: number | null) => (reais === null ? Number.NaN : Math.round(reais * 100));
+const emReais = (centavos: number | undefined) =>
+  centavos === undefined || Number.isNaN(centavos) ? null : centavos / 100;
+
+/** `voltar` é o id do orçamento de onde a pessoa veio configurar o deslocamento. */
+export function TelaConfig({ voltar }: { voltar: string | null }) {
   const [config, setConfig] = useState(lerConfig);
+  const [temVolta] = useState(() => voltar !== null && (lerRascunho(voltar) ?? obter(voltar)) !== null);
   const [chave, setChave] = useState('');
   const [lembrar, setLembrar] = useState(false);
   const [aviso, setAviso] = useState('');
@@ -47,6 +58,23 @@ export function TelaConfig() {
       return '';
     });
   };
+
+  useEffect(() => {
+    if (voltar) focar('titulo-saida');
+  }, [voltar]);
+
+  // Em branco fica sem valor: nada é presumido sobre o veículo.
+  const veiculo = (parte: Partial<Veiculo>) =>
+    mudar({
+      ...config,
+      veiculo: {
+        consumoKmPorL: Number.NaN,
+        precoLitro: Number.NaN,
+        outrosPorDia: Number.NaN,
+        ...config.veiculo,
+        ...parte,
+      },
+    });
 
   const prestador = (campo: keyof Prestador) => (valor: string) =>
     mudar({ ...config, prestador: { ...config.prestador, [campo]: valor } });
@@ -97,6 +125,78 @@ export function TelaConfig() {
           <CampoTexto rotulo="Seu CPF ou CNPJ" valor={config.prestador.documento} aoMudar={prestador('documento')} />
           <CampoTexto rotulo="Seu contato" valor={config.prestador.contato} aoMudar={prestador('contato')} />
         </div>
+      </section>
+
+      <section className="bloco" aria-labelledby="titulo-saida">
+        <h2 id="titulo-saida" tabIndex={-1}>De onde você sai</h2>
+        <p className="nota">
+          Serve para estimar os km até a obra. Isso fica só no aparelho: não vai no PDF, na
+          exportação nem para a IA. Para localizar, o GPS, o CEP ou a cidade são consultados nos
+          serviços de mapa e de CEP.
+        </p>
+        {config.base ? (
+          <p className="destaque">
+            Você sai de: <strong>{config.base.cidade} - {config.base.uf}</strong>
+            {config.base.coords ? '.' : ' (sem posição no mapa).'}
+          </p>
+        ) : (
+          <p>Nenhum local de saída informado.</p>
+        )}
+        <Localizar
+          atual={config.base}
+          semPosicao="Local guardado, mas sem posição no mapa: os km terão de ser digitados no orçamento."
+          aoEscolher={(base) => {
+            // A busca demora: parte do que está guardado agora, não do início dela.
+            mudar({ ...lerConfig(), base });
+            anunciar(`Local de saída guardado: ${base.cidade} - ${base.uf}.`);
+          }}
+        />
+        {config.base ? (
+          <button
+            type="button"
+            className="discreto"
+            onClick={() => {
+              mudar({ ...config, base: null });
+              anunciar('Local de saída apagado.');
+              focar('titulo-saida');
+            }}
+          >
+            Apagar local de saída
+          </button>
+        ) : null}
+      </section>
+
+      <section className="bloco" aria-labelledby="titulo-veiculo">
+        <h2 id="titulo-veiculo">Veículo</h2>
+        <p className="nota">
+          Isso fica só no aparelho. No PDF e na exportação vai apenas a linha do deslocamento, com
+          os dias e o custo por dia.
+        </p>
+        <div className="grade">
+          <CampoNumero
+            rotulo="Consumo (km por litro)"
+            valor={config.veiculo?.consumoKmPorL ?? null}
+            aoMudar={(v) => veiculo({ consumoKmPorL: v ?? Number.NaN })}
+          />
+          <CampoNumero
+            rotulo="Preço do combustível por litro (R$)"
+            valor={emReais(config.veiculo?.precoLitro)}
+            casas={2}
+            reais
+            aoMudar={(v) => veiculo({ precoLitro: emCentavos(v) })}
+          />
+          <CampoNumero
+            rotulo="Outros gastos por dia (R$)"
+            valor={emReais(config.veiculo?.outrosPorDia)}
+            casas={2}
+            reais
+            aoMudar={(v) => veiculo({ outrosPorDia: emCentavos(v) })}
+            descricao="Por exemplo, pedágio e estacionamento. Em branco conta como zero."
+          />
+        </div>
+        {temVolta ? (
+          <a className="botao" href={`#/orcamento/${voltar ?? ''}`}>Voltar ao orçamento</a>
+        ) : null}
       </section>
 
       <section className="bloco" aria-labelledby="titulo-chave">

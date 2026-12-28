@@ -4,7 +4,13 @@ import { EXTRAS_SUGERIDOS, novoExtra } from '../../padroes';
 import type { Extra, Insumo, LinhaMaterial, Orcamento, Percentuais, Preco, Resultado } from '../../tipos';
 import { CampoNumero, CampoPreco, CampoTexto } from '../campos';
 import { anunciar, dinheiro, focar, hojeIso, linkSeguro, numero, semFonte } from '../comum';
-import { definirEmbalagem, pareceLataNoCampoPorUnidade, referenciaPorUnidade } from './regras';
+import { Deslocamento } from './Deslocamento';
+import {
+  acharDeslocamento,
+  definirEmbalagem,
+  pareceLataNoCampoPorUnidade,
+  referenciaPorUnidade,
+} from './regras';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
@@ -17,10 +23,25 @@ const EXPLICACOES: Record<string, string> = {
     'm de altura x mês: a altura da torre vezes os meses de aluguel. Exemplo: 4 m por 2 meses são 8.',
 };
 
-// A montagem é oferecida junto do aluguel, não como botão solto.
-const BOTOES_DE_EXTRA = EXTRAS_SUGERIDOS.filter((e) => !e.id.endsWith('-montagem'));
+// A montagem é oferecida junto do aluguel; o deslocamento tem bloco próprio.
+const BOTOES_DE_EXTRA = EXTRAS_SUGERIDOS.filter(
+  (e) => !e.id.endsWith('-montagem') && e.id !== 'deslocamento',
+);
 
-export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
+export function Custos({
+  o,
+  r,
+  mudar,
+  semRascunho,
+}: {
+  o: Orcamento;
+  r: Resultado;
+  mudar: Mudar;
+  semRascunho: boolean;
+}) {
+  // A linha do deslocamento aparece só no bloco dela.
+  const viagem = acharDeslocamento(o);
+  const outrosExtras = o.extras.filter((x) => x.id !== viagem?.id);
   const extra = (id: string, parte: Partial<Extra>) =>
     mudar((a) => ({ ...a, extras: a.extras.map((x) => (x.id === id ? { ...x, ...parte } : x)) }));
 
@@ -95,8 +116,10 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
         </ul>
       )}
 
+      <Deslocamento o={o} r={r} mudar={mudar} semRascunho={semRascunho} />
+
       <h3 id="titulo-extras" tabIndex={-1}>Extras</h3>
-      {o.extras.map((x, i) => {
+      {outrosExtras.map((x, i) => {
         const montagemId = x.catalogoId?.replace(/-aluguel$/, '-montagem');
         const ofereceMontagem =
           montagemId !== x.catalogoId &&

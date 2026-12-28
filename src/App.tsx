@@ -28,7 +28,8 @@ function Tela() {
   }, [rota.vez]);
 
   const { endereco, vez } = rota;
-  if (endereco === '#/config') return <TelaConfig key={vez} />;
+  const config = /^#\/config(?:\/([^/]+))?$/.exec(endereco);
+  if (config) return <TelaConfig key={vez} voltar={config[1] ?? null} />;
   const achado = /^#\/orcamento\/([^/]+)$/.exec(endereco);
   if (achado?.[1]) {
     const id = achado[1] === 'novo' ? null : achado[1];

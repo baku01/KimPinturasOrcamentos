@@ -4,10 +4,15 @@ import { PRESETS, aplicarRegiao, novoOrcamento } from '../../padroes';
 import type { Ambiente, Orcamento, Preco } from '../../tipos';
 import {
   TODOS,
+  acharDeslocamento,
   aplicarPlano,
+  calcularViagem,
+  custoDigitado,
   definirEmbalagem,
+  editarDeslocamento,
   gruposPendentes,
   mensagemDoPlano,
+  mudancasDaViagem,
   nomeNovoAmbiente,
   pareceLataNoCampoPorUnidade,
   planejarServicos,
@@ -199,5 +204,56 @@ describe('resumo, nomes e rascunho', () => {
     expect(
       rascunhoTemConteudo({ ...outro, cliente: { ...outro.cliente, contato: '1' } }, branco),
     ).toBe(true);
+  });
+});
+
+describe('deslocamento', () => {
+  // Pontos e veículo fictícios.
+  const base = { cidade: 'Origem', uf: 'SP', coords: { lat: 0, lon: 0 } };
+  const config = {
+    base,
+    veiculo: { consumoKmPorL: 10, precoLitro: 500, outrosPorDia: Number.NaN },
+  };
+  const obra: Orcamento = {
+    ...com(comodo),
+    regiao: { cidade: 'Destino', uf: 'SP', coords: { lat: 0, lon: 0.1 } },
+  };
+  const calcularCom = (o: Orcamento, c = config) => calcularViagem(o, calcular(o), c, '2000-01-01');
+
+  it('preenche com a estimativa e trata outros gastos em branco como zero', () => {
+    const feito = calcularCom(obra);
+    const d = feito?.extra.deslocamento;
+    expect(d?.kmEstimado).toBe(true);
+    expect(d?.outrosPorDia).toBe(0);
+    // km ÷ 10 km por litro × R$ 5,00
+    expect(feito?.extra.preco.centavos).toBe((d?.kmIdaVolta ?? 0) * 50);
+    // Calculado de novo, nada muda: "Recalcular" não aparece.
+    const denovo = feito && calcularCom(feito.orcamento);
+    expect(denovo && mudancasDaViagem(feito.extra, denovo.extra)).toEqual([]);
+  });
+
+  it('mantém o km e o custo digitados', () => {
+    const comKm = editarDeslocamento(obra, { km: 30 }, '2000-01-01');
+    expect(calcularCom(comKm)?.extra.deslocamento?.kmIdaVolta).toBe(30);
+    const comCusto = editarDeslocamento(comKm, { centavos: 9999 }, '2000-01-01');
+    const outroKm = editarDeslocamento(comCusto, { km: 50 }, '2000-01-01');
+    expect(custoDigitado(acharDeslocamento(outroKm))).toBe(true);
+    expect(acharDeslocamento(outroKm)?.preco.centavos).toBe(9999);
+    expect(outroKm.extras).toHaveLength(1);
+  });
+
+  it('refaz o custo calculado quando o km muda e avisa o que recalcular muda', () => {
+    const feito = calcularCom(obra)?.orcamento ?? obra;
+    const comKm = editarDeslocamento(feito, { km: 40 }, '2000-01-01');
+    expect(acharDeslocamento(comKm)?.preco.centavos).toBe(2000);
+    const caro = { ...config, veiculo: { ...config.veiculo, precoLitro: 600 } };
+    const novo = calcularCom(comKm, caro);
+    expect(novo && mudancasDaViagem(acharDeslocamento(comKm), novo.extra)).toContain(
+      'dados do veículo atualizados',
+    );
+  });
+
+  it('não calcula sem os dados do veículo', () => {
+    expect(calcularViagem(obra, calcular(obra), { base, veiculo: null }, '2000-01-01')).toBeNull();
   });
 });
