@@ -36,7 +36,7 @@ interface Extra { ...; porVisita?: true; guia?: string }      // porVisita: quan
 interface HorasFixas { id: string; descricao: string; horasPintor: number; horasAjudante: number; motivo?: string; guia?: string }
 interface Pessoa { id: string; funcao: 'pintor' | 'ajudante'; quantidade: number; diaria: Centavos | null }
 interface Equipe {
-  voce: Centavos | null;            // quanto o profissional quer ganhar por dia
+  voce: Centavos | null;            // quanto quer ganhar por dia; null = pendência de preço, nunca 0
   outros: Pessoa[];
   transporteDia: Centavos; alimentacaoDia: Centavos;   // gasto do dia, da equipe toda
   despesasDia: Centavos;            // despesas mensais ÷ dias do mês; 0 = não cadastrou
@@ -71,6 +71,8 @@ interface PerfilProfissional {
 }
 ```
 
+Diária do perfil: `diaria ?? rendaMensal ÷ diasMes` (a digitada vence); nenhuma das duas, `null`.
+
 O perfil não vai na cópia de segurança nem para a IA. Mudar o perfil não altera orçamento salvo.
 
 ## 3. Conta
@@ -87,13 +89,13 @@ pendência; serviço com `maoDeObra.modo = 'm2'` continua somando à parte e nã
 ```
 hP = horas de 88310, 88270 e funções próprias     hA = horas de 88316 e 88243
 nP = 1 + outros pintores     nA = ajudantes     nA = 0: hP += hA, hA = 0
-área de trabalho = piso dos cômodos + área dos ambientes 'area' com serviço
+área de trabalho = por ambiente com serviço: piso, se conhecido; senão paredes ou 'area'
 nMax = max(2, teto(área de trabalho ÷ 20))
 E(n) = 1 + rendimentoExtraPct/100 × (min(n, nMax) − 1)
 dias = max(hP ÷ (jornada × E(nP)), (hP + hA) ÷ (jornada × E(nP + nA)))
        para cima, de meio em meio dia; diasInformados substitui
 visitas = max(teto(dias), secagem)
-secagem = maior soma entre os ambientes: massa 1; selador, fundo preparador e mofo 0,5 cada;
+secagem = maior soma entre as superfícies de cada ambiente (parede e teto secam juntos): massa 1; selador, fundo preparador e mofo 0,5 cada;
           látex e textura 0,5 por demão; esmalte, verniz e fundo de madeira ou metal 1 por demão;
           para cima
 mão de obra = dias × (você + outros)              uma linha por pessoa, unidade 'dia'
@@ -119,23 +121,31 @@ parcial     = valorFinal ?? recomendado
 total       = pendências ? null : parcial
 ```
 
+Arredondamento ao centavo em cada passo, na ordem de hoje: despesas, reserva, lucro (sobre
+CD + F + R) e preço final. `faixa.ate` aumenta as áreas de todos os serviços (material, horas e
+dias); não mexe em `horasFixas`, extras nem `diasInformados`. A faixa vai de "sem reserva para
+imprevistos" a "com reserva e com folga de medida": existe mesmo com medida exata, e a tela explica
+assim.
+
 `parcial` e `total` seguem sendo o único valor lido por tela, lista, PDF, WhatsApp e IA. Com
 `valorFinal`, `despesas`, `reserva`, `lucro` e `imposto` continuam sendo os do recomendado; quem
 mostra o efeito do valor é `preco.ts`. Orçamento antigo: reserva 0, logo `recomendado` = total
 de hoje.
 
-**Negociação** (`src/preco.ts`):
+**Negociação** (`src/preco.ts`). Sem `equipe` não há diária: `remuneracaoDia` e `diferencaDiaria`
+são `null` e não geram aviso. `dias` ou valor zero não dividem (margem 0). Campo vazio é
+`valorFinal: null`, diferente de 0:
 
 ```ts
 interface Efeito {
   liquido: Centavos;            // valor − imposto sobre o valor
   sobra: Centavos;              // liquido − CD − F; negativa = falta
   cobreCustos: boolean;         // paga tudo menos a sua diária
-  remuneracaoDia: Centavos;     // sobra >= 0: a desejada; senão (sua diária × dias + sobra) ÷ dias, no mínimo 0
+  remuneracaoDia: Centavos | null; // sobra >= 0: a desejada; senão (sua diária × dias + sobra) ÷ dias, no mínimo 0
   prejuizo: Centavos;           // o que sai do bolso, mesmo sem receber nada pelo trabalho
   reserva: Centavos; lucro: Centavos;   // a sobra enche primeiro a reserva, depois vira lucro
   margemPct: number;            // lucro ÷ valor
-  diferencaDiaria: Centavos;    // remuneracaoDia − desejada
+  diferencaDiaria: Centavos | null; // remuneracaoDia − desejada
   desconto: Centavos;           // recomendado − valor (negativo = acima)
 }
 function efeitoDoValor(o: Orcamento, r: Resultado, valor: Centavos): Efeito;
@@ -159,8 +169,9 @@ function avisosDoValor(e: Efeito): { nivel: 'bom' | 'atencao' | 'ruim'; texto: s
 | Medida incerta | faixa | nem reserva |
 | Problema visto na parede | serviço próprio | nem fator, nem reserva |
 | Acesso difícil e recortes | `fatorHoras` | |
-| Remendo espalhado | `fatorHoras` | com acesso difícil vale **o maior** dos dois, nunca o produto |
-| Material do cliente ou que já tem | só quantidade | não soma, não gera pendência de preço, não recebe reserva |
+| Remendo espalhado | `fatorHoras` = min(1,5; 1 ÷ parte) | com acesso difícil vale **o maior** dos dois, nunca o produto |
+| Material do cliente | só quantidade | não soma, não gera pendência de preço, não recebe reserva |
+| Material que o profissional já tem (`jatem`) | continua no preço, porque foi comprado; sai da lista de compras | sem preço, conta 0 e não gera pendência |
 
 ## 5. Catálogo novo (`dados-referencia.json`, `padroes.ts`)
 
@@ -169,7 +180,7 @@ Cada serviço novo tem `classe` (`oficial`, `fabricante`, `estimativa`, `hipotes
 | id | base | superfícies |
 |---|---|---|
 | `selador-teto`, `massa-corrida-teto`, `textura-teto` | 88484, 88496, 95306 | teto |
-| `limpeza-parede` | 99806 | paredes, teto, area |
+| `limpeza-parede` | 99806 (é de revestimento cerâmico: `estimativa` na parede pintada) | paredes, teto, area |
 | `lixamento-parede` | P 0,054 h; lixa 0,04 un/m² | paredes, teto, area |
 | `raspagem` | CDHU 407406 | paredes, teto, area |
 | `tratamento-mofo` | A 0,10 h; água sanitária 0,33 L/m² (consumo da CDHU 410136, estimativa) | paredes, teto, area |
@@ -214,12 +225,14 @@ interface Peca { id: string; elemento: 'portas' | 'janelas' | 'grades' | 'portoe
   forma: 'com-batente' | 'sem-batente' | 'veneziana' | 'vazada' | 'chapa';   // multiplicador do vão
   estado: 'nova' | 'boa' | 'ruim' | 'ferrugem'; acabamento: 'esmalte' | 'verniz' }
 interface RespostasGuia {
+  teto: 'bom' | 'igual' | null;                         // 'igual' = mesmo diagnóstico das paredes
   imovel: Imovel | null; elementos: Elemento[];
   jeitoDeMedir: 'medidas' | 'direto' | 'olho' | null;
   comodos: Comodo[]; paredes: Diagnostico | null;       // geral, para os cômodos
   externas: AreaExterna[]; pecas: Peca[];
   pisoM2: number | null;                                // sem cômodos
   moveis: 'vazio' | 'poucos' | 'muitos' | null; horasMoveis: number | null;   // informada pelo pintor
+  consertoAntes: boolean;                               // umidade: o conserto será feito antes
   horasBuracos: number | null;                          // idem, só com 'buracos'
   protegerPiso: boolean | null;
   execucao: 'normal' | 'dificil' | 'muito-dificil' | null;                    // 1 / 1,3 / 1,6 (hipótese)
@@ -251,7 +264,7 @@ function verificar(o: Orcamento, r: Resultado): Alerta[];          // menos os d
 **Ordem das perguntas:** perfil (só na primeira vez: quanto quer ganhar por dia; transporte e
 alimentação; ajudante) → imóvel → o que pintar → quais cômodos → jeito de medir → por cômodo:
 tamanho, portas e janelas, azulejo (cozinha e banheiro) → estado das paredes (geral, com "um
-cômodo está diferente") → parte afetada → cor → áreas externas → peças → piso → móveis → proteger
+cômodo está diferente") → parte afetada → "O teto está bom ou tem o mesmo problema?" → cor → áreas externas → peças → piso → móveis → proteger
 piso → execução → andaime (só externo ou pé-direito > 3 m) → quem compra o material → cidade (só
 se o profissional compra). Nome do cliente só na proposta.
 
@@ -261,31 +274,44 @@ fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica 
 
 **Regras de serviço:** tabela da seção 8 de `diagnostico-superficies.md`, com estas decisões:
 
-- Parede e teto: a pintura cobre a área toda; correção cobre a parte afetada, `fatorHoras` 1,5
-  (hipótese) quando a parte for menor que 100%.
-- `conservada`: limpeza; `lixamento-parede` só se tiver brilho e não houver massa na área toda.
+- A pintura cobre a área toda; correção cobre a parte afetada, com `fatorHoras` =
+  min(1,5; 1 ÷ parte) (hipótese), para corrigir uma parte nunca custar mais que corrigir tudo.
+- Teto `bom`: só pintura, 2 demãos. A cor das paredes não muda as demãos do teto.
+- `conservada`: só pintura; `lixamento-parede` se tiver brilho e não houver massa na área toda.
+- `manchas`: `limpeza-parede` na parte afetada, e sugestão de bloqueador de manchas se não sair.
 - `muitas`: massa na área toda. `liso` pedido: massa na área toda. Várias condições que pedem o
   mesmo serviço: uma vez só, com a maior parte.
-- `buracos`: massa na parte afetada e `horasFixas` com o tempo que o pintor informar.
+- `buracos`: massa na parte afetada e `horasFixas` "Fechar buracos" com o tempo que o pintor
+  informar. Não há serviço de reparo com argamassa no catálogo (sem coeficiente).
+- Móveis: `horasFixas` "Arrastar e cobrir os móveis" com o tempo informado.
+- `execucao` vale para pintura, massa, selador, fundo, textura, lixamento e raspagem; não para
+  limpeza, proteção, `horasFixas` nem andaime.
 - `descascando`, `po`: raspagem + fundo preparador (descascando também massa).
 - `nova`: selador na área toda. Selador e fundo preparador nunca juntos na mesma área: fundo.
 - `umidade`: nenhum serviço automático; alerta indispensável, até a pessoa confirmar que o
   conserto será feito antes; a proposta diz que ele não está incluso.
 - `nao-sei`: como conservada, orçamento preliminar.
 - Demãos: 2; `escura-clara` e `viva` 3; `clara-escura` 2.
-- Externa usa massa acrílica, selador e pintura externos. `fachada` acima de 2 pavimentos: alerta
-  de que o app não calcula balancim.
+- Externa usa massa acrílica, selador e pintura externos. Altura acima de 6 m (hipótese):
+  alerta de que o app não calcula balancim.
+- Andaime: em `fachada`, fachadeiro (aluguel = área × meses; montagem = área); no resto, torre
+  (aluguel = altura × meses; montagem = altura).
 - Azulejo até a altura `z`: parede = pé-direito − z; altura do vão = min(altura, max(0, 2,10 − z)).
+  Azulejo até o teto: nenhum serviço de parede naquele cômodo.
 - Peça: área = quantidade × largura × altura × multiplicador (com batente 3, sem batente 2,
-  veneziana 5, vazada 1, chapa 2,5). Madeira nova ou ruim: `fundo-madeira` (+ `remocao-madeira`
-  se ruim); boa: `lixamento-madeira`. Ferro novo: `lixamento-metal` + `fundo-metal` +
+  veneziana 5, vazada 1, chapa 2,5). Madeira com esmalte, nova ou ruim: `fundo-madeira` (+
+  `remocao-madeira` se ruim); boa: `lixamento-madeira`. Com verniz não há fundo, que esconderia a
+  madeira: `lixamento-madeira` (+ `remocao-madeira` se ruim). Ferro novo: `lixamento-metal` + `fundo-metal` +
   `esmalte-metal`; ruim ou com ferrugem: `remocao-metal` + `repintura-fundo-metal` +
   `repintura-metal`; bom: `lixamento-metal` + `repintura-metal`. Verniz: 3 demãos em madeira nova.
-- Fita crepe: `(perímetro + contorno dos vãos) × 1,10 ÷ 50` rolos, lançada como consumo de
-  `protecao-piso`.
+- Fita crepe: `(perímetro + contorno dos vãos) × 1,10 ÷ 50` rolos, somada aos consumos da
+  pintura de parede daquele cômodo, com ou sem proteção de piso.
 - `limpeza-final` entra sempre que houver piso conhecido.
 
-**Alertas:** os doze exemplos da seção 11 do pedido, mais os desta página. "Distante sem
+**Alertas:** os doze exemplos da seção 11 do pedido, mais os desta página. "Prazo incompatível" =
+`diasInformados` menor que o calculado, com o botão "Usar N dias" (sugestão: ele pode ser mais
+rápido). "Mobiliado sem proteção" = há móveis, sem as horas de móveis e sem `protecao-piso`.
+"Consumíveis" = pintura interna sem fita ou sem proteção de piso. "Distante sem
 deslocamento" só com posição da base e da obra, acima de 30 km em linha reta (hipótese).
 
 ## 7. Telas
@@ -296,6 +322,8 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
   entram no código.
 - A conversa pergunta uma coisa por vez, com botões grandes. Cada resposta vira bolha com
   "Mudar". Preço e pendências sempre à vista. Voltar nunca perde o que já foi respondido.
+- Equipe: ao lado do − e +, mostrar dias e preço de sozinho e com ajudante, para a pessoa ver
+  quando o ajudante não compensa. Imposto aceita de 0 a 50.
 - Resultado: prazo, equipe (com − e +), valor mínimo, faixa, valor final editável com avisos.
   Composição recolhida. Alertas antes de gerar a proposta.
 - CSP não muda. Animações respeitam `prefers-reduced-motion`.
@@ -305,11 +333,12 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
 - **Proposta ao cliente é o PDF padrão, para todo orçamento:** serviços por ambiente em linguagem
   simples, preparos e acabamentos, cor, materiais inclusos ou não, responsabilidade de cada
   parte, prazo estimado, pagamento, validade e valor. Dois valores, "Mão de obra" e "Materiais",
-  cuja soma é o total: materiais = total × materiais do profissional ÷ CD, arredondado; o resto
-  é mão de obra. Atende ao CDC (art. 40) sem mostrar custo, margem ou reserva. Sem material do
-  profissional, só o total.
+  cuja soma é o total: materiais = o que o profissional gasta com eles; mão de obra = o resto.
+  Se o resto não for positivo, ou não houver material do profissional, só o total. Atende ao CDC (art. 40) sem mostrar remuneração, margem ou reserva.
 - **PDF detalhado** (o de hoje, com quantidades e preços) só se a pessoa ligar "Mostrar detalhes
-  dos custos"; nunca com remuneração, reserva ou lucro separados.
+  dos custos"; nunca com remuneração, dias × diária, horas × valor, reserva, despesas ou lucro
+  separados: uma linha "Mão de obra" = total − materiais − extras. Se não for positiva, o app
+  explica e gera só a proposta.
 - Em nenhum PDF aparece a origem do preço nem "Pesquisado por IA".
 - Com incerteza ou `nao-sei`: "Orçamento preliminar, sujeito à confirmação das medidas no local."
 - **Lista de compras:** "O cliente compra", "Eu compro", "Confira se já tem", com quantidade e
