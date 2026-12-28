@@ -77,28 +77,73 @@ export const LOJAS = [
   },
 ];
 
+// --- mapa e CEP (decisão 20) ----------------------------------------------------------
+// Como os serviços reais: a `location` da BrasilAPI é o centro da cidade, qualquer que seja o
+// CEP. Posição mais fina só vem do Nominatim, e só para o que ele tem: rua ou CEP que não
+// estejam no mapa simulado não devolvem nada.
+
+export interface Ponto {
+  lat: string;
+  lon: string;
+}
+export interface Mapa {
+  ruas?: Record<string, Ponto>; // pelo nome da rua
+  ceps?: Record<string, Ponto & { cidade: string; uf: string }>; // "00000-000"
+  cidades?: Record<string, Ponto>; // sem entrada: CENTRO
+}
+
+/** Centro de qualquer cidade fictícia. */
+export const CENTRO: Ponto = { lat: '-23.5', lon: '-46.6' };
+/** Rua do CEP padrão, fora do centro de propósito. */
+export const RUA_DO_CEP = 'Rua Fictícia do CEP';
+const PONTO_DA_RUA: Ponto = { lat: '-23.52', lon: '-46.6' };
+const UF_DO_ESTADO: Record<string, string> = {
+  'São Paulo': 'SP',
+  'Rio de Janeiro': 'RJ',
+  'Minas Gerais': 'MG',
+};
+
+export const cepSimulado = (city: string, state: string, street?: string): Resposta =>
+  json({
+    state,
+    city,
+    ...(street === undefined ? {} : { street }),
+    location: { type: 'Point', coordinates: { latitude: CENTRO.lat, longitude: CENTRO.lon } },
+  });
+
+export function mapaSimulado({ ruas = {}, ceps = {}, cidades = {} }: Mapa = {}): Responder {
+  const conhecidas: Record<string, Ponto> = { [RUA_DO_CEP]: PONTO_DA_RUA, ...ruas };
+  const endereco = (city: string, uf: string) => ({
+    city,
+    'ISO3166-2-lvl4': `BR-${uf}`,
+    country_code: 'br',
+  });
+  const achado = ({ lat, lon }: Ponto, city: string, uf: string) =>
+    json([{ lat, lon, address: endereco(city, uf) }]);
+  return ({ url }) => {
+    if (url.pathname === '/reverse') return json({ address: endereco('Cidade de Teste', 'SP') });
+    const busca = url.searchParams;
+    const cep = busca.get('postalcode');
+    if (cep !== null) {
+      const ponto = ceps[cep];
+      return ponto ? achado(ponto, ponto.cidade, ponto.uf) : json([]);
+    }
+    const city = busca.get('city') ?? '';
+    const uf = UF_DO_ESTADO[busca.get('state') ?? ''] ?? '';
+    const rua = busca.get('street');
+    if (rua === null) return achado(cidades[city] ?? CENTRO, city, uf);
+    const ponto = conhecidas[rua];
+    return ponto ? achado(ponto, city, uf) : json([]);
+  };
+}
+
+/** O que o pedido leva, com os espaços de volta, para procurar texto que não podia sair. */
+export const legivel = (p: Pedido): string =>
+  decodeURIComponent(p.url.href.replace(/\+/g, ' ')) + p.corpo;
+
 const PADRAO: [string, Responder][] = [
-  [
-    ORIGEM.nominatim,
-    ({ url }) => {
-      if (url.pathname === '/reverse') {
-        return json({
-          address: { city: 'Cidade de Teste', 'ISO3166-2-lvl4': 'BR-SP', country_code: 'br' },
-        });
-      }
-      const city = url.searchParams.get('city') ?? '';
-      return json([{ lat: '-23.5', lon: '-46.6', address: { city } }]);
-    },
-  ],
-  [
-    ORIGEM.brasilapi,
-    () =>
-      json({
-        state: 'SP',
-        city: 'Cidade de Teste',
-        location: { coordinates: { latitude: '-23.5', longitude: '-46.6' } },
-      }),
-  ],
+  [ORIGEM.nominatim, mapaSimulado()],
+  [ORIGEM.brasilapi, () => cepSimulado('Cidade de Teste', 'SP', RUA_DO_CEP)],
   [ORIGEM.overpass, () => json({ elements: LOJAS })],
   [ORIGEM.overpassReserva, () => json({ elements: LOJAS })],
   // IA: cada teste define o que espera; sem isso, a chamada falha.

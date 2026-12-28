@@ -24,6 +24,7 @@ import {
   barra,
   botao,
   campo,
+  cepSimulado,
   confirmacao,
   doResumo,
   expect,
@@ -31,6 +32,8 @@ import {
   grupo,
   guardarChave,
   json,
+  legivel,
+  mapaSimulado,
   menu,
   naoEncoberto,
   novoOrcamento,
@@ -40,10 +43,11 @@ import {
   titulo,
   usarCidade,
 } from './apoio';
-import type { Rede } from './apoio';
+import type { Mapa, Rede } from './apoio';
 import { textoDoPdf } from './pdf';
 
 const SAIDA = { latitude: -23.604, longitude: -46.6 };
+const RUA_SAIDA = 'Rua Base Secreta';
 const CIDADE_SAIDA = 'Cidade Base Secreta';
 const CLIENTE = 'Cliente da Obra';
 const CIDADE_NOVA = 'Cidade Nova de Teste';
@@ -53,24 +57,26 @@ const km = (page: Page) => campo(bloco(page), 'Km de ida e volta');
 const dias = (page: Page) => campo(bloco(page), 'Dias de deslocamento');
 const porDia = (page: Page) => campo(bloco(page), 'Custo por dia (R$)');
 
-/** O CEP do local de saída responde com uma cidade que não aparece em mais nenhum lugar. */
+/**
+ * O CEP do local de saída responde com cidade e rua que não aparecem em mais nenhum lugar; a
+ * posição está no mapa, pela rua (decisão 20).
+ */
 function simularCepDaSaida(rede: Rede): void {
-  rede.simular(ORIGEM.brasilapi, () =>
-    json({
-      state: 'MG',
-      city: CIDADE_SAIDA,
-      location: {
-        coordinates: { latitude: String(SAIDA.latitude), longitude: String(SAIDA.longitude) },
-      },
-    }),
-  );
+  rede.simular(ORIGEM.brasilapi, () => cepSimulado(CIDADE_SAIDA, 'MG', RUA_SAIDA));
+  const ponto = { lat: String(SAIDA.latitude), lon: String(SAIDA.longitude) };
+  rede.simular(ORIGEM.nominatim, mapaSimulado({ ruas: { [RUA_SAIDA]: ponto } }));
 }
 
-async function saidaPorCep(page: Page): Promise<void> {
+async function saidaPorCep(
+  page: Page,
+  cep = '00000000',
+  cidade = CIDADE_SAIDA,
+  uf = 'MG',
+): Promise<void> {
   const saida = secao(page, 'De onde você sai');
-  await campo(saida, 'CEP').fill('00000000');
+  await campo(saida, 'CEP').fill(cep);
   await botao(saida, 'Buscar CEP').click();
-  await expect(saida).toContainText(`Você sai de: ${CIDADE_SAIDA} - MG.`);
+  await expect(saida).toContainText(`Você sai de: ${cidade} - ${uf}.`);
 }
 
 async function preencherVeiculo(page: Page): Promise<void> {
@@ -207,9 +213,10 @@ test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA'
   ]) {
     expect(enviados[0]?.corpo, `"${trecho}" no pedido à IA`).not.toContain(trecho);
   }
-  // Fora a consulta do CEP digitado, a base não vai a lugar nenhum.
+  // A rua do CEP vai só ao mapa, para achar a posição; a posição achada não volta a sair.
   for (const pedido of rede.pedidos) {
-    expect(decodeURIComponent(pedido.url.href) + pedido.corpo).not.toContain('23.604');
+    expect(legivel(pedido)).not.toContain('23.604');
+    if (pedido.origem !== ORIGEM.nominatim) expect(legivel(pedido)).not.toContain('Base Secreta');
   }
 
   await menu(page, 'Configurações').click();
@@ -347,13 +354,10 @@ test('trocar a região avisa que os km estimados são os antigos, até recalcula
   page,
   rede,
 }) => {
-  // A outra cidade fica no dobro da distância do local de saída.
-  rede.simular(ORIGEM.nominatim, ({ url }) => {
-    const city = url.searchParams.get('city') ?? '';
-    const lat = city === CIDADE_NOVA ? '-23.396' : '-23.5';
-    return json([{ lat, lon: '-46.6', address: { city } }]);
-  });
   await configurarViagem(page, rede);
+  // A outra cidade fica no dobro da distância do local de saída.
+  const longe = { lat: '-23.396', lon: '-46.6' };
+  rede.simular(ORIGEM.nominatim, mapaSimulado({ cidades: { [CIDADE_NOVA]: longe } }));
   await montarOrcamento(page);
   await botao(bloco(page), 'Usar minhas configurações').click();
   await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
@@ -466,4 +470,120 @@ test('número não entendido devolve o preço de antes, ainda como referência',
   );
   await expect(preco).not.toHaveAccessibleDescription(/Digitado por você/);
   await expect(barra(page)).toContainText('R$ 584,48');
+});
+
+// --- posição do CEP (decisão 20) ------------------------------------------------------
+// Saída e obra por CEP, na mesma cidade. A `location` da BrasilAPI é igual para os dois: só a
+// busca por rua ou por CEP separa os pontos. Obra em -23,520 e saída 0,104° ao sul: 30 km.
+
+const CIDADE = 'Cidade de Teste';
+const CEP_SAIDA = '00000001';
+const CEP_OBRA = '00000002';
+const ENDERECO_DIGITADO = 'Travessa Digitada pelo Cliente, 999';
+const NA_RUA_DA_SAIDA = { lat: '-23.624', lon: '-46.6' };
+const NA_RUA_DA_OBRA = { lat: '-23.52', lon: '-46.6' };
+const APROXIMADA = 'Posição aproximada, pelo centro da cidade.';
+const LOJAS_APROXIMADAS = 'Posição pelo centro da cidade: as distâncias são aproximadas.';
+
+/** Cada CEP devolve a sua rua; a posição que a BrasilAPI dá é a mesma. */
+function simularCeps(rede: Rede, saida: string, obra: string, mapa: Mapa = {}): void {
+  const ruas: Record<string, string> = { [CEP_SAIDA]: saida, [CEP_OBRA]: obra };
+  rede.simular(ORIGEM.brasilapi, ({ url }) =>
+    cepSimulado(CIDADE, 'SP', ruas[url.pathname.slice(-8)]),
+  );
+  rede.simular(ORIGEM.nominatim, mapaSimulado(mapa));
+}
+
+async function configurarSaida(page: Page): Promise<void> {
+  await page.goto('./#/config');
+  await saidaPorCep(page, CEP_SAIDA, CIDADE, 'SP');
+  await preencherVeiculo(page);
+}
+
+/** Orçamento com o endereço da obra digitado e a região pelo CEP. */
+async function obraPorCep(page: Page): Promise<void> {
+  await novoOrcamento(page);
+  await campo(page, 'Endereço da obra').fill(ENDERECO_DIGITADO);
+  const regiao = secao(page, 'Cliente e região');
+  await campo(regiao, 'CEP').fill(CEP_OBRA);
+  await botao(regiao, 'Buscar CEP').click();
+  await expect(regiao).toContainText(`Região: ${CIDADE} - SP.`);
+  await adicionarComodo(page);
+  await adicionarServico(page);
+}
+
+/** Busca as lojas e devolve a consulta enviada ao Overpass. */
+async function consultaDeLojas(page: Page, rede: Rede): Promise<string> {
+  const lojas = secao(page, 'Lojas próximas');
+  await botao(lojas, 'Buscar lojas').click();
+  await expect(lojas).toContainText('Lojas encontradas: 3.');
+  const pedido = rede.pedidos.find((p) => p.origem === ORIGEM.overpass);
+  return new URLSearchParams(pedido?.corpo).get('data') ?? '';
+}
+
+function semEnderecoDigitado(rede: Rede): void {
+  expect(rede.pedidos.length).toBeGreaterThan(0);
+  for (const pedido of rede.pedidos) expect(legivel(pedido)).not.toContain('Digitada');
+}
+
+test('dois CEPs da mesma cidade, em ruas diferentes, dão km e lojas a partir da rua', async ({
+  page,
+  rede,
+}) => {
+  simularCeps(rede, 'Rua da Saída', 'Rua da Obra', {
+    ruas: { 'Rua da Saída': NA_RUA_DA_SAIDA, 'Rua da Obra': NA_RUA_DA_OBRA },
+  });
+  await configurarSaida(page);
+  await expect(page.getByText(APROXIMADA)).toHaveCount(0);
+  await obraPorCep(page);
+  await expect(page.getByText(APROXIMADA)).toHaveCount(0);
+
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toHaveValue('30');
+  await expect(porDia(page)).toHaveValue('30,50');
+
+  expect(await consultaDeLojas(page, rede)).toContain('(around:5000,-23.520,-46.600)');
+  const lojas = secao(page, 'Lojas próximas');
+  await expect(lojas).toContainText('Distâncias em linha reta, a partir do CEP.');
+  await expect(lojas.getByText(LOJAS_APROXIMADAS)).toHaveCount(0);
+  semEnderecoDigitado(rede);
+});
+
+test('rua que o mapa não tem cai na busca pelo CEP', async ({ page, rede }) => {
+  simularCeps(rede, 'Rua da Saída', 'Rua Fora do Mapa', {
+    ruas: { 'Rua da Saída': NA_RUA_DA_SAIDA },
+    ceps: { '00000-002': { ...NA_RUA_DA_OBRA, cidade: CIDADE, uf: 'SP' } },
+  });
+  await configurarSaida(page);
+  await obraPorCep(page);
+  await expect(page.getByText(APROXIMADA)).toHaveCount(0);
+  const buscas = rede.pedidos
+    .filter((p) => p.origem === ORIGEM.nominatim)
+    .map((p) => p.url.searchParams.get('street') ?? p.url.searchParams.get('postalcode'));
+  expect(buscas).toEqual(['Rua da Saída', 'Rua Fora do Mapa', '00000-002']);
+
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toHaveValue('30');
+  expect(await consultaDeLojas(page, rede)).toContain('(around:5000,-23.520,-46.600)');
+  semEnderecoDigitado(rede);
+});
+
+test('sem rua nem CEP no mapa, a tela avisa que a posição é do centro e pede os km', async ({
+  page,
+  rede,
+}) => {
+  simularCeps(rede, 'Rua Fora do Mapa', 'Outra Rua Fora do Mapa');
+  await configurarSaida(page);
+  await expect(secao(page, 'De onde você sai').getByText(APROXIMADA)).toBeVisible();
+
+  await obraPorCep(page);
+  await expect(secao(page, 'Cliente e região').getByText(APROXIMADA)).toBeVisible();
+  await expect(bloco(page)).toContainText('Posição pelo centro da cidade: digite os km.');
+  await expect(km(page)).toHaveValue('');
+
+  expect(await consultaDeLojas(page, rede)).toContain('(around:5000,-23.500,-46.600)');
+  const lojas = secao(page, 'Lojas próximas');
+  await expect(lojas.getByText(LOJAS_APROXIMADAS)).toBeVisible();
+  await expect(lojas).toContainText('Distâncias em linha reta, a partir do centro da cidade.');
+  semEnderecoDigitado(rede);
 });
