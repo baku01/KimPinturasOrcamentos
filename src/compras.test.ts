@@ -86,14 +86,56 @@ const lista = (o: Orcamento) => listaDeCompras(o, calcular(o));
 describe('lista de compras', () => {
   it('separa por quem compra, com a quantidade pronta para ler', () => {
     const l = lista(exemplo());
-    expect(l.clienteCompra).toEqual([{ nome: 'Tinta do cliente', quantidade: 'cerca de 7,5 L' }]);
+    // 7,41 L, para cima 7,5: dois galões e uma lata pequena sobram menos que uma de 18 L.
+    expect(l.clienteCompra).toEqual([
+      {
+        nome: 'Tinta do cliente',
+        quantidade: '2 galões de 3,6 L e 1 lata de 0,9 L (precisa de 7,5 L)',
+      },
+    ]);
     expect(l.euCompro).toEqual([
-      { nome: 'Tinta em lata', quantidade: '1 lata de 18 L + 1 lata de 3,6 L' },
-      { nome: 'Massa', quantidade: '2 embalagens de 25 kg' },
+      {
+        nome: 'Tinta em lata',
+        quantidade: '1 lata de 18 L e 1 galão de 3,6 L (precisa de 19 L)',
+      },
+      { nome: 'Massa', quantidade: '2 embalagens de 25 kg (precisa de 30 kg)' },
       { nome: 'Lixa', quantidade: '12 folhas' },
       { nome: 'Fita crepe', quantidade: '1 rolo' },
       { nome: 'Lona', quantidade: 'cerca de 12 m²' },
     ]); // a aguarrás que já tem não se compra
+  });
+
+  /** Um só insumo, com o consumo pedido nos 100 m². */
+  const so = (consumo: number, item: Insumo) =>
+    lista(orcamento([pintura([[item.id, consumo / 100]])], [item]));
+  const tinta = (embalagens: Embalagem[], fornecedor?: Insumo['fornecedor']) =>
+    insumo('sinapi:7356', 'Tinta', 'L', embalagens, fornecedor);
+
+  it.each<[number, string]>([
+    [22.2331, '1 lata de 18 L, 1 galão de 3,6 L e 1 lata de 0,9 L (precisa de 22,3 L)'],
+    [10, '3 galões de 3,6 L (precisa de 10 L)'],
+    [17, '1 lata de 18 L (precisa de 17 L)'],
+    [0.4, '1 lata de 0,9 L (precisa de 0,4 L)'],
+  ])('tinta com preço por litro: %f L viram latas à venda', (consumo, texto) => {
+    // Embalagem de tamanho 1 é preço por litro.
+    expect(so(consumo, tinta([lata(1, 3196)])).euCompro[0]?.quantidade).toBe(texto);
+  });
+
+  it('a lata que a pessoa cadastrou com preço vale mais que a sugerida', () => {
+    const cadastrada = tinta([lata(18, 40_000), lata(3.6, 10_000)], 'cliente');
+    expect(so(22.2331, cadastrada).clienteCompra[0]?.quantidade).toBe(
+      '1 lata de 18 L e 2 galões de 3,6 L (precisa de 22,3 L)',
+    );
+  });
+
+  it('produto sem tamanho com fonte fica só com a quantidade', () => {
+    const fundo = insumo('sinapi:38122', 'Fundo', 'L', [lata(1, 2066)]);
+    expect(so(1.1775, fundo).euCompro[0]?.quantidade).toBe('cerca de 1,2 L');
+  });
+
+  it('a lona não repete a unidade no nome', () => {
+    const lona = insumo('sinapi:3777', 'Lona preta (por m²)', 'un', [lata(1, 221)]);
+    expect(so(18.63, lona).euCompro).toEqual([{ nome: 'Lona preta', quantidade: 'cerca de 19 m²' }]);
   });
 
   const um = (nome: string) => ({ nome, quantidade: '1 unidade' });
@@ -130,7 +172,7 @@ describe('lista de compras', () => {
   it('o texto para o WhatsApp não leva preço, endereço nem telefone', () => {
     const o = exemplo();
     const texto = textoDaLista(o, calcular(o));
-    expect(texto).toContain('O cliente compra:\n- Tinta do cliente: cerca de 7,5 L');
+    expect(texto).toContain('O cliente compra:\n- Tinta do cliente: 2 galões de 3,6 L');
     expect(texto).toContain('Eu compro:');
     expect(texto).toContain('Confira se já tem:');
     expect(texto).not.toMatch(/R\$|Rua Zero|9\d{4}-\d{4}/);

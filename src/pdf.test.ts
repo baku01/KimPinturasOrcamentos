@@ -184,6 +184,163 @@ describe('proposta ao cliente', () => {
     expect(t.join('\n')).not.toMatch(/Nome interno|Motivo|1,5|h\/m²/);
   });
 
+  it('junta numa linha os preparos da mesma parte com defeito', () => {
+    const preparo = (
+      id: string,
+      catalogoId: string,
+      superficie: Servico['superficie'],
+      parteArea = 0.25,
+    ) => servico(id, { catalogoId, superficie, parteArea, demaos: 1, demaosPadrao: 1 });
+    const o = quarto();
+    o.servicos = [
+      preparo('massa', 'massa-corrida', 'paredes'),
+      preparo('massa-teto', 'massa-corrida-teto', 'teto'),
+      preparo('fundo', 'fundo-preparador-teto', 'teto'),
+      preparo('raspagem', 'raspagem', 'paredes'),
+      preparo('limpeza', 'limpeza-parede', 'paredes'),
+      preparo('selador', 'selador-interno', 'paredes', 0.5),
+    ];
+    const t = documento(o);
+
+    expect(t).toEqual(
+      expect.arrayContaining([
+        'Preparo nos pontos com defeito (cerca de 25% da parede e do teto): ' +
+          'limpeza, raspagem da tinta solta, fundo preparador, massa e lixamento',
+        'Selador nos pontos com defeito (cerca de 50% da parede)',
+      ]),
+    );
+    expect(t.filter((x) => x.includes('pontos com defeito'))).toHaveLength(2);
+  });
+
+  const semGuia = { quantidade: 0, larguraM: 0, alturaM: 0 };
+  const comodoDoGuia = (id: string, corNova: string) =>
+    ({
+      id,
+      tipo: 'quarto',
+      nome: id,
+      tamanho: null,
+      portas: semGuia,
+      janelas: semGuia,
+      azulejoAteM: null,
+      corNova,
+    }) as const;
+
+  /** Quarto e cozinha com os mesmos serviços. */
+  const doisComodos = (): Orcamento => {
+    const o = quarto();
+    return {
+      ...o,
+      ambientes: [...o.ambientes, ...o.ambientes.map((a) => ({ ...a, id: 'c2', nome: 'Cozinha' }))],
+      servicos: [
+        ...o.servicos,
+        ...o.servicos.map((s) => ({ ...s, id: `${s.id}-2`, ambienteId: 'c2' })),
+      ],
+    };
+  };
+  const pinturas = (t: string[]) => t.filter((x) => x.startsWith('Pintura com'));
+
+  it('cômodos com os mesmos serviços e cor saem numa entrada só', () => {
+    const t = documento(doisComodos());
+    expect(t).toContain('Quarto e Cozinha');
+    expect(t).not.toContain('Quarto');
+    expect(pinturas(t)).toHaveLength(1);
+  });
+
+  it('com cor diferente, ou no detalhado, cada cômodo sai à parte', () => {
+    const o = doisComodos();
+    o.guia = { ...respostas, comodos: [comodoDoGuia('c1', 'Areia'), comodoDoGuia('c2', 'Gelo')] };
+    const t = documento(o);
+    expect(t).toEqual(expect.arrayContaining(['Quarto', 'Cor: Areia', 'Cozinha', 'Cor: Gelo']));
+    expect(pinturas(t)).toHaveLength(2);
+
+    const comValor = { ...doisComodos(), extras: orcamento().extras };
+    expect(detalhado(comValor)).toEqual(expect.arrayContaining(['Quarto', 'Cozinha']));
+    expect(detalhado(comValor)).not.toContain('Quarto e Cozinha');
+  });
+
+  it('omite o que não foi informado, sem linha "não informado"', () => {
+    const o: Orcamento = {
+      ...orcamento(),
+      prestador: { nome: '', documento: '', contato: '' },
+      cliente: { nome: '', contato: '', enderecoObra: '' },
+    };
+    const soCidade = documento(o);
+    expect(soCidade).not.toContain('Prestador');
+    expect(soCidade).toEqual(expect.arrayContaining(['Cliente', 'São Fictício/SP']));
+
+    const nada = documento({ ...o, regiao: null });
+    expect(nada).not.toContain('Cliente');
+    expect(nada.join('\n')).not.toMatch(/não informado/i);
+  });
+
+  it('a assinatura vai junto da frase que fecha o orçamento', () => {
+    const o = orcamento();
+    const content = montarDocumento(o, calcular(o), HOJE).content as unknown[];
+    const fim = content[content.length - 1];
+
+    expect(fim).toMatchObject({ unbreakable: true });
+    expect(textos(fim)[0]).toContain('não está incluído');
+    expect(textos(fim)).toContain('Assinatura do cliente');
+  });
+
+  /** Uma casa comum: dois cômodos, as paredes de fora e as portas. */
+  const casaComum = (): Orcamento => {
+    const porM2 = { modo: 'm2', preco: digitado(1000) } as const;
+    const item = (id: string, catalogoId: string, ambienteId: string, parteArea = 1) =>
+      servico(`${ambienteId}-${id}`, {
+        catalogoId,
+        ambienteId,
+        parteArea,
+        superficie: ambienteId === 'fora' || ambienteId === 'portas' ? 'area' : 'paredes',
+        maoDeObra: porM2,
+      });
+    const preparos = (ambienteId: string) => [
+      item('limpeza', 'limpeza-parede', ambienteId, 0.25),
+      item('raspagem', 'raspagem', ambienteId, 0.25),
+      item('fundo', 'fundo-preparador', ambienteId, 0.25),
+      item('massa', 'massa-corrida', ambienteId, 0.25),
+    ];
+    const doComodo = (ambienteId: string) => [
+      { ...item('lona', 'protecao-piso', ambienteId), superficie: 'piso' as const },
+      ...preparos(ambienteId),
+      {
+        ...item('pintura', 'pintura-parede-interna', ambienteId),
+        consumos: [{ insumoId: 'i', porDemaoM2: 0.1 }],
+      },
+      { ...item('teto', 'pintura-teto', ambienteId), superficie: 'teto' as const },
+      { ...item('fim', 'limpeza-final', ambienteId), superficie: 'piso' as const },
+    ];
+    const comodo = { tipo: 'comodo', comprimentoM: 3, larguraM: 3, peDireitoM: 2.6 } as const;
+    return {
+      ...orcamento(),
+      ambientes: [
+        { id: 'c1', nome: 'Quarto', medidas: comodo, vaos: [] },
+        { id: 'c2', nome: 'Cozinha', medidas: comodo, vaos: [] },
+        { id: 'fora', nome: 'Paredes de fora', medidas: { tipo: 'area', areaM2: 17 }, vaos: [] },
+        { id: 'portas', nome: 'Portas', medidas: { tipo: 'area', areaM2: 5 }, vaos: [] },
+      ],
+      servicos: [
+        ...doComodo('c1'),
+        ...doComodo('c2'),
+        ...preparos('fora'),
+        item('pintura', 'pintura-parede-externa', 'fora'),
+        item('lixa', 'lixamento-madeira', 'portas'),
+        item('esmalte', 'esmalte-madeira', 'portas'),
+      ],
+      horasFixas: [
+        { id: 'h', descricao: 'Arrastar e cobrir os móveis', horasPintor: 2, horasAjudante: 0 },
+      ],
+      funcoes: [{ id: 'sinapi:88310', nome: 'Pintor', precoHora: digitado(3000) }],
+      extras: [],
+    };
+  };
+
+  it('uma casa comum cabe em duas páginas', async () => {
+    const arquivo = await gerarPdf(casaComum(), HOJE);
+    const paginas = (await arquivo.text()).match(/\/Type \/Page\b/g);
+    expect(paginas?.length).toBeLessThanOrEqual(2);
+  }, 30_000);
+
   const diagnostico = {
     condicoes: [{ condicao: 'umidade', parte: 25 }],
     brilho: false,
@@ -396,6 +553,120 @@ describe('PDF detalhado', () => {
       expect.arrayContaining(['Mão de obra', 'R$ 273,50', 'R$ 100,00', 'R$ 50,00', 'R$ 423,50']),
     );
     expect(t.join('\n')).not.toContain('R$ 20,00');
+  });
+
+  it('põe os preparos antes da pintura, sem "1 demão" onde não diz nada', () => {
+    const pecas = (id: string, catalogoId: string, demaos: number): Servico => ({
+      id,
+      catalogoId,
+      nome: `Item ${id}`,
+      ambienteId: 'a',
+      superficie: 'area',
+      demaos,
+      demaosPadrao: demaos,
+      consumos: [],
+      horas: [],
+      maoDeObra: { modo: 'm2', preco: digitado(1000) },
+    });
+    const o = orcamento();
+    o.servicos = [
+      pecas('pintura', 'pintura-parede-externa', 2),
+      pecas('fundo', 'fundo-preparador', 1),
+      pecas('lixa', 'lixamento-parede', 1),
+      pecas('raspagem', 'raspagem', 1),
+      pecas('limpeza', 'limpeza-parede', 1),
+      pecas('lona', 'protecao-piso', 1),
+    ];
+    const linhas = [
+      'Item lona · 10 m²',
+      'Item limpeza · 10 m²',
+      'Item raspagem · 10 m²',
+      'Item lixa · 10 m²',
+      'Item fundo · 10 m² · 1 demão',
+      'Item pintura · 10 m² · 2 demãos',
+    ];
+    const t = detalhado(o);
+    const inicio = t.indexOf(linhas[0]!);
+    expect(t.slice(inicio, inicio + linhas.length)).toEqual(linhas);
+  });
+
+  it('a quantidade necessária tem uma casa, para cima', () => {
+    const o = orcamento();
+    o.servicos = o.servicos.map((s) => ({
+      ...s,
+      consumos: [{ insumoId: 'i', porDemaoM2: 2.22331 }],
+    }));
+    expect(detalhado(o)).toContain('Necessário: 22,3 L');
+  });
+
+  it.each<[number, number, string]>([
+    [1.5, 1.1, 'paredes acima do azulejo (1,5 m)'],
+    // Até o teto não sobra parede: o cômodo mostra a sua altura.
+    [99, 2.6, 'pé-direito 2,6 m'],
+  ])('azulejo até %d m', (azulejoAteM, peDireitoM, texto) => {
+    const vaos = { quantidade: 0, larguraM: 0, alturaM: 0 };
+    const o = orcamento();
+    o.servicos = o.servicos.map((s) => ({ ...s, superficie: 'paredes' }));
+    o.ambientes = [
+      {
+        id: 'a',
+        nome: 'Cozinha',
+        medidas: { tipo: 'comodo', comprimentoM: 3, larguraM: 3, peDireitoM },
+        vaos: [],
+      },
+    ];
+    o.guia = {
+      teto: null,
+      imovel: 'casa',
+      elementos: ['paredes-internas'],
+      jeitoDeMedir: 'medidas',
+      comodos: [
+        {
+          id: 'a',
+          tipo: 'cozinha',
+          nome: 'Cozinha',
+          tamanho: { modo: 'medidas', comprimentoM: 3, larguraM: 3, alturaM: 2.6 },
+          portas: vaos,
+          janelas: vaos,
+          azulejoAteM,
+        },
+      ],
+      paredes: null,
+      externas: [],
+      pecas: [],
+      pisoM2: null,
+      moveis: null,
+      horasMoveis: null,
+      consertoAntes: false,
+      horasBuracos: null,
+      protegerPiso: null,
+      execucao: null,
+      andaime: null,
+      materiais: null,
+      respondidas: [],
+      descartados: [],
+    };
+    expect(detalhado(o)).toContain(`3 × 3 m, ${texto}`);
+  });
+
+  it('nenhum quadro tem a linha grossa de um cabeçalho que não existe', () => {
+    interface Quadro {
+      table: { body: unknown[] };
+      layout: { hLineWidth: (i: number, no: unknown) => number; hLineColor: () => string };
+    }
+    const quadros = (no: unknown): Quadro[] => {
+      if (typeof no !== 'object' || no === null) return [];
+      return 'layout' in no ? [no as Quadro] : Object.values(no).flatMap(quadros);
+    };
+    const o = orcamento();
+    const todos = quadros(montarDocumento(o, calcular(o), HOJE, { detalhado: true }).content);
+
+    expect(todos).toHaveLength(3); // materiais, extras e valor
+    for (const q of todos) {
+      const dentro = q.table.body.slice(1).map((_, i) => q.layout.hLineWidth(i + 1, q));
+      expect(dentro.every((largura) => largura === 1)).toBe(true);
+      expect(q.layout.hLineColor()).toBe('#aaaaaa');
+    }
   });
 
   it('mostra medida direta e piso', () => {

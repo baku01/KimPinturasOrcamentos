@@ -1,7 +1,8 @@
 import type { Content, TableCell, TDocumentDefinitions, TVirtualFileSystem } from 'pdfmake/interfaces';
 import { calcular } from './calculo';
-import { GRUPOS_DA_LISTA, listaDeCompras } from './compras';
+import { GRUPOS_DA_LISTA, enumerar, listaDeCompras, quantoPrecisa } from './compras';
 import { corDoComodo } from './guia/diagnostico';
+import { tudoAzulejado } from './guia/medidas';
 import { alvosDoGuia } from './guia/montar';
 import type { Condicao, Imovel } from './guia/tipos';
 import type {
@@ -48,13 +49,14 @@ interface Frase {
   ordem: number; // a ordem em que se faz: preparos antes do acabamento
   texto: string;
   demaos?: true;
+  semDemao?: true; // no detalhado, "1 demão" não diz nada
   semLocal?: true; // o texto já diz onde
 }
 
 const PREPARO_ATE = 9;
 const OUTRO_ORDEM = 12; // serviço digitado pela pessoa
 
-const lixamento: Frase = { ordem: 5, texto: 'Lixamento' };
+const lixamento: Frase = { ordem: 5, texto: 'Lixamento', semDemao: true };
 const selador: Frase = { ordem: 6, texto: 'Selador' };
 const preparador: Frase = { ordem: 6, texto: 'Fundo preparador' };
 const antiferrugem: Frase = { ordem: 6, texto: 'Fundo contra ferrugem' };
@@ -64,9 +66,14 @@ const latex: Frase = { ordem: 11, texto: 'Pintura com tinta acrílica', demaos: 
 const esmalte: Frase = { ordem: 11, texto: 'Pintura com esmalte', demaos: true };
 
 const FRASES: Record<string, Frase> = {
-  'protecao-piso': { ordem: 1, texto: 'Proteção do piso com lona', semLocal: true },
-  'limpeza-parede': { ordem: 2, texto: 'Limpeza' },
-  raspagem: { ordem: 3, texto: 'Raspagem da tinta solta' },
+  'protecao-piso': {
+    ordem: 1,
+    texto: 'Proteção do piso com lona',
+    semLocal: true,
+    semDemao: true,
+  },
+  'limpeza-parede': { ordem: 2, texto: 'Limpeza', semDemao: true },
+  raspagem: { ordem: 3, texto: 'Raspagem da tinta solta', semDemao: true },
   'remocao-madeira': { ordem: 3, texto: 'Remoção do esmalte ou verniz antigo' },
   'remocao-metal': { ordem: 3, texto: 'Remoção da tinta antiga e da ferrugem' },
   'tratamento-mofo': { ordem: 4, texto: 'Tratamento do mofo' },
@@ -96,7 +103,12 @@ const FRASES: Record<string, Frase> = {
   'esmalte-metal': esmalte,
   'repintura-metal': esmalte,
   'verniz-madeira': { ordem: 11, texto: 'Verniz', demaos: true },
-  'limpeza-final': { ordem: 20, texto: 'Limpeza do piso ao final', semLocal: true },
+  'limpeza-final': {
+    ordem: 20,
+    texto: 'Limpeza do piso ao final',
+    semLocal: true,
+    semDemao: true,
+  },
 };
 
 const EM: Record<Superficie, string> = {
@@ -115,7 +127,14 @@ const DE: Record<Superficie, string> = {
 const demaosPorExtenso = (n: number): string =>
   `${numero.format(n)} ${n === 1 ? 'demão' : 'demãos'}`;
 
-/** Uma linha por serviço; parede e teto iguais viram uma só. */
+const ORDEM_DAS_SUPERFICIES: Superficie[] = ['paredes', 'teto', 'area', 'piso'];
+
+const ordemDe = (s: Servico): number => FRASES[s.catalogoId ?? '']?.ordem ?? OUTRO_ORDEM;
+
+/**
+ * Uma linha por serviço; parede e teto iguais viram uma só, e os preparos da mesma parte
+ * com defeito também.
+ */
 function frases(servicos: Servico[]): string[] {
   interface Item {
     frase: Frase;
@@ -137,21 +156,34 @@ function frases(servicos: Servico[]): string[] {
     item.superficies.add(s.superficie);
     itens.set(chave, item);
   }
-  return [...itens.values()]
-    .sort((a, b) => a.frase.ordem - b.frase.ordem)
-    .map(({ frase, demaos, pct, superficies }) => {
-      const onde = [...superficies];
-      let texto = frase.texto;
-      if (pct < 100) {
-        const trecho = `cerca de ${String(pct)}% ${onde.map((x) => DE[x]).join(' e ')}`;
-        texto +=
-          frase.ordem <= PREPARO_ATE ? ` nos pontos com defeito (${trecho})` : ` em ${trecho}`;
-      } else if (!frase.semLocal) {
-        const locais = onde.map((x) => EM[x]).filter(Boolean).join(' e ');
-        if (locais) texto += ` ${locais}`;
-      }
-      return demaos === null ? texto : `${texto}, ${demaosPorExtenso(demaos)}`;
-    });
+  const emOrdem = [...itens.values()].sort((a, b) => a.frase.ordem - b.frase.ordem);
+  const ehPreparoParcial = (x: Item) => x.pct < 100 && x.frase.ordem <= PREPARO_ATE;
+
+  return emOrdem.flatMap((item): string[] => {
+    const { frase, demaos, pct } = item;
+    const grupo = ehPreparoParcial(item)
+      ? emOrdem.filter((x) => ehPreparoParcial(x) && x.pct === pct)
+      : [item];
+    if (grupo[0] !== item) return [];
+    const onde = ORDEM_DAS_SUPERFICIES.filter((s) => grupo.some((x) => x.superficies.has(s)));
+    const trecho = `cerca de ${String(pct)}% ${onde.map((x) => DE[x]).join(' e ')}`;
+    if (grupo.length > 1) {
+      const preparos = grupo.map(
+        ({ frase: f }) => f.texto.charAt(0).toLowerCase() + f.texto.slice(1),
+      );
+      return [`Preparo nos pontos com defeito (${trecho}): ${preparos.join(', ')}`];
+    }
+
+    let texto = frase.texto;
+    if (pct < 100) {
+      texto +=
+        frase.ordem <= PREPARO_ATE ? ` nos pontos com defeito (${trecho})` : ` em ${trecho}`;
+    } else if (!frase.semLocal) {
+      const locais = onde.map((x) => EM[x]).filter(Boolean).join(' e ');
+      if (locais) texto += ` ${locais}`;
+    }
+    return [demaos === null ? texto : `${texto}, ${demaosPorExtenso(demaos)}`];
+  });
 }
 
 // --- O que veio das respostas do guia -------------------------------------------------
@@ -185,19 +217,40 @@ function corDoAmbiente(o: Orcamento, ambienteId: string): string {
 const secao = (texto: string): Content => ({ text: texto, style: 'secao' });
 const titulo = (texto: string): Content => ({ text: texto, bold: true, margin: [0, 6, 0, 0] });
 
-/** Duas colunas, descrição e valor: legível na largura de um celular. */
-function tabela(linhas: { descricao: Content[]; valor: string }[]): Content {
-  const corpo: TableCell[][] = linhas.map((l) => [
-    { stack: l.descricao },
-    { text: l.valor, alignment: 'right', noWrap: true },
-  ]);
+/**
+ * Descrição e valor, separados só por fios finos: o `lightHorizontalLines` do pdfmake
+ * engrossa a primeira linha, como se houvesse cabeçalho.
+ */
+function duasColunas(corpo: TableCell[][]): Content {
   return {
     table: { widths: ['*', 'auto'], body: corpo, dontBreakRows: true },
-    layout: 'lightHorizontalLines',
+    layout: {
+      hLineWidth: (i: number, no: { table: { body: unknown[] } }) =>
+        i === 0 || i === no.table.body.length ? 0 : 1,
+      vLineWidth: () => 0,
+      hLineColor: () => '#aaaaaa',
+      paddingLeft: (i: number) => (i === 0 ? 0 : 8),
+      paddingRight: (i: number) => (i === 1 ? 0 : 8),
+    },
   };
 }
 
-function medidas(a: Ambiente): string {
+/** Duas colunas: legível na largura de um celular. */
+const tabela = (linhas: { descricao: Content[]; valor: string }[]): Content =>
+  duasColunas(
+    linhas.map((l) => [
+      { stack: l.descricao },
+      { text: l.valor, alignment: 'right', noWrap: true },
+    ]),
+  );
+
+/** Até onde vai o azulejo, quando ainda sobra parede acima dele. */
+function azulejoDe(o: Orcamento, ambienteId: string): number | null {
+  const c = o.guia?.comodos.find((x) => x.id === ambienteId);
+  return c && (c.azulejoAteM ?? 0) > 0 && !tudoAzulejado(c) ? c.azulejoAteM : null;
+}
+
+function medidas(o: Orcamento, a: Ambiente): string {
   const m = a.medidas;
   if (m.tipo === 'direto') {
     const areas = [
@@ -206,10 +259,18 @@ function medidas(a: Ambiente): string {
     ];
     return `Área informada: ${juntar(areas, ', ')}`;
   }
-  const base =
-    m.tipo === 'comodo'
-      ? `${numero.format(m.comprimentoM)} × ${numero.format(m.larguraM)} m, pé-direito ${numero.format(m.peDireitoM)} m`
-      : `Área informada: ${numero.format(m.areaM2)} m²`;
+  let base: string;
+  if (m.tipo === 'comodo') {
+    // Com azulejo, o pé-direito guardado é só a parede que sobra: não é a altura do cômodo.
+    const azulejo = azulejoDe(o, a.id);
+    const altura =
+      azulejo === null
+        ? `pé-direito ${numero.format(m.peDireitoM)} m`
+        : `paredes acima do azulejo (${numero.format(azulejo)} m)`;
+    base = `${numero.format(m.comprimentoM)} × ${numero.format(m.larguraM)} m, ${altura}`;
+  } else {
+    base = `Área informada: ${numero.format(m.areaM2)} m²`;
+  }
   if (a.vaos.length === 0) return base;
   const vaos = a.vaos.map(
     (v) =>
@@ -218,31 +279,51 @@ function medidas(a: Ambiente): string {
   return `${base} · vãos: ${vaos.join(', ')}`;
 }
 
-/** Ambientes com serviço. No detalhado, com medidas, área e nomes como no orçamento. */
+/** Preparos antes da pintura, com área e nomes como no orçamento. */
+function linhasDetalhadas(r: Resultado, servicos: Servico[]): string[] {
+  return [...servicos]
+    .sort((a, b) => ordemDe(a) - ordemDe(b))
+    .map((s) => {
+      const area = r.areas.find((x) => x.servicoId === s.id)?.areaM2;
+      const calada = s.demaos === 1 && FRASES[s.catalogoId ?? '']?.semDemao;
+      return juntar([
+        caber(s.nome),
+        SUPERFICIES[s.superficie],
+        area === undefined ? 'área pendente' : `${numero.format(area)} m²`,
+        calada ? '' : demaosPorExtenso(s.demaos),
+      ]);
+    });
+}
+
+/**
+ * Ambientes com serviço. Na proposta, os de mesmo serviço e mesma cor saem numa entrada só;
+ * no detalhado, cada um com as suas medidas.
+ */
 function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
-  return o.ambientes.flatMap((a): Content[] => {
+  interface Entrada {
+    ambiente: Ambiente;
+    nomes: string[];
+    linhas: string[];
+    cor: string;
+  }
+  const entradas = new Map<string, Entrada>();
+  for (const a of o.ambientes) {
     const servicos = o.servicos.filter((s) => s.ambienteId === a.id);
-    if (servicos.length === 0) return [];
-    const linhas = detalhado
-      ? servicos.map((s) => {
-          const area = r.areas.find((x) => x.servicoId === s.id)?.areaM2;
-          return juntar([
-            caber(s.nome),
-            SUPERFICIES[s.superficie],
-            area === undefined ? 'área pendente' : `${numero.format(area)} m²`,
-            demaosPorExtenso(s.demaos),
-          ]);
-        })
-      : frases(servicos);
+    if (servicos.length === 0) continue;
+    const linhas = detalhado ? linhasDetalhadas(r, servicos) : frases(servicos);
     const pintaParede = servicos.some((s) => s.superficie === 'paredes' || s.superficie === 'area');
     const cor = pintaParede ? corDoAmbiente(o, a.id) : '';
-    return [
-      titulo(caber(a.nome)),
-      ...(detalhado ? [{ text: medidas(a), style: 'detalhe' }] : []),
-      { ul: linhas },
-      ...(cor ? [`Cor: ${cor}`] : []),
-    ];
-  });
+    const chave = detalhado ? a.id : JSON.stringify([linhas, cor]);
+    const entrada = entradas.get(chave);
+    if (entrada) entrada.nomes.push(a.nome);
+    else entradas.set(chave, { ambiente: a, nomes: [a.nome], linhas, cor });
+  }
+  return [...entradas.values()].flatMap(({ ambiente, nomes, linhas, cor }): Content[] => [
+    titulo(caber(enumerar(nomes))),
+    ...(detalhado ? [{ text: medidas(o, ambiente), style: 'detalhe' }] : []),
+    { ul: linhas },
+    ...(cor ? [`Cor: ${cor}`] : []),
+  ]);
 }
 
 /**
@@ -303,19 +384,13 @@ function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | 
     unbreakable: true,
     stack: [
       secao('Valor'),
-      {
-        table: {
-          widths: ['*', 'auto'],
-          body: [
-            ...linhas.map(linha),
-            [
-              { text: 'Total', style: 'total' },
-              { text: reais(total), style: 'total', alignment: 'right', noWrap: true },
-            ],
-          ],
-        },
-        layout: 'lightHorizontalLines',
-      },
+      duasColunas([
+        ...linhas.map(linha),
+        [
+          { text: 'Total', style: 'total' },
+          { text: reais(total), style: 'total', alignment: 'right', noWrap: true },
+        ],
+      ]),
     ],
   };
 }
@@ -354,7 +429,7 @@ export const podeDetalhar = (o: Orcamento, r: Resultado): boolean =>
 function linhaMaterial(m: LinhaMaterial): { descricao: Content[]; valor: string } {
   const descricao: Content[] = [
     { text: caber(m.descricao), bold: true },
-    { text: `Necessário: ${numero.format(m.consumo)} ${m.unidade}`, style: 'detalhe' },
+    { text: `Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`, style: 'detalhe' },
   ];
   if (m.fornecedor === 'cliente') {
     descricao.push('Comprado pelo cliente');
@@ -414,10 +489,10 @@ function pagina(tituloDoArquivo: string, content: Content[]): TDocumentDefinitio
     // A5 com letra 11: lê-se na tela do celular e amplia bem na impressão em A4.
     pageSize: 'A5',
     pageMargins: [24, 24, 24, 32],
-    defaultStyle: { fontSize: 11, lineHeight: 1.15 },
+    defaultStyle: { fontSize: 11, lineHeight: 1.1 },
     styles: {
       titulo: { fontSize: 18, bold: true },
-      secao: { fontSize: 13, bold: true, margin: [0, 14, 0, 4] },
+      secao: { fontSize: 13, bold: true, margin: [0, 10, 0, 3] },
       detalhe: { fontSize: 9.5, color: '#444444' },
       total: { fontSize: 15, bold: true },
     },
@@ -463,18 +538,19 @@ export function montarDocumento(
     });
   }
 
+  // O que não foi informado não vira linha "não informado" na frente do cliente.
+  const prestador = caber(
+    juntar([o.prestador.nome, o.prestador.documento, o.prestador.contato]),
+  );
+  const local = o.regiao ? `${o.regiao.cidade}/${o.regiao.uf}` : '';
+  const cliente = [
+    caber(juntar([o.cliente.nome, o.cliente.contato])),
+    caber(juntar([o.cliente.enderecoObra, local], ' - ')),
+  ].filter(Boolean);
+
   content.push(
-    secao('Prestador'),
-    caber(juntar([o.prestador.nome, o.prestador.documento, o.prestador.contato])) ||
-      'Não informado',
-    secao('Cliente'),
-    caber(juntar([o.cliente.nome, o.cliente.contato])) || 'Não informado',
-    caber(
-      juntar(
-        [o.cliente.enderecoObra, o.regiao ? `${o.regiao.cidade}/${o.regiao.uf}` : ''],
-        ' - ',
-      ),
-    ) || 'Endereço da obra não informado',
+    ...(prestador ? [secao('Prestador'), prestador] : []),
+    ...(cliente.length > 0 ? [secao('Cliente'), ...cliente] : []),
     secao('Ambientes e serviços'),
     ...ambientes(o, r, detalhado),
     ...tambemIncluido(o, !detalhado),
@@ -496,18 +572,23 @@ export function montarDocumento(
     // Com o prazo calculado, o término só aparece se a pessoa digitou.
     ...(visitas > 0 && !termino ? [] : [`Término previsto: ${data(termino) || 'a combinar'}`]),
     `Validade: ${numero.format(validade)} dias a contar do recebimento deste orçamento.`,
-    'O que não está listado acima não está incluído e só será feito ou cobrado se as duas ' +
-      'partes combinarem.',
   );
   if (o.observacoes.trim() !== '') content.push(`Observações: ${caber(o.observacoes.trim())}`);
+  // A assinatura nunca vai sozinha para outra página: leva junto a frase que fecha.
   content.push({
     unbreakable: true,
-    margin: [0, 28, 0, 0],
     stack: [
-      'Aprovo este orçamento:',
-      { text: '______________________________', margin: [0, 18, 0, 0] },
-      'Assinatura do cliente',
-      { text: 'Data: ____/____/________', margin: [0, 12, 0, 0] },
+      'O que não está listado acima não está incluído e só será feito ou cobrado se as duas ' +
+        'partes combinarem.',
+      {
+        margin: [0, 16, 0, 0],
+        stack: [
+          'Aprovo este orçamento:',
+          { text: '______________________________', margin: [0, 14, 0, 0] },
+          'Assinatura do cliente',
+          { text: 'Data: ____/____/________', margin: [0, 8, 0, 0] },
+        ],
+      },
     ],
   });
 
