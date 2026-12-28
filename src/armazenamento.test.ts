@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   apagarChave,
   apagarRascunho,
+  apagarRascunhosIlegiveis,
   chaveLembrada,
   ErroArmazenamento,
   excluir,
@@ -16,6 +17,7 @@ import {
   listar,
   listarRascunhos,
   obter,
+  rascunhosIlegiveis,
   salvar,
   salvarConfig,
 } from './armazenamento';
@@ -280,6 +282,31 @@ describe('rascunhos', () => {
     expect(lerRascunho('quebrado')).toBeNull();
     expect(local.getItem('orc:v1:rascunho:quebrado')).toBe('{');
     expect(itensIgnorados()).toBe(0);
+  });
+
+  it('conta e apaga só os rascunhos ilegíveis', () => {
+    gravarRascunho(exemplo('a'));
+    local.setItem('orc:v1:rascunho:quebrado', '{');
+    local.setItem('orc:v1:rascunho:incompleto', '{"id":"incompleto"}');
+    local.setItem('orc:v1:orcamento:ruim', '{');
+    expect(rascunhosIlegiveis()).toBe(2);
+
+    apagarRascunhosIlegiveis();
+
+    expect(rascunhosIlegiveis()).toBe(0);
+    expect(local.getItem('orc:v1:rascunho:quebrado')).toBeNull();
+    expect(local.getItem('orc:v1:rascunho:incompleto')).toBeNull();
+    expect(lerRascunho('a')).toEqual(exemplo('a'));
+    expect(local.getItem('orc:v1:orcamento:ruim')).toBe('{');
+  });
+
+  it('não sobrescreve o rascunho com o que não poderia ser lido de volta', () => {
+    gravarRascunho(exemplo('a'));
+    const o = exemplo('a');
+    o.funcoes[0]!.precoHora.centavos = Number.MAX_SAFE_INTEGER + 1;
+
+    expect(gravarRascunho(o)).toBe(false);
+    expect(lerRascunho('a')).toEqual(exemplo('a'));
   });
 
   it('devolve false, sem lançar erro, quando não consegue gravar o rascunho', () => {

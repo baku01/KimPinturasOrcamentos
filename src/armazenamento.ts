@@ -192,17 +192,19 @@ function interpretar<T>(bruto: string | null, esquema: z.ZodType<T>): T | null {
 // --- orçamentos -----------------------------------------------------------
 
 /** Item corrompido é contado e deixado onde está, nunca apagado. */
+function chavesCom(prefixo: string): string[] {
+  try {
+    const chaves = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
+    return chaves.filter((chave) => chave !== null).filter((chave) => chave.startsWith(prefixo));
+  } catch {
+    return []; // Armazenamento indisponível: lista vazia.
+  }
+}
+
 function carregarTodos(prefixo: string): { orcamentos: Orcamento[]; ignorados: number } {
   const orcamentos: Orcamento[] = [];
   let ignorados = 0;
-  let chaves: (string | null)[] = [];
-  try {
-    chaves = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
-  } catch {
-    // Armazenamento indisponível: lista vazia.
-  }
-  for (const chave of chaves) {
-    if (!chave?.startsWith(prefixo)) continue;
+  for (const chave of chavesCom(prefixo)) {
     const orcamento = interpretar(ler('localStorage', chave), esquemaOrcamento);
     if (orcamento) orcamentos.push(orcamento);
     else ignorados++;
@@ -247,10 +249,15 @@ export function lerRascunho(id: string): Orcamento | null {
   return interpretar(ler('localStorage', PREFIXO_RASCUNHO + id), esquemaOrcamento);
 }
 
-/** Devolve false se não gravou (sem espaço ou bloqueado), para a tela avisar. */
+/**
+ * Devolve false se não gravou, para a tela avisar: sem espaço, bloqueado ou com valor que
+ * não poderia ser lido de volta. Nesse caso o rascunho anterior fica como estava.
+ */
 export function gravarRascunho(o: Orcamento): boolean {
   try {
-    gravar('localStorage', PREFIXO_RASCUNHO + o.id, JSON.stringify(o));
+    const texto = JSON.stringify(o);
+    if (!interpretar(texto, esquemaOrcamento)) return false;
+    gravar('localStorage', PREFIXO_RASCUNHO + o.id, texto);
     return true;
   } catch {
     return false;
@@ -259,6 +266,17 @@ export function gravarRascunho(o: Orcamento): boolean {
 
 export function apagarRascunho(id: string): void {
   remover('localStorage', PREFIXO_RASCUNHO + id);
+}
+
+/** Rascunhos que não abrem ainda guardam dados do cliente: a tela oferece apagá-los. */
+export function rascunhosIlegiveis(): number {
+  return carregarTodos(PREFIXO_RASCUNHO).ignorados;
+}
+
+export function apagarRascunhosIlegiveis(): void {
+  for (const chave of chavesCom(PREFIXO_RASCUNHO)) {
+    if (!interpretar(ler('localStorage', chave), esquemaOrcamento)) remover('localStorage', chave);
+  }
 }
 
 // --- configuração ---------------------------------------------------------
