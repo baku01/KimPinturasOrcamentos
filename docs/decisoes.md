@@ -34,6 +34,14 @@ O resto daqueles documentos continua valendo.
     `worker-src 'self'`.
 13. **PDF no celular:** gerar primeiro e depois oferecer Compartilhar e Baixar, porque o
     compartilhamento exige um toque recente.
+14. **Rascunho:** um por orçamento, no `localStorage`, gravado a cada mudança, para
+    sobreviver a aba fechada ou app encerrado no celular. Salvar, descartar ou excluir só
+    apaga o rascunho do mesmo id. Substitui a seção 4.2 da arquitetura.
+15. **Sugestão da IA vale para a região do pedido:** se a região mudar antes de aplicar, a
+    aplicação é bloqueada, com aviso.
+16. **Item inválido da IA** é descartado sozinho e contado nos avisos; o resto da resposta,
+    já cobrada, é aproveitado.
+17. **Extras:** `Extra` tem `catalogoId?` e `unidade?`, opcionais.
 
 ## Tipos (`src/tipos.ts`)
 
@@ -124,6 +132,12 @@ export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento;          // s
 // armazenamento.ts: seção 4.2 da arquitetura, com Config acrescida de `prestador: Prestador`, e
 export function exportarDados(): string;
 export function importarDados(json: string): { importados: number; ignorados: number };
+
+// rascunhos (decisão 14), no lugar de lerRascunho() e gravarRascunho(o | null)
+export function listarRascunhos(): Orcamento[];
+export function lerRascunho(id: string): Orcamento | null;
+export function gravarRascunho(o: Orcamento): void;
+export function apagarRascunho(id: string): void;
 
 // regiao.ts, lojas.ts: seção 4.3 da arquitetura
 
