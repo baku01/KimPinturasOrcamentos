@@ -2,8 +2,18 @@ import { useState } from 'react';
 import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
 import { CampoArea, CampoNumero, CampoTexto } from '../campos';
-import { dinheiro, hojeIso, irPara, mensagemDeErro, semFonte, textoDoTotal } from '../comum';
+import {
+  anunciar,
+  dinheiro,
+  focar,
+  hojeIso,
+  irPara,
+  mensagemDeErro,
+  semFonte,
+  textoDoTotal,
+} from '../comum';
 import { gruposPendentes } from './regras';
+import { linkWhatsapp, mensagemWhatsapp, telefoneWhatsapp } from './whatsapp';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
@@ -119,13 +129,14 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
         </div>
       </details>
 
-      <Pdf o={o} bloqueado={r.total === null} />
+      <Pdf o={o} total={r.total} />
     </section>
   );
 }
 
-// Gera primeiro e oferece Compartilhar depois: o compartilhamento exige um toque recente.
-function Pdf({ o, bloqueado }: { o: Orcamento; bloqueado: boolean }) {
+// Gera primeiro e oferece o envio depois: o compartilhamento exige um toque recente.
+function Pdf({ o, total }: { o: Orcamento; total: number | null }) {
+  const bloqueado = total === null;
   const [pronto, setPronto] = useState<{ arquivo: File; de: string } | null>(null);
   const [gerando, setGerando] = useState(false);
   const [aviso, setAviso] = useState({ texto: '', de: '' });
@@ -152,27 +163,72 @@ function Pdf({ o, bloqueado }: { o: Orcamento; bloqueado: boolean }) {
     <div className="pdf">
       <h3>PDF para o cliente</h3>
       {bloqueado ? <p className="nota">Resolva as pendências para gerar o PDF.</p> : null}
-      <button type="button" className="principal largo" disabled={bloqueado || gerando} onClick={() => void gerar()}>
+      <button type="button" className={arquivo ? 'largo' : 'principal largo'} disabled={bloqueado || gerando} onClick={() => void gerar()}>
         {gerando ? 'Gerando…' : 'Gerar PDF'}
       </button>
-      {arquivo ? (
-        <div className="acoes">
-          {podeCompartilhar(arquivo) ? (
-            <button
-              type="button"
-              onClick={() =>
-                void compartilhar(arquivo).catch(() =>
-                  avisar('Não foi possível compartilhar. Use Baixar PDF.'),
-                )
-              }
-            >
-              Compartilhar PDF
-            </button>
-          ) : null}
-          <button type="button" onClick={() => baixarArquivo(arquivo)}>Baixar PDF</button>
-        </div>
+      {arquivo && total !== null ? (
+        <Envio
+          arquivo={arquivo}
+          contato={o.cliente.contato}
+          mensagem={mensagemWhatsapp(o, total)}
+          aoFalhar={() => avisar('Não foi possível compartilhar. Use Baixar PDF.')}
+        />
       ) : null}
       <p role="status" className="nota">{aviso.de === conteudo ? aviso.texto : ''}</p>
     </div>
+  );
+}
+
+/** Com compartilhamento de arquivo, o PDF vai anexado; sem ele, baixa e abre a conversa. */
+function Envio({
+  arquivo,
+  contato,
+  mensagem,
+  aoFalhar,
+}: {
+  arquivo: File;
+  contato: string;
+  mensagem: string;
+  aoFalhar: () => void;
+}) {
+  const [baixado, setBaixado] = useState(false);
+  const anexa = podeCompartilhar(arquivo);
+
+  const enviar = () => {
+    if (anexa) {
+      void compartilhar(arquivo).catch(aoFalhar);
+      return;
+    }
+    baixarArquivo(arquivo);
+    setBaixado(true);
+    anunciar('PDF baixado. Abra a conversa no WhatsApp e anexe o arquivo.');
+    focar('link-whatsapp');
+  };
+
+  return (
+    <>
+      <div className="acoes">
+        <button type="button" className="principal" onClick={enviar}>Enviar pelo WhatsApp</button>
+        <button type="button" onClick={() => baixarArquivo(arquivo)}>Baixar PDF</button>
+      </div>
+      {anexa ? <p className="nota">Na lista que abrir, escolha o WhatsApp e o cliente.</p> : null}
+      {baixado ? (
+        <>
+          <p>PDF baixado. Abra a conversa e anexe o arquivo {arquivo.name}.</p>
+          {/* Link de verdade: janela aberta por código seria bloqueada. */}
+          <p id="link-whatsapp">
+            <a href={linkWhatsapp(contato, mensagem)} target="_blank" rel="noopener noreferrer">
+              Abrir conversa no WhatsApp
+            </a>
+          </p>
+          {telefoneWhatsapp(contato) === null ? (
+            <p className="nota">
+              Não há um número reconhecível em “Contato do cliente”: o WhatsApp abre sem número e
+              você escolhe a conversa.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </>
   );
 }

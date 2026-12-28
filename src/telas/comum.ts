@@ -161,7 +161,7 @@ export function focar(idElemento: string): void {
     const alvo = document.getElementById(idElemento);
     const focavel = alvo?.matches('input, select, textarea, button, [tabindex]')
       ? alvo
-      : alvo?.querySelector<HTMLElement>('input, select, textarea, button');
+      : alvo?.querySelector<HTMLElement>('input, select, textarea, button, a[href]');
     focavel?.focus();
   }, 0);
 }
