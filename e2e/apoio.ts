@@ -406,6 +406,69 @@ export async function naoEncoberto(page: Page, alvo: Locator): Promise<void> {
     .toBe('visível');
 }
 
+/** Nenhuma das larguras tem rolagem lateral; a janela volta ao tamanho que tinha. */
+export async function semRolagemLateral(
+  page: Page,
+  tela: string,
+  larguras: number[],
+): Promise<void> {
+  const inicial = page.viewportSize();
+  for (const largura of larguras) {
+    await page.setViewportSize({ width: largura, height: 740 });
+    const medida = await page.evaluate((limite) => {
+      const fora = [...document.querySelectorAll('body *')]
+        .filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > limite + 0.5)
+        .slice(0, 5)
+        .map((e) => e.outerHTML.slice(0, 120));
+      return { total: document.documentElement.scrollWidth, fora };
+    }, largura);
+    expect
+      .soft(medida.total, `${tela} em ${largura}px: ${medida.fora.join(' | ')}`)
+      .toBeLessThanOrEqual(largura);
+  }
+  if (inicial) await page.setViewportSize(inicial);
+}
+
+/** Elementos visíveis do seletor menores que 44 × 44 px. Rádio e caixa valem pelo rótulo. */
+export function menoresQue44(page: Page, seletor: string): Promise<string[]> {
+  return page.evaluate((alvos) => {
+    for (const detalhe of document.querySelectorAll('details')) detalhe.open = true;
+    return [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
+      const toque = elemento.matches('[type=radio], [type=checkbox]')
+        ? (elemento.closest('label') ?? elemento)
+        : elemento;
+      if (!toque.checkVisibility()) return [];
+      const { width, height } = toque.getBoundingClientRect();
+      if (width >= 43.5 && height >= 43.5) return [];
+      const rotulo = (elemento as HTMLInputElement).labels?.[0] ?? elemento;
+      const nome = elemento.getAttribute('aria-label') ?? rotulo.textContent?.trim() ?? '';
+      return [`${elemento.tagName} "${nome.slice(0, 60)}": ${width.toFixed(0)}×${height.toFixed(0)}`];
+    });
+  }, seletor);
+}
+
+export async function tabAte(page: Page, alvo: Locator): Promise<void> {
+  for (let i = 0; i < 120; i++) {
+    await page.keyboard.press('Tab');
+    if (await alvo.evaluate((e) => e === document.activeElement)) return;
+  }
+  throw new Error('elemento não alcançado com a tecla Tab');
+}
+
+/** Espera o service worker instalar e passar a controlar a página. */
+export async function aguardarControle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise<void>((pronto) =>
+        navigator.serviceWorker.addEventListener('controllerchange', () => pronto(), {
+          once: true,
+        }),
+      );
+    }
+  });
+}
+
 // --- chave de API (textos fictícios) --------------------------------------------------
 
 export type Provedor = 'anthropic' | 'openai';

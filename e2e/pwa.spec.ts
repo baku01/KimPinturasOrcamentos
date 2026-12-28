@@ -5,6 +5,7 @@ import {
   TITULO_CONVERSA,
   adicionarComodo,
   adicionarServico,
+  aguardarControle,
   artefato,
   baixarPdf,
   barra,
@@ -25,20 +26,6 @@ import { iniciarServidor } from './servidor';
 import type { Servidor } from './servidor';
 
 test.use({ serviceWorkers: 'allow' });
-
-/** Espera o service worker instalar e passar a controlar a página. */
-async function aguardarControle(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller) {
-      await new Promise<void>((pronto) =>
-        navigator.serviceWorker.addEventListener('controllerchange', () => pronto(), {
-          once: true,
-        }),
-      );
-    }
-  });
-}
 
 const nomesDosCaches = (page: Page) => page.evaluate(() => caches.keys());
 
