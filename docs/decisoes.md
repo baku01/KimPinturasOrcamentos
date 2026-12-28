@@ -53,6 +53,12 @@ O resto daqueles documentos continua valendo.
     para cima; sem horas, a pessoa digita. É um único extra, unidade "dia", que não muda
     sozinho quando as configurações mudam: a tela oferece recalcular. Avisar que a hora da
     tabela SINAPI já inclui um valor básico de transporte do trabalhador.
+19. **WhatsApp (R14):** o link `https://wa.me/` só leva texto, não anexa arquivo. Por isso o
+    caminho principal é o compartilhamento nativo com o PDF. Sem ele, baixar o PDF e
+    oferecer o link `wa.me` com o telefone do cliente e a mensagem. Telefone: só dígitos;
+    com 10 ou 11, acrescenta 55; com 12 ou 13 começando por 55, usa como está; senão, abre
+    sem número. A mensagem traz nome do prestador, total e validade, sem endereço da obra.
+    É link clicado pela pessoa, não destino de rede do app: a CSP não muda.
 
 ## Tipos (`src/tipos.ts`)
 
