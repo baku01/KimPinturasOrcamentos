@@ -1,8 +1,10 @@
+import { lerConfig } from '../../armazenamento';
 import { REFERENCIA, aplicarRegiao } from '../../padroes';
 import type { Coordenadas, Orcamento, Regiao } from '../../tipos';
 import { Localizar } from '../Localizar';
 import type { OrigemDaPosicao } from '../Localizar';
 import { CampoTexto } from '../campos';
+import { acharDeslocamento, kmDesatualizado, kmEstimadoPara } from './regras';
 
 export function ClienteRegiao({
   o,
@@ -13,6 +15,9 @@ export function ClienteRegiao({
   mudar: (f: (o: Orcamento) => Orcamento) => void;
   aoLocalizar: (coords: Coordenadas | null, origem: OrigemDaPosicao) => void;
 }) {
+  // Aparece já na troca; o bloco de deslocamento anuncia e explica.
+  const kmVelho = kmDesatualizado(acharDeslocamento(o), kmEstimadoPara(o, lerConfig().base));
+
   const usar = (regiao: Regiao, origem: OrigemDaPosicao) => {
     mudar((atual) => aplicarRegiao(atual, regiao));
     aoLocalizar(regiao.coords, origem);
@@ -39,6 +44,13 @@ export function ClienteRegiao({
       ) : (
         <p>Escolha a região para preencher os preços de referência.</p>
       )}
+
+      {kmVelho ? (
+        <p className="alerta">
+          Atenção: os km do deslocamento são da região ou do local de saída anterior. Confira o
+          bloco Deslocamento, em Custos.
+        </p>
+      ) : null}
 
       <Localizar
         atual={o.regiao}

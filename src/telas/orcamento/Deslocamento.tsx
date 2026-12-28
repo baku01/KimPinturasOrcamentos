@@ -1,17 +1,22 @@
 // Custo de deslocamento diário até a obra (R13, decisão 18).
+import { useState } from 'react';
 import { lerConfig } from '../../armazenamento';
-import type { Orcamento, Resultado } from '../../tipos';
+import type { Extra, Orcamento, Resultado } from '../../tipos';
 import { sugerirDias } from '../../deslocamento';
 import { CampoNumero } from '../campos';
 import { anunciar, dinheiro, focar, hojeIso, navegar, numero } from '../comum';
 import {
   acharDeslocamento,
+  alertaDeKm,
   calcularViagem,
   custoDigitado,
   dadosDaViagem,
   editarDeslocamento,
+  kmDesatualizado,
   kmEstimadoPara,
   mudancasDaViagem,
+  perguntaDeRecalculo,
+  restaurarDeslocamento,
 } from './regras';
 
 export function Deslocamento({
@@ -35,6 +40,11 @@ export function Deslocamento({
   const sugerido = sugerirDias(r);
   const subtotal = r.extras.find((l) => l.id === x?.id)?.subtotal ?? null;
   const porDia = x?.preco.centavos ?? null;
+  const kmVelho = kmDesatualizado(x, estimado);
+  // Como estava o bloco quando o campo recebeu o foco, para desfazer um número não entendido.
+  const [antes, setAntes] = useState<Extra | undefined>(undefined);
+  const guardar = () => setAntes(x);
+  const restaurar = () => mudar((a) => restaurarDeslocamento(a, antes));
 
   const base = config.base?.coords;
   const obra = o.regiao?.coords;
@@ -62,10 +72,8 @@ export function Deslocamento({
   const usarConfiguracoes = () => {
     if (!calculado) return;
     const preenchido = x && (x.preco.centavos !== null || dados.kmIdaVolta > 0 || x.quantidade > 0);
-    if (preenchido && mudancas.length > 0) {
-      const pergunta = `Atualizar o deslocamento?\n\n- ${mudancas.join('\n- ')}`;
-      if (!window.confirm(pergunta)) return;
-    }
+    const pergunta = perguntaDeRecalculo(x, calculado.extra);
+    if (preenchido && mudancas.length > 0 && !window.confirm(pergunta)) return;
     mudar((a) => calcularViagem(a, r, config, hoje)?.orcamento ?? a);
     anunciar('Deslocamento calculado. É uma estimativa: confira os valores.');
     focar('km-deslocamento');
@@ -109,12 +117,18 @@ export function Deslocamento({
               valor={dados.kmIdaVolta}
               casas={1}
               aoMudar={(v) => editar({ km: v ?? Number.NaN })}
+              aoFocar={guardar}
+              aoRestaurar={restaurar}
               descricao={
-                dados.kmEstimado
-                  ? 'Estimativa: linha reta × 1,3, ida e volta.'
-                  : estimado !== null && dados.kmIdaVolta > 0 && dados.kmIdaVolta !== estimado
-                    ? `Digitado. A estimativa pela posição atual é ${numero(estimado)} km; para usá-la, apague e recalcule.`
-                    : undefined
+                kmVelho ? (
+                  <span className="alerta" role="alert">
+                    {alertaDeKm(estimado, calculado !== null)}
+                  </span>
+                ) : dados.kmEstimado ? (
+                  'Estimativa: linha reta × 1,3, ida e volta.'
+                ) : estimado !== null && dados.kmIdaVolta > 0 && dados.kmIdaVolta !== estimado ? (
+                  `Digitado. A estimativa pela posição atual é ${numero(estimado)} km; para usá-la, apague e recalcule.`
+                ) : undefined
               }
             />
           </div>
@@ -123,6 +137,8 @@ export function Deslocamento({
             valor={x?.quantidade ?? null}
             zeroVazio
             aoMudar={(v) => editar({ dias: v ?? 0 })}
+            aoFocar={guardar}
+            aoRestaurar={restaurar}
             descricao={
               sugerido !== null
                 ? `Sugestão: ${numero(sugerido)} (função com mais horas, em dias de 8 horas).`
@@ -137,19 +153,25 @@ export function Deslocamento({
             casas={2}
             reais
             aoMudar={(v) => editar({ centavos: v === null ? null : Math.round(v * 100) })}
+            aoFocar={guardar}
+            aoRestaurar={restaurar}
             descricao={
               custoDigitado(x)
-                ? 'Valor digitado por você.'
-                : porDia !== null
-                  ? 'Estimativa: km ÷ consumo × preço do litro + outros gastos.'
-                  : undefined
+                ? calculado
+                  ? 'Valor digitado por você. Para voltar ao calculado, apague e toque em Recalcular.'
+                  : 'Valor digitado por você.'
+                : porDia === null
+                  ? undefined
+                  : kmVelho
+                    ? 'Calculado com os km anteriores.'
+                    : 'Estimativa: km ÷ consumo × preço do litro + outros gastos.'
             }
           />
         </div>
 
         {x ? (
           <p>
-            Total do deslocamento (estimativa):{' '}
+            Total do deslocamento ({kmVelho ? 'com os km anteriores' : 'estimativa'}):{' '}
             <strong>{subtotal === null ? 'Pendente' : dinheiro(subtotal)}</strong>
           </p>
         ) : null}

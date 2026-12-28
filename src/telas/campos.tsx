@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import type { Preco } from '../tipos';
 import {
+  anunciar,
   descreverOrigem,
   dominio,
   hojeIso,
@@ -72,7 +73,10 @@ export function CampoEscolha({
 /**
  * Número com vírgula e teclado decimal. Vazio vira `null`. Texto não entendido não muda o
  * valor, para não apagar o que já valia (com `vazioSeRecusado`, vira `null`: é para quem
- * só usa o valor ao enviar). Ao sair do campo o valor é reescrito como foi entendido.
+ * só usa o valor ao enviar). Ao sair do campo o valor é reescrito como foi entendido; se o
+ * texto ficou não entendido, volta o valor de antes do foco, porque o que se digitou no meio
+ * ("4" de "4O") não é o que a pessoa quis. Quem guarda mais que o número usa `aoFocar` e
+ * `aoRestaurar`.
  * Com `zeroVazio`, o zero recebido aparece como campo em branco.
  */
 export function CampoNumero({
@@ -83,6 +87,8 @@ export function CampoNumero({
   zeroVazio = false,
   reais = false,
   vazioSeRecusado = false,
+  aoFocar,
+  aoRestaurar,
   descricao,
 }: {
   rotulo: string;
@@ -92,6 +98,8 @@ export function CampoNumero({
   zeroVazio?: boolean;
   reais?: boolean;
   vazioSeRecusado?: boolean;
+  aoFocar?: () => void;
+  aoRestaurar?: () => void;
   descricao?: ReactNode;
 }) {
   const id = useId();
@@ -104,6 +112,8 @@ export function CampoNumero({
   };
   const [texto, setTexto] = useState(() => escrever(valor));
   const [anterior, setAnterior] = useState(valor);
+  const [antesDoFoco, setAntesDoFoco] = useState(valor);
+  const [enviou, setEnviou] = useState(false); // algum valor saiu do campo desde o foco
 
   // O valor mudou por fora (preço de referência, IA): atualiza o texto.
   if (!Object.is(valor, anterior)) {
@@ -112,6 +122,8 @@ export function CampoNumero({
   }
   const recusado = texto.trim() !== '' && lerNumero(texto) === null;
   const notas = [recusado ? `${id}-erro` : '', descricao ? `${id}-nota` : ''].join(' ').trim();
+  const queVale = (v: number | null) =>
+    escrever(v) ? `Continua valendo: ${escrever(v)}.` : 'O campo está sem valor.';
 
   return (
     <div className="campo">
@@ -124,20 +136,34 @@ export function CampoNumero({
         value={texto}
         aria-invalid={recusado}
         aria-describedby={notas || undefined}
+        onFocus={() => {
+          setAntesDoFoco(valor);
+          setEnviou(false);
+          aoFocar?.();
+        }}
         onBlur={() => {
-          if (!recusado) setTexto(escrever(valor));
+          if (!recusado) {
+            setTexto(escrever(valor));
+          } else if (enviou && !vazioSeRecusado) {
+            if (aoRestaurar) aoRestaurar();
+            else aoMudar(normal(antesDoFoco));
+            setAnterior(antesDoFoco); // o texto recusado fica, com o aviso
+            anunciar(`Número não entendido. ${queVale(antesDoFoco)}`);
+          }
         }}
         onChange={(e) => {
           const digitado = e.target.value;
           setTexto(digitado);
           const lido = lerNumero(digitado);
-          if (lido !== null || digitado.trim() === '' || vazioSeRecusado) aoMudar(lido);
+          if (lido !== null || digitado.trim() === '' || vazioSeRecusado) {
+            setEnviou(true);
+            aoMudar(lido);
+          }
         }}
       />
       {recusado ? (
         <p className="alerta" id={`${id}-erro`}>
-          Número não entendido. Escreva como 1.500,50.
-          {escrever(valor) ? ` Continua valendo: ${escrever(valor)}.` : ''}
+          Número não entendido. Escreva como 1.500,50. {queVale(valor)}
         </p>
       ) : null}
       {descricao ? (
@@ -159,6 +185,8 @@ export function CampoPreco({
   preco: Preco;
   aoMudar: (preco: Preco) => void;
 }) {
+  // Repor só o número marcaria como digitado um preço de referência.
+  const [antes, setAntes] = useState(preco);
   const url =
     preco.origem && preco.origem.tipo !== 'digitado' && preco.origem.url
       ? linkSeguro(preco.origem.url)
@@ -169,6 +197,8 @@ export function CampoPreco({
       valor={preco.centavos === null ? null : preco.centavos / 100}
       casas={2}
       reais
+      aoFocar={() => setAntes(preco)}
+      aoRestaurar={() => aoMudar(antes)}
       aoMudar={(valor) =>
         aoMudar(
           valor === null

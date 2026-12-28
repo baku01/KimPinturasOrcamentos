@@ -373,6 +373,25 @@ function comPreco(o: Orcamento, preco: Preco): Orcamento {
   return { ...o, extras: o.extras.map((x) => (x.id === id ? { ...x, preco } : x)) };
 }
 
+/** Sem km, dias nem custo não há o que cobrar, e a linha pendente travaria o PDF. */
+function semLinhaVazia(o: Orcamento): Orcamento {
+  const x = acharDeslocamento(o);
+  if (!x || x.preco.centavos !== null || x.quantidade > 0 || dadosDaViagem(x).kmIdaVolta > 0) return o;
+  return { ...o, extras: o.extras.filter((e) => e.id !== x.id) };
+}
+
+/** Desfaz o que foi digitado no bloco desde que o campo recebeu o foco. */
+export function restaurarDeslocamento(o: Orcamento, anterior: Extra | undefined): Orcamento {
+  // A linha pode ter sido apagada e recriada no mesmo foco, já com outro id.
+  const atual = acharDeslocamento(o)?.id;
+  const outros = o.extras.filter((e) => e.id !== atual);
+  if (!anterior) return { ...o, extras: outros };
+  const extras = atual
+    ? o.extras.map((e) => (e.id === atual ? anterior : e))
+    : [...outros, anterior];
+  return { ...o, extras };
+}
+
 /** Um campo digitado no bloco. O custo por dia informado à mão não é refeito pela conta. */
 export function editarDeslocamento(
   o: Orcamento,
@@ -384,19 +403,22 @@ export function editarDeslocamento(
   const d = parte.km === undefined ? dados : { ...dados, kmIdaVolta: parte.km, kmEstimado: false };
   const novo = aplicarDeslocamento(o, d, parte.dias ?? antes?.quantidade ?? 0, hoje);
   if (parte.centavos !== undefined) {
-    return comPreco(
-      novo,
-      parte.centavos === null
-        ? { centavos: null, origem: null }
-        : { centavos: parte.centavos, origem: { tipo: 'digitado', data: hoje } },
+    return semLinhaVazia(
+      comPreco(
+        novo,
+        parte.centavos === null
+          ? { centavos: null, origem: null }
+          : { centavos: parte.centavos, origem: { tipo: 'digitado', data: hoje } },
+      ),
     );
   }
-  return antes && custoDigitado(antes) ? comPreco(novo, antes.preco) : novo;
+  return semLinhaVazia(antes && custoDigitado(antes) ? comPreco(novo, antes.preco) : novo);
 }
 
 /**
  * O que "Usar minhas configurações" e "Recalcular" colocam no orçamento; null sem os dados
- * do veículo. Km digitado é mantido; "outros gastos" em branco conta como zero.
+ * do veículo. Km e custo por dia digitados são mantidos; os dias seguem a sugestão, porque
+ * o que se salva não diz se foram digitados. "Outros gastos" em branco conta como zero.
  */
 export function calcularViagem(
   o: Orcamento,
@@ -418,8 +440,7 @@ export function calcularViagem(
     outrosPorDia: v.outrosPorDia || 0,
   };
   let orcamento = aplicarDeslocamento(o, d, sugerirDias(r) ?? antes?.quantidade ?? 0, hoje);
-  // Sem km não há conta: o valor digitado continua valendo.
-  if (antes && custoDiario(d) === null && custoDigitado(antes)) orcamento = comPreco(orcamento, antes.preco);
+  if (antes && custoDigitado(antes)) orcamento = comPreco(orcamento, antes.preco);
   const extra = acharDeslocamento(orcamento);
   return extra ? { orcamento, extra } : null;
 }
@@ -447,4 +468,35 @@ export function mudancasDaViagem(antes: Extra | undefined, depois: Extra): strin
     ...linha('custo por dia', antes?.preco.centavos ?? null, depois.preco.centavos, dinheiro),
     ...(veiculoMudou ? ['dados do veículo atualizados'] : []),
   ];
+}
+
+export function perguntaDeRecalculo(antes: Extra | undefined, depois: Extra): string {
+  const avisos = [
+    ...(antes && antes.quantidade > 0 && antes.quantidade !== depois.quantidade
+      ? ['Se você digitou os dias, eles serão trocados pela sugestão dos serviços.']
+      : []),
+    ...(custoDigitado(antes) ? ['O custo por dia que você digitou continua.'] : []),
+  ];
+  const lista = mudancasDaViagem(antes, depois).map((m) => `- ${m}`);
+  return ['Atualizar o deslocamento?', lista.join('\n'), ...avisos].join('\n\n');
+}
+
+// Km estimados para uma posição que já não é a atual não podem passar por estimativa.
+
+export function kmDesatualizado(x: Extra | undefined, estimado: number | null): boolean {
+  const { kmEstimado, kmIdaVolta } = dadosDaViagem(x);
+  return kmEstimado && kmIdaVolta > 0 && kmIdaVolta !== estimado;
+}
+
+export function alertaDeKm(estimado: number | null, podeRecalcular: boolean): string {
+  const agora =
+    estimado === null
+      ? 'Agora não há estimativa.'
+      : `A estimativa agora é de ${numero(estimado)} km.`;
+  const fazer = !podeRecalcular
+    ? 'Digite os km ou complete o veículo em Configurações.'
+    : estimado === null
+      ? 'Toque em Recalcular e digite os km.'
+      : 'Toque em Recalcular.';
+  return `Atenção: estes km são da região ou do local de saída anterior. ${agora} ${fazer}`;
 }

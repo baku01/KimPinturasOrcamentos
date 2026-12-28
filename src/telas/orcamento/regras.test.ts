@@ -5,23 +5,28 @@ import type { Ambiente, Orcamento, Preco } from '../../tipos';
 import {
   TODOS,
   acharDeslocamento,
+  alertaDeKm,
   aplicarPlano,
   calcularViagem,
   custoDigitado,
   definirEmbalagem,
   detalheDoRascunho,
   editarDeslocamento,
+  kmDesatualizado,
+  kmEstimadoPara,
   gruposPendentes,
   mensagemDoPlano,
   mudancasDaViagem,
   nomeNovoAmbiente,
   pareceLataNoCampoPorUnidade,
+  perguntaDeRecalculo,
   planejarServicos,
   precisaEscolherSuperficie,
   precosPerdidos,
   rascunhoTemConteudo,
   referenciaPorUnidade,
   removerAmbiente,
+  restaurarDeslocamento,
   rotuloDoRascunho,
   trocarMedida,
 } from './regras';
@@ -283,6 +288,56 @@ describe('deslocamento', () => {
     expect(custoDigitado(acharDeslocamento(outroKm))).toBe(true);
     expect(acharDeslocamento(outroKm)?.preco.centavos).toBe(9999);
     expect(outroKm.extras).toHaveLength(1);
+    // Recalcular refaz o resto e não toca no custo digitado.
+    expect(calcularCom(outroKm)?.extra.preco.centavos).toBe(9999);
+  });
+
+  it('avisa na confirmação o que troca os dias e o que continua', () => {
+    const digitado = editarDeslocamento(obra, { km: 30, dias: 5, centavos: 9999 }, '2000-01-01');
+    const antes = acharDeslocamento(digitado);
+    const depois = calcularCom(digitado)?.extra;
+    const pergunta = antes && depois ? perguntaDeRecalculo(antes, { ...depois, quantidade: 3 }) : '';
+    expect(pergunta).toContain('- dias: de 5 para 3');
+    expect(pergunta).toContain('Se você digitou os dias');
+    expect(pergunta).toContain('O custo por dia que você digitou continua.');
+  });
+
+  it('não cria nem mantém linha sem km, dias e custo', () => {
+    expect(editarDeslocamento(obra, { km: Number.NaN }, '2000-01-01').extras).toEqual([]);
+    expect(editarDeslocamento(obra, { dias: 0 }, '2000-01-01').extras).toEqual([]);
+    const comDias = editarDeslocamento(obra, { dias: 2 }, '2000-01-01');
+    expect(comDias.extras).toHaveLength(1);
+    expect(editarDeslocamento(comDias, { dias: 0 }, '2000-01-01').extras).toEqual([]);
+    const comKm = editarDeslocamento(comDias, { km: 10 }, '2000-01-01');
+    expect(editarDeslocamento(comKm, { dias: 0 }, '2000-01-01').extras).toHaveLength(1);
+  });
+
+  it('desfaz o que foi digitado, sem marcar o km estimado como digitado', () => {
+    const feito = calcularCom(obra)?.orcamento ?? obra;
+    const antes = acharDeslocamento(feito);
+    const mexido = editarDeslocamento(feito, { km: 4 }, '2000-01-01');
+    expect(restaurarDeslocamento(mexido, antes).extras).toEqual(feito.extras);
+    expect(restaurarDeslocamento(obra, antes).extras).toEqual(feito.extras);
+    const recriado = editarDeslocamento(obra, { dias: 4 }, '2000-01-01');
+    expect(restaurarDeslocamento(recriado, antes).extras).toEqual(feito.extras);
+    expect(restaurarDeslocamento(mexido, undefined).extras).toEqual([]);
+  });
+
+  it('alerta quando o km estimado é de outra posição, e nunca para o digitado', () => {
+    const feito = calcularCom(obra)?.orcamento ?? obra;
+    const x = acharDeslocamento(feito);
+    expect(kmDesatualizado(x, kmEstimadoPara(feito, base))).toBe(false);
+    const longe: Orcamento = {
+      ...feito,
+      regiao: { cidade: 'Outra', uf: 'SP', coords: { lat: 0, lon: 0.5 } },
+    };
+    expect(kmDesatualizado(x, kmEstimadoPara(longe, base))).toBe(true);
+    expect(kmDesatualizado(x, null)).toBe(true);
+    const digitado = editarDeslocamento(feito, { km: 30 }, '2000-01-01');
+    expect(kmDesatualizado(acharDeslocamento(digitado), null)).toBe(false);
+    expect(alertaDeKm(145, true)).toContain('A estimativa agora é de 145 km. Toque em Recalcular.');
+    expect(alertaDeKm(null, true)).toContain('Toque em Recalcular e digite os km.');
+    expect(alertaDeKm(null, false)).toContain('complete o veículo');
   });
 
   it('refaz o custo calculado quando o km muda e avisa o que recalcular muda', () => {
