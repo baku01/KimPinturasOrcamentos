@@ -110,17 +110,33 @@ function semServicosQueNaoCabem(s: Sugestao, pedido: PedidoIA): Sugestao {
 
 const chaveDe = (descricao: string) => descricao.trim().toLocaleLowerCase('pt-BR');
 
-// Ida à obra é calculada pelo app: a IA não cria nem muda.
-const ehDeslocamento = (descricao: string) =>
-  /\b(deslocamentos?|combustivel|gasolina)\b/.test(semAcento(descricao));
+// Ida do prestador à obra, que o app calcula: a IA não cria nem muda. Levar móveis,
+// material ou entulho é outro serviço. Os dois padrões valem sobre o texto sem acentos.
+const IDA_A_OBRA =
+  /\b(desloca\w*|transport\w*|viage(m|ns)|pedagios?|estacionamentos?|combustive(l|is)|gasolina)\b/;
+const CARGA =
+  /\b(de|do|da|dos|das|transportar|deslocar)\s+((os|as|o|todos?|todas?|[a-z]+ e)\s+)*(movel|moveis|mobilia|material|materiais|entulhos?)\b/;
+
+function ehDeslocamento(descricao: string): boolean {
+  const texto = semAcento(descricao);
+  return IDA_A_OBRA.test(texto) && !CARGA.test(texto);
+}
+
+const ehAndaime = (descricao: string) => /\bandaimes?\b/.test(semAcento(descricao));
+const extraDeAndaime = (e: Extra) =>
+  e.catalogoId?.startsWith('andaime-') === true || ehAndaime(e.descricao);
 
 /** Quantidade e preço estão na unidade do próprio extra, que a IA não conhece. */
 const temUnidadePropria = (e: Extra) => e.unidade !== undefined || e.deslocamento !== undefined;
 
-function extrasComUnidade({ extras, cliente }: Orcamento): string[] {
+/** Descrições dos extras escolhidos, sem dados do cliente. */
+function descricoesDosExtras(
+  { extras, cliente }: Orcamento,
+  escolher: (e: Extra) => boolean,
+): string[] {
   const doApp = new Set(EXTRAS_SUGERIDOS.map((e) => e.nome));
   return extras
-    .filter(temUnidadePropria)
+    .filter(escolher)
     .map(({ descricao }) =>
       doApp.has(descricao) ? descricao : semDadosDoCliente(descricao, cliente),
     );
@@ -129,12 +145,16 @@ function extrasComUnidade({ extras, cliente }: Orcamento): string[] {
 /** Tira os extras que a IA não pode criar nem mudar e conta isso nos avisos da prévia. */
 function semExtrasDoApp(s: Sugestao, pedido: PedidoIA): Sugestao {
   const protegidos = new Set(pedido.extrasComUnidade.map(chaveDe));
-  const extras = s.extras.filter(
-    (e) => !ehDeslocamento(e.descricao) && !protegidos.has(chaveDe(e.descricao)),
-  );
+  const andaimes = new Set(pedido.andaimes.map(chaveDe));
+  const extras = s.extras.filter(({ descricao }) => {
+    const chave = chaveDe(descricao);
+    // Com andaime no orçamento, só passa o que se refere a um dos que já estão lá.
+    const outroAndaime = andaimes.size > 0 && ehAndaime(descricao) && !andaimes.has(chave);
+    return !ehDeslocamento(descricao) && !protegidos.has(chave) && !outroAndaime;
+  });
   const fora = s.extras.length - extras.length;
   if (fora === 0) return s;
-  const texto = `Extras sugeridos que ficaram de fora, porque o app calcula o deslocamento e a IA não muda extra com unidade própria: ${fora}.`;
+  const texto = `Extras sugeridos que ficaram de fora (o app calcula o deslocamento, não muda extra com unidade própria e não repete andaime): ${fora}.`;
   return { ...s, extras, avisos: [...s.avisos, texto] };
 }
 
@@ -192,7 +212,8 @@ export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: stri
     lojas: lojas
       .flatMap(({ nome, site }) => (nome ? [{ nome, site }] : []))
       .slice(0, MAX_LOJAS),
-    extrasComUnidade: extrasComUnidade(o),
+    extrasComUnidade: descricoesDosExtras(o, temUnidadePropria),
+    andaimes: descricoesDosExtras(o, extraDeAndaime),
   };
 }
 
@@ -290,6 +311,7 @@ export function aplicarSugestao(
     };
   }
 
+  const jaTemAndaime = o.extras.some(extraDeAndaime);
   for (const item of s.extras) {
     const descricao = item.descricao.trim();
     if (!descricao || ehDeslocamento(descricao)) continue;
@@ -299,6 +321,7 @@ export function aplicarSugestao(
         : precoIA(item.precoReais, item.fonteUrl);
     const atual = novo.extras.find((e) => chaveDe(e.descricao) === chaveDe(descricao));
     if (atual && temUnidadePropria(atual)) continue;
+    if (!atual && jaTemAndaime && ehAndaime(descricao)) continue;
     novo = {
       ...novo,
       extras: atual

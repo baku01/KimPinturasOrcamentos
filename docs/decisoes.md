@@ -191,6 +191,7 @@ export interface PedidoIA {
   insumos: { id: string; nome: string; unidade: Unidade }[];
   funcoes: { id: string; nome: string }[];
   lojas: { nome: string; site: string | null }[];     // no máximo 15
+  andaimes: string[];                                 // andaimes já no orçamento: a IA não cria outro
   extrasComUnidade: string[];                         // descrições que a IA não pode mudar, sem dados do cliente
 }
 export interface Sugestao {

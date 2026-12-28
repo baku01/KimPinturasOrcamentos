@@ -166,6 +166,7 @@ describe('montarPedido', () => {
       'Aluguel de andaime de fachada', // nome do app, não é cortado
       'Caçamba da [removido]',
     ]);
+    expect(montarPedido(o, [], '').andaimes).toEqual(['Aluguel de andaime de fachada']);
   });
 
   it('manda no máximo 15 lojas com nome, só com nome e site', () => {
@@ -310,20 +311,56 @@ describe('aplicarSugestao', () => {
     expect(novo.extras[2]).toMatchObject({ quantidade: 2, preco: { centavos: 1234 } });
   });
 
-  it('não cria extra de deslocamento nem de combustível', () => {
+  const comExtras = (o: Orcamento, ...descricoes: string[]) =>
+    aplicarSugestao(o, { ...vazia, extras: descricoes.map(extraDaIA) }, 'openai', HOJE);
+
+  it.each([
+    'Deslocamento',
+    'DESLOCAMENTOS da equipe',
+    'Transporte até a obra',
+    'Viagem',
+    'Duas viagens',
+    'Pedágio',
+    'Estacionamento',
+    'Combustível',
+    'Gasolina',
+    'Deslocamento até a obra com material',
+  ])('não cria extra de ida do prestador: %s', (descricao) => {
     const base = orcamento();
-    const novo = aplicarSugestao(
-      base,
-      {
-        ...vazia,
-        extras: ['Deslocamento', 'DESLOCAMENTOS da equipe', 'Combustível', 'Gasolina'].map(
-          extraDaIA,
-        ),
-      },
-      'openai',
-      HOJE,
-    );
-    expect(novo).toEqual(base);
+    expect(comExtras(base, descricao)).toEqual(base);
+  });
+
+  it.each([
+    'Deslocamento de móveis',
+    'Deslocamento e proteção da mobília',
+    'Transportar os móveis',
+    'Transporte de material',
+    'Transporte de tintas e materiais',
+    'Retirada e transporte do entulho',
+  ])('cria o extra de carga: %s', (descricao) => {
+    expect(comExtras(orcamento(), descricao).extras).toMatchObject([{ descricao }]);
+  });
+
+  it('não cria andaime quando o orçamento já tem um', () => {
+    const doCatalogo: Orcamento = {
+      ...orcamento(),
+      extras: [{ ...novoExtra('andaime-torre-aluguel', 'SP'), descricao: 'Torre' }],
+    };
+    expect(comExtras(doCatalogo, 'Andaime', 'Montagem de andaimes')).toEqual(doCatalogo);
+
+    const digitadoSemPreco: Orcamento = {
+      ...orcamento(),
+      extras: [{ id: 'x1', descricao: 'Andaime', quantidade: 2, preco: semPreco }],
+    };
+    const novo = comExtras(digitadoSemPreco, 'andaime', 'Aluguel de andaime', 'Lona');
+    // O que já existe recebe o preço; só o andaime novo fica de fora.
+    expect(novo.extras.map((e) => e.descricao)).toEqual(['Andaime', 'Lona']);
+    expect(novo.extras[0]?.preco.centavos).toBe(1234);
+  });
+
+  it('cria os extras de andaime quando não há nenhum', () => {
+    const novo = comExtras(orcamento(), 'Aluguel de andaime', 'Montagem de andaime');
+    expect(novo.extras).toHaveLength(2);
   });
 
   it('troca preço de referência ou nulo e acrescenta embalagem nova', () => {
@@ -487,11 +524,17 @@ describe('pedirSugestao', () => {
     });
     const lida = await sugerir(o, {
       ...vazia,
-      extras: ['aluguel de andaime de fachada', 'Deslocamento', 'Lona'].map(extra),
+      extras: [
+        'aluguel de andaime de fachada',
+        'Montagem de andaime',
+        'Pedágio',
+        'Transporte de entulho',
+        'Lona',
+      ].map(extra),
     });
-    expect(lida.extras).toEqual([extra('Lona')]);
+    expect(lida.extras).toEqual([extra('Transporte de entulho'), extra('Lona')]);
     expect(lida.avisos).toEqual([
-      'Extras sugeridos que ficaram de fora, porque o app calcula o deslocamento e a IA não muda extra com unidade própria: 2.',
+      'Extras sugeridos que ficaram de fora (o app calcula o deslocamento, não muda extra com unidade própria e não repete andaime): 3.',
     ]);
   });
 

@@ -25,6 +25,7 @@ export interface PedidoIA {
   funcoes: { id: string; nome: string }[];
   lojas: { nome: string; site: string | null }[];
   extrasComUnidade: string[]; // descrições dos extras que a IA não pode mudar
+  andaimes: string[]; // descrições dos extras de andaime já no orçamento
 }
 
 export interface Sugestao {
@@ -122,13 +123,13 @@ export function localDoUsuario(p: PedidoIA) {
   };
 }
 
-export const INSTRUCOES = `Você ajuda a montar orçamentos de pintura no Brasil. A mensagem é um JSON com a cidade, a UF, a descrição do serviço, os ambientes, o catálogo de serviços, os serviços já incluídos, os insumos, as funções de mão de obra, lojas da região e os extras com unidade própria (extrasComUnidade).
+export const INSTRUCOES = `Você ajuda a montar orçamentos de pintura no Brasil. A mensagem é um JSON com a cidade, a UF, a descrição do serviço, os ambientes, o catálogo de serviços, os serviços já incluídos, os insumos, as funções de mão de obra, lojas da região, os extras com unidade própria (extrasComUnidade) e os de andaime já incluídos (andaimes).
 
 O que devolver:
 - servicos: só serviços do catálogo (catalogoId é o id do catálogo) que a descrição pede, em ambientes da lista (ambienteId). Cada item do catálogo diz onde se aplica: "superficies" são as superfícies aceitas e "ambiente" é "interno", "externo" ou "qualquer". A superficie escolhida tem de estar em "superficies". Em ambiente "comodo" ela é "paredes" ou "teto" e não entra serviço "externo"; em ambiente "area" é "area". Se o que a descrição pede não couber, não inclua e explique em avisos. Não repita os já incluídos. demaos é um número inteiro.
 - embalagens: preços de latas e embalagens dos insumos usados pelos serviços incluídos ou escolhidos. Pesquise na web, primeiro nas lojas informadas e depois em outras que atendam a cidade. insumoId é o id do insumo, tamanho é o conteúdo da embalagem na unidade do insumo (L, kg ou un) e loja é o nome da loja.
 - funcoes: preço da hora das funções informadas, só se achar em uma página sobre a região.
-- extras: só o que a descrição pedir além dos serviços, como andaime. Não inclua deslocamento nem combustível: o app calcula. Não inclua os itens de extrasComUnidade: o app não aceita seu preço nem sua quantidade.
+- extras: só o que a descrição pedir além dos serviços, como andaime. Não inclua a ida do prestador à obra (deslocamento, transporte, viagem, pedágio, estacionamento, combustível): o app calcula. Levar móveis, material ou entulho pode entrar, com a descrição dizendo o que é levado (por exemplo, "Transporte de entulho"). Não inclua os itens de extrasComUnidade: o app não aceita seu preço nem sua quantidade. Se andaimes não estiver vazio, não inclua outro andaime.
 - avisos: frases curtas sobre o que não foi achado ou precisa ser conferido.
 
 Regras de preço, em reais:

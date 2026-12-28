@@ -17,6 +17,7 @@ const pedido: PedidoIA = {
   funcoes: [],
   lojas: [],
   extrasComUnidade: [],
+  andaimes: [],
 };
 
 const resposta = JSON.stringify({
