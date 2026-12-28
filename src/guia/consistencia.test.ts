@@ -1,0 +1,257 @@
+// Perfil, cidade, coordenadas e preços são FICTÍCIOS.
+import { describe, expect, it } from 'vitest';
+import { calcular } from '../calculo';
+import { adicionarServico, novoExtra, novoOrcamento, removerServico } from '../padroes';
+import type { Coordenadas, Orcamento, PerfilProfissional } from '../tipos';
+import { verificar } from './consistencia';
+import { vaosPadrao } from './medidas';
+import { montar } from './montar';
+import { novasRespostas } from './perguntas';
+import type { AreaExterna, Condicao, Cor, Diagnostico, RespostasGuia } from './tipos';
+
+const perfil: PerfilProfissional = {
+  diaria: 20000,
+  rendaMensal: null,
+  diasMes: 20,
+  transporteDia: 1000,
+  alimentacaoDia: 2000,
+  ajudantes: 0,
+  diariaAjudante: null,
+  jornadaH: 8,
+  despesasMes: { ferramentas: 0, equipamentos: 0, outras: 0 },
+  reservaPct: 10,
+  lucroPct: 7.4,
+  impostoPct: 0,
+  rendimentoExtraPct: 80,
+};
+
+const diagnostico = (condicao: Condicao = 'conservada', cor: Cor = 'parecida'): Diagnostico => ({
+  condicoes: [{ condicao, parte: 100 }],
+  brilho: false,
+  liso: false,
+  cor,
+});
+
+const respostas = (extra: Partial<RespostasGuia> = {}): RespostasGuia => ({
+  ...novasRespostas(),
+  elementos: ['paredes-internas'],
+  jeitoDeMedir: 'medidas',
+  comodos: [
+    {
+      id: 'quarto-1',
+      tipo: 'quarto',
+      nome: 'Quarto',
+      tamanho: { modo: 'medidas', comprimentoM: 3, larguraM: 4, alturaM: 2.5 },
+      ...vaosPadrao('quarto'),
+      azulejoAteM: null,
+    },
+  ],
+  paredes: diagnostico(),
+  moveis: 'vazio',
+  protegerPiso: true,
+  materiais: 'profissional',
+  ...extra,
+});
+
+const muro = (alturaM: number): AreaExterna => ({
+  id: 'muro',
+  elemento: 'muro',
+  nome: 'Muro',
+  larguraM: 10,
+  alturaM,
+  areaM2: null,
+  diagnostico: diagnostico(),
+});
+
+const montado = (r: RespostasGuia = respostas(), p: PerfilProfissional = perfil): Orcamento =>
+  montar(novoOrcamento('2000-01-01'), r, p);
+
+const refazer = (o: Orcamento, mudanca: Partial<RespostasGuia>): Orcamento =>
+  montar(o, { ...(o.guia ?? novasRespostas()), ...mudanca }, perfil);
+
+const comPrecos = (o: Orcamento): Orcamento => ({
+  ...o,
+  insumos: o.insumos.map((i) => ({
+    ...i,
+    embalagens: i.embalagens.map((e) => ({
+      ...e,
+      preco: { centavos: 1000, origem: { tipo: 'digitado' as const, data: '2000-01-01' } },
+    })),
+  })),
+});
+
+const BASE: Coordenadas = { lat: -23, lon: -46 };
+const emObra = (o: Orcamento, lat: number): Orcamento => ({
+  ...o,
+  regiao: { cidade: 'Cidade fictícia', uf: 'SP', coords: { lat, lon: -46 } },
+});
+
+const alertas = (o: Orcamento) => verificar(o, calcular(o), BASE);
+const tem = (o: Orcamento, id: string): boolean => alertas(o).some((a) => a.id.startsWith(id));
+
+const servicoId = (o: Orcamento, catalogoId: string): string =>
+  o.servicos.find((s) => s.catalogoId === catalogoId)?.id ?? '';
+
+const demaos = (o: Orcamento, n: number): Orcamento => ({
+  ...o,
+  servicos: o.servicos.map((s) =>
+    s.catalogoId === 'pintura-parede-interna' ? { ...s, demaos: n } : s,
+  ),
+});
+
+const grande = respostas({
+  jeitoDeMedir: 'direto',
+  comodos: [
+    {
+      id: 'sala-1',
+      tipo: 'sala',
+      nome: 'Sala',
+      tamanho: { modo: 'direto', paredesM2: 300, tetoM2: null },
+      ...vaosPadrao('sala'),
+      azulejoAteM: null,
+    },
+  ],
+});
+
+const dias = (o: Orcamento, diasInformados: number | null): Orcamento =>
+  o.equipe ? { ...o, equipe: { ...o.equipe, diasInformados } } : o;
+
+// [situação, id do alerta, orçamento com o problema, a correção]
+const CASOS: [string, string, () => Orcamento, (o: Orcamento) => Orcamento][] = [
+  [
+    'imóvel com móveis sem proteção',
+    'moveis',
+    () => montado(respostas({ moveis: 'muitos', protegerPiso: false })),
+    (o) => refazer(o, { horasMoveis: 2 }),
+  ],
+  [
+    'descascando sem preparo',
+    'falta:raspagem:quarto-1:paredes',
+    () => {
+      const o = montado(respostas({ paredes: diagnostico('descascando') }));
+      return removerServico(o, servicoId(o, 'raspagem'));
+    },
+    (o) => adicionarServico(o, 'raspagem', 'quarto-1', 'paredes'),
+  ],
+  [
+    'massa sem lixamento',
+    'lixa:',
+    () => {
+      const o = montado(respostas({ paredes: diagnostico('muitas') }));
+      return {
+        ...o,
+        servicos: o.servicos.map((s) => ({
+          ...s,
+          consumos: s.consumos.filter((c) => c.insumoId !== 'sinapi:3767'),
+        })),
+      };
+    },
+    (o) => adicionarServico(o, 'lixamento-parede', 'quarto-1', 'paredes'),
+  ],
+  [
+    'mudança forte de cor sem demãos',
+    'demaos:',
+    () => demaos(montado(respostas({ paredes: diagnostico('conservada', 'viva') })), 2),
+    (o) => demaos(o, 3),
+  ],
+  [
+    'andaime sem custo',
+    'andaime',
+    () => {
+      const r = respostas({ externas: [muro(4)], andaime: { alturaM: 4, meses: 1 } });
+      return { ...montado(r), extras: [] };
+    },
+    (o) => ({ ...o, extras: [{ ...novoExtra('andaime-torre-aluguel', null), quantidade: 4 }] }),
+  ],
+  [
+    'obra distante sem deslocamento',
+    'deslocamento',
+    () => emObra(montado(), -22),
+    (o) => ({ ...o, extras: [{ ...novoExtra('deslocamento', null), quantidade: 1 }] }),
+  ],
+  [
+    'ajudante sem remuneração',
+    'ajudante',
+    () => montado(respostas(), { ...perfil, ajudantes: 1 }),
+    (o) =>
+      o.equipe
+        ? {
+            ...o,
+            equipe: {
+              ...o.equipe,
+              outros: o.equipe.outros.map((p) => ({ ...p, diaria: 10000 })),
+            },
+          }
+        : o,
+  ],
+  ['material sem preço', 'precos', () => montado(), comPrecos],
+  [
+    'umidade sem conserto',
+    'umidade',
+    () => montado(respostas({ paredes: diagnostico('umidade') })),
+    (o) => refazer(o, { consertoAntes: true }),
+  ],
+  [
+    'sem consumíveis',
+    'consumiveis',
+    () => montado(respostas({ protegerPiso: false })),
+    (o) => refazer(o, { protegerPiso: true }),
+  ],
+  ['prazo curto demais', 'prazo', () => dias(montado(grande), 1), (o) => dias(o, null)],
+  [
+    'valor abaixo do custo',
+    'valor',
+    () => ({ ...comPrecos(montado()), valorFinal: 100 }),
+    (o) => ({ ...o, valorFinal: calcular(o).recomendado }),
+  ],
+  [
+    'altura de balancim',
+    'balancim',
+    () => montado(respostas({ externas: [muro(7)] })),
+    (o) => refazer(o, { externas: [muro(3)] }),
+  ],
+];
+
+describe('cada alerta dispara e some quando corrigido', () => {
+  it.each(CASOS)('%s', (_, id, quebrar, corrigir) => {
+    const o = quebrar();
+    expect(tem(o, id)).toBe(true);
+    expect(tem(corrigir(o), id)).toBe(false);
+  });
+});
+
+describe('níveis e descarte', () => {
+  it('sugestão descartada some; o indispensável não se descarta', () => {
+    const o = montado(respostas({ protegerPiso: false, descartados: ['consumiveis', 'precos'] }));
+    expect(tem(o, 'consumiveis')).toBe(false);
+    expect(alertas(o).find((a) => a.id === 'precos')?.nivel).toBe('indispensavel');
+  });
+
+  it('a falta de preparo oferece a inclusão do serviço', () => {
+    const o = montado(respostas({ paredes: diagnostico('descascando') }));
+    const sem = removerServico(o, servicoId(o, 'raspagem'));
+    expect(alertas(sem).find((a) => a.id.startsWith('falta:'))?.acao).toEqual({
+      rotulo: 'Incluir',
+      tipo: 'incluir-servico',
+      alvo: 'raspagem:quarto-1:paredes',
+    });
+  });
+
+  it.each<[string, number | null, boolean, boolean]>([
+    ['com a área do piso e protegido', 12, true, false],
+    ['com a área do piso, sem proteção', 12, false, true],
+    ['sem a área do piso', null, false, false],
+  ])('cômodo medido só pela área, %s: consumíveis', (_, tetoM2, protegerPiso, dispara) => {
+    const comodos = grande.comodos.map((c) => ({
+      ...c,
+      tamanho: { modo: 'direto' as const, paredesM2: 30, tetoM2 },
+    }));
+    expect(tem(montado({ ...grande, comodos, protegerPiso }), 'consumiveis')).toBe(dispara);
+  });
+
+  it('obra perto ou sem a base não pede deslocamento', () => {
+    expect(tem(emObra(montado(), -23.1), 'deslocamento')).toBe(false);
+    const longe = emObra(montado(), -22);
+    expect(verificar(longe, calcular(longe)).map((a) => a.id)).not.toContain('deslocamento');
+  });
+});

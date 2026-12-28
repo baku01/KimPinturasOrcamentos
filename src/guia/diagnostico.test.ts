@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import { fatorDoRemendo, fracaoDaParte, servicosDaParede, type Onde } from './diagnostico';
+import type { Condicao, Cor, Diagnostico, Parte } from './tipos';
+
+const diagnostico = (
+  condicoes: (Condicao | [Condicao, Parte])[],
+  extra: Partial<Diagnostico> = {},
+): Diagnostico => ({
+  condicoes: condicoes.map((c) =>
+    typeof c === 'string' ? { condicao: c, parte: 100 } : { condicao: c[0], parte: c[1] },
+  ),
+  brilho: false,
+  liso: false,
+  cor: 'parecida',
+  ...extra,
+});
+
+/** "serviço parte" de cada um, na ordem. */
+const plano = (d: Diagnostico, onde: Onde = 'parede'): string[] =>
+  servicosDaParede(d, onde).map((s) => `${s.catalogoId} ${String(s.parteArea)}`);
+
+const PINTURA = 'pintura-parede-interna 1';
+
+describe('cada condição', () => {
+  it.each<[string, (Condicao | [Condicao, Parte])[], string[]]>([
+    ['sem nada', [], [PINTURA]],
+    ['conservada', ['conservada'], [PINTURA]],
+    ['não sei', ['nao-sei'], [PINTURA]],
+    ['nova', ['nova'], ['selador-interno 1', PINTURA]],
+    ['poucos defeitos', [['pequenas', 25]], ['massa-corrida 0.25', PINTURA]],
+    ['muitos defeitos', ['muitas'], ['massa-corrida 1', PINTURA]],
+    [
+      'descascando',
+      [['descascando', 25]],
+      ['raspagem 0.25', 'fundo-preparador 0.25', 'massa-corrida 0.25', PINTURA],
+    ],
+    ['buracos', [['buracos', 50]], ['massa-corrida 0.5', PINTURA]],
+    ['manchas', [['manchas', 50]], ['limpeza-parede 0.5', PINTURA]],
+    ['mofo', [['mofo', 'pontos']], ['tratamento-mofo 0.05', 'fundo-preparador 0.05', PINTURA]],
+    ['umidade', ['umidade'], []],
+    ['pó', [['po', 75]], ['raspagem 0.75', 'fundo-preparador 0.75', PINTURA]],
+    ['textura', ['textura'], [PINTURA]],
+  ])('%s', (_, condicoes, esperado) => {
+    expect(plano(diagnostico(condicoes))).toEqual(esperado);
+  });
+});
+
+describe('combinações', () => {
+  it.each<[string, Diagnostico, string[]]>([
+    [
+      'descascando 25% e buracos: cada serviço uma vez, com a maior parte',
+      diagnostico([
+        ['descascando', 25],
+        ['buracos', 50],
+      ]),
+      ['raspagem 0.25', 'fundo-preparador 0.25', 'massa-corrida 0.5', PINTURA],
+    ],
+    ['mofo com umidade: nada antes do conserto', diagnostico(['mofo', 'umidade']), []],
+    [
+      'nova e lisa',
+      diagnostico(['nova'], { liso: true }),
+      ['selador-interno 1', 'massa-corrida 1', PINTURA],
+    ],
+    [
+      'nova com pó numa parte: selador só no resto',
+      diagnostico(['nova', ['po', 25]]),
+      ['raspagem 0.25', 'fundo-preparador 0.25', 'selador-interno 0.75', PINTURA],
+    ],
+    ['com brilho', diagnostico([], { brilho: true }), ['lixamento-parede 1', PINTURA]],
+    [
+      'com brilho e massa na parede toda, que já é lixada',
+      diagnostico([], { brilho: true, liso: true }),
+      ['massa-corrida 1', PINTURA],
+    ],
+  ])('%s', (_, d, esperado) => {
+    expect(plano(d)).toEqual(esperado);
+  });
+
+  it.each<[Onde, string[]]>([
+    ['teto', ['selador-teto 1', 'massa-corrida-teto 1', 'pintura-teto 1']],
+    ['externa', ['selador-externo 1', 'massa-acrilica 1', 'pintura-parede-externa 1']],
+  ])('%s usa os serviços do lugar', (onde, esperado) => {
+    expect(plano(diagnostico(['nova', 'muitas']), onde)).toEqual(esperado);
+  });
+});
+
+describe('remendo e demãos', () => {
+  it.each<[Parte, number]>([
+    ['pontos', 1.5],
+    [25, 1.5],
+    [50, 1.5],
+    [75, 4 / 3],
+    [100, 1],
+  ])('parte %s', (parte, fator) => {
+    expect(fatorDoRemendo(fracaoDaParte(parte))).toBeCloseTo(fator, 10);
+  });
+
+  it('o fator vale para a correção, não para a pintura nem o lixamento', () => {
+    const d = diagnostico([['descascando', 25]], { brilho: true });
+    expect(servicosDaParede(d, 'parede').map((s) => s.fatorHoras)).toEqual([1.5, 1.5, 1.5, 1, 1]);
+  });
+
+  it.each<[Cor, number | undefined]>([
+    ['parecida', undefined],
+    ['clara-escura', undefined],
+    ['escura-clara', 3],
+    ['viva', 3],
+  ])('cor %s', (cor, demaos) => {
+    expect(servicosDaParede(diagnostico([], { cor }), 'parede')[0]?.demaos).toBe(demaos);
+  });
+});
