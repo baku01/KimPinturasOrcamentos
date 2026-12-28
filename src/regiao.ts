@@ -169,6 +169,27 @@ export function posicaoGps(): Promise<Coordenadas> {
   });
 }
 
+const ufDoEndereco = (endereco: Record<string, unknown>): string | null =>
+  siglaUf(texto(endereco['ISO3166-2-lvl4'])) ?? siglaUf(texto(endereco.state));
+
+/** Primeiro resultado de uma busca estruturada no Brasil, ou `null`. */
+async function buscarNoMapa(campos: Record<string, string>, sinal?: AbortSignal) {
+  const parametros = new URLSearchParams({
+    format: 'jsonv2',
+    ...campos,
+    countrycodes: 'br',
+    limit: '1',
+    addressdetails: '1',
+    'accept-language': 'pt-BR',
+  });
+  const lista = await nominatim(`/search?${parametros}`, sinal);
+  const achado = objeto(Array.isArray(lista) ? lista[0] : null);
+  const lat = Number.parseFloat(texto(achado.lat));
+  const lon = Number.parseFloat(texto(achado.lon));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return { coords: arredondar(lat, lon), endereco: objeto(achado.address) };
+}
+
 export async function regiaoPorCoordenadas(
   c: Coordenadas,
   sinal?: AbortSignal,
@@ -184,13 +205,14 @@ export async function regiaoPorCoordenadas(
   });
   const endereco = objeto(objeto(await nominatim(`/reverse?${parametros}`, sinal)).address);
   const cidade = cidadeDoEndereco(endereco);
-  const uf = siglaUf(texto(endereco['ISO3166-2-lvl4'])) ?? siglaUf(texto(endereco.state));
+  const uf = ufDoEndereco(endereco);
   if (texto(endereco.country_code) !== 'br' || !cidade || !uf) {
     throw new ErroRede('nao_encontrado');
   }
   return { cidade, uf, coords };
 }
 
+/** A posição é o centro da cidade: serve de aproximação, e a tela avisa. */
 export async function regiaoPorCidade(
   cidade: string,
   uf: string,
@@ -199,27 +221,21 @@ export async function regiaoPorCidade(
   const sigla = siglaUf(uf);
   const nome = cidade.trim();
   if (!sigla || !nome) throw new ErroRede('nao_encontrado');
-  const parametros = new URLSearchParams({
-    format: 'jsonv2',
-    city: nome,
-    state: NOMES_UF[sigla] ?? sigla,
-    countrycodes: 'br',
-    limit: '1',
-    addressdetails: '1',
-    'accept-language': 'pt-BR',
-  });
-  const lista = await nominatim(`/search?${parametros}`, sinal);
-  const achado = objeto(Array.isArray(lista) ? lista[0] : null);
-  const lat = Number.parseFloat(texto(achado.lat));
-  const lon = Number.parseFloat(texto(achado.lon));
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new ErroRede('nao_encontrado');
+  const achado = await buscarNoMapa({ city: nome, state: NOMES_UF[sigla] ?? sigla }, sinal);
+  if (!achado) throw new ErroRede('nao_encontrado');
   return {
-    cidade: cidadeDoEndereco(objeto(achado.address)) || nome,
+    cidade: cidadeDoEndereco(achado.endereco) || nome,
     uf: sigla,
-    coords: arredondar(lat, lon),
+    coords: achado.coords,
+    centroDaCidade: true,
   };
 }
 
+/**
+ * Posição do CEP (decisão 20): rua, depois o próprio CEP, os dois só se caírem na cidade e
+ * na UF do CEP; por fim o centro da cidade. A `location` da BrasilAPI é sempre o centro da
+ * cidade e não é usada. A rua é a do CEP, nunca o endereço da obra digitado.
+ */
 export async function regiaoPorCep(cep: string, sinal?: AbortSignal): Promise<Regiao> {
   const digitos = cep.replace(/[\s.-]/g, '');
   if (!/^\d{8}$/.test(digitos)) throw new ErroRede('nao_encontrado');
@@ -228,16 +244,31 @@ export async function regiaoPorCep(cep: string, sinal?: AbortSignal): Promise<Re
   const uf = siglaUf(texto(dados.state));
   if (!cidade || !uf) throw new ErroRede('nao_encontrado');
 
-  const ponto = objeto(objeto(dados.location).coordinates);
-  const lat = Number.parseFloat(texto(ponto.latitude));
-  const lon = Number.parseFloat(texto(ponto.longitude));
-  if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    return { cidade, uf, coords: arredondar(lat, lon) };
-  }
-  // Sem coordenadas no CEP: usa as da cidade. Se falhar, a UF já basta para os preços.
+  const rua = texto(dados.street);
+  const buscas: Record<string, string>[] = [
+    // Cidade de CEP único não tem rua.
+    ...(rua ? [{ street: rua, city: cidade, state: NOMES_UF[uf] ?? uf }] : []),
+    { postalcode: `${digitos.slice(0, 5)}-${digitos.slice(5)}` },
+  ];
+  // Falhando tudo, a cidade e a UF já bastam para os preços.
   try {
-    const porCidade = await regiaoPorCidade(cidade, uf, sinal);
-    return { cidade, uf, coords: porCidade.coords };
+    for (const campos of buscas) {
+      try {
+        const achado = await buscarNoMapa(campos, sinal);
+        if (
+          achado &&
+          semAcento(cidadeDoEndereco(achado.endereco)) === semAcento(cidade) &&
+          ufDoEndereco(achado.endereco) === uf
+        ) {
+          return { cidade, uf, coords: achado.coords };
+        }
+      } catch (erro) {
+        // A próxima busca ainda pode dar certo; com excesso de consultas, insistir só piora.
+        if (!(erro instanceof ErroRede) || erro.codigo === 'limite') throw erro;
+      }
+    }
+    const { coords } = await regiaoPorCidade(cidade, uf, sinal);
+    return { cidade, uf, coords, centroDaCidade: true };
   } catch (erro) {
     if (!(erro instanceof ErroRede)) throw erro;
     return { cidade, uf, coords: null };

@@ -69,6 +69,7 @@ const regiao = z.object({
   cidade: texto,
   uf: texto,
   coords: z.object({ lat: numero, lon: numero }).nullable(),
+  centroDaCidade: z.boolean().optional(),
 });
 // Campo em branco vale NaN, como nas demais medidas; quem usa confere antes de calcular.
 const veiculo = z.object({ consumoKmPorL: numero, precoLitro: numero, outrosPorDia: numero });

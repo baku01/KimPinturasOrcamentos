@@ -131,8 +131,8 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
         <h2 id="titulo-saida" tabIndex={-1}>De onde você sai</h2>
         <p className="nota">
           Serve para estimar os km até a obra. Isso fica só no aparelho: não vai no PDF, na
-          exportação nem para a IA. Para localizar, o GPS, o CEP ou a cidade são consultados nos
-          serviços de mapa e de CEP.
+          exportação nem para a IA. Para localizar, o GPS, o CEP, a rua desse CEP ou a cidade são
+          consultados nos serviços de mapa e de CEP.
         </p>
         {config.base ? (
           <p className="destaque">
@@ -142,6 +142,9 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
         ) : (
           <p>Nenhum local de saída informado.</p>
         )}
+        {config.base?.coords && config.base.centroDaCidade ? (
+          <p className="nota">Posição aproximada, pelo centro da cidade.</p>
+        ) : null}
         <Localizar
           atual={config.base}
           semPosicao="Local guardado, mas sem posição no mapa: os km terão de ser digitados no orçamento."

@@ -10,7 +10,7 @@ const RAIOS_KM = [5, 10, 20];
 const DE_ONDE = {
   gps: 'a partir da sua localização',
   cidade: 'a partir do centro da cidade',
-  cep: 'a partir do CEP; se o CEP não tiver posição, do centro da cidade',
+  cep: 'a partir do CEP',
   desconhecida: 'a partir do GPS ou do CEP; sem eles, do centro da cidade',
 };
 
@@ -33,6 +33,7 @@ export function Lojas({
   const [aviso, setAviso] = useState('');
   const pedido = useRef<AbortController | null>(null);
   const coords = o.regiao?.coords ?? null;
+  const peloCentro = coords !== null && o.regiao?.centroDaCidade === true;
 
   useEffect(() => () => pedido.current?.abort(), []);
 
@@ -72,6 +73,9 @@ export function Lojas({
       ) : !coords ? (
         <p>Informe o CEP, a cidade ou use a localização para buscar lojas.</p>
       ) : null}
+      {peloCentro ? (
+        <p className="nota">Posição pelo centro da cidade: as distâncias são aproximadas.</p>
+      ) : null}
 
       <div className="linha">
         <CampoEscolha rotulo="Raio da busca" valor={raio} aoMudar={setRaio}>
@@ -106,7 +110,9 @@ export function Lojas({
               ))}
             </CampoEscolha>
           ) : null}
-          <p className="nota">Distâncias em linha reta, {DE_ONDE[origem ?? 'desconhecida']}.</p>
+          <p className="nota">
+            Distâncias em linha reta, {DE_ONDE[peloCentro ? 'cidade' : (origem ?? 'desconhecida')]}.
+          </p>
           <ul className="lojas">
             {lojas.slice(0, limite).map((loja) => {
               const nome = loja.nome ?? 'Loja sem nome no mapa';

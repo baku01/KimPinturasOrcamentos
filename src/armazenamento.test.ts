@@ -354,6 +354,23 @@ describe('configuração', () => {
     expect(lerConfig()).toEqual(config);
   });
 
+  it('local de saída guarda o aviso de posição pelo centro, e o antigo segue sem ele', () => {
+    const base = { cidade: 'Base Fictícia', uf: 'SP', coords: { lat: 1.5, lon: -2.5 } };
+    salvarConfig({ ...lerConfig(), base });
+    expect(lerConfig().base).toEqual(base);
+    salvarConfig({ ...lerConfig(), base: { ...base, centroDaCidade: true } });
+    expect(lerConfig().base?.centroDaCidade).toBe(true);
+  });
+
+  it('orçamento guarda o aviso de posição pelo centro', () => {
+    const o = exemplo();
+    const regiao = { cidade: 'Cidade Fictícia', uf: 'SP', coords: null, centroDaCidade: true };
+    salvar({ ...o, regiao });
+    expect(obter(o.id)?.regiao?.centroDaCidade).toBe(true);
+    salvar(o);
+    expect(obter(o.id)?.regiao).not.toHaveProperty('centroDaCidade');
+  });
+
   it('não grava campo estranho à configuração', () => {
     salvarConfig({ ...lerConfig(), chave: CHAVE_FALSA } as ReturnType<typeof lerConfig>);
     expect(local.getItem('orc:v1:config')).not.toContain(CHAVE_FALSA);
