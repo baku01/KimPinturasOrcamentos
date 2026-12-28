@@ -247,3 +247,31 @@ export function irPara(idElemento: string): void {
   alvo.scrollIntoView({ block: 'start' });
   campo.focus();
 }
+
+/** Mantém o campo em foco acima da barra fixa, respeitando a folga de rolagem. */
+export function revelarCampo(): void {
+  const campo = document.activeElement;
+  // Caixa de marcar, opção e arquivo ficam fora: o mousedown já dá o foco, e rolar no meio
+  // do clique faz o mouseup cair em outro elemento, perdendo a marcação (visto no WebKit).
+  const seletor = 'textarea, select, input:not([type="checkbox"], [type="radio"], [type="file"])';
+  if (campo instanceof HTMLElement && campo.matches(seletor)) {
+    campo.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+/**
+ * `ref` da barra fixa: grava a altura real dela (já com a área segura) em `--barra`, que o CSS
+ * usa como folga. Se ela crescer depois do foco, o campo é revelado de novo.
+ */
+export function medirBarra(barra: HTMLElement): () => void {
+  const raiz = document.documentElement;
+  const observador = new ResizeObserver(() => {
+    raiz.style.setProperty('--barra', `${barra.offsetHeight}px`);
+    revelarCampo();
+  });
+  observador.observe(barra, { box: 'border-box' });
+  return () => {
+    observador.disconnect();
+    raiz.style.removeProperty('--barra');
+  };
+}

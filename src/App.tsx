@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { REFERENCIA } from './padroes';
 import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
-import { ouvirAnuncios, podeSair, useOnline } from './telas/comum';
+import { ouvirAnuncios, podeSair, revelarCampo, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
 import { Lista } from './telas/Lista';
 import { TelaOrcamento } from './telas/Orcamento';
@@ -38,24 +38,15 @@ function Tela() {
   return <Lista key={vez} />;
 }
 
-/** Mantém o campo em foco acima da barra fixa, inclusive quando o teclado abre. */
+/** Revela o campo ao focar e quando o teclado muda a altura útil. */
 function useCampoVisivel() {
   useEffect(() => {
-    const revelar = () => {
-      const campo = document.activeElement;
-      // Caixa de marcar, opção e arquivo ficam fora: o mousedown já dá o foco, e rolar no meio
-      // do clique faz o mouseup cair em outro elemento, perdendo a marcação (visto no WebKit).
-      const seletor = 'textarea, select, input:not([type="checkbox"], [type="radio"], [type="file"])';
-      if (campo instanceof HTMLElement && campo.matches(seletor)) {
-        campo.scrollIntoView({ block: 'nearest' });
-      }
-    };
     const janela = window.visualViewport;
-    document.addEventListener('focusin', revelar);
-    janela?.addEventListener('resize', revelar);
+    document.addEventListener('focusin', revelarCampo);
+    janela?.addEventListener('resize', revelarCampo);
     return () => {
-      document.removeEventListener('focusin', revelar);
-      janela?.removeEventListener('resize', revelar);
+      document.removeEventListener('focusin', revelarCampo);
+      janela?.removeEventListener('resize', revelarCampo);
     };
   }, []);
 }

@@ -18,6 +18,7 @@ import {
   hojeIso,
   irAte,
   marcarSemRascunho,
+  medirBarra,
   mensagemDeErro,
   navegar,
   podeInterromperIa,
@@ -214,10 +215,11 @@ function Editor({ inicial }: { inicial: Inicial }) {
       </div>
       {salvo && ehIosNaoInstalado() ? <p className="aviso">{AVISO_IOS}</p> : null}
 
-      <div className="barra" role="region" aria-label="Total do orçamento">
+      <div className="barra" role="region" aria-label="Total do orçamento" ref={medirBarra}>
         {/* As mensagens ficam na barra: sempre à vista. */}
         <p role="status" className="barra-aviso">
-          {semRascunho ? 'Rascunho não guardado. Gere o PDF antes de sair.' : ''}
+          {/* Com outra mensagem a barra ficaria alta demais; o aviso longo segue no topo. */}
+          {semRascunho && !aviso ? 'Rascunho não guardado. Gere o PDF antes de sair.' : ''}
         </p>
         <p role="status" className="barra-aviso">{aviso}</p>
         <p className="barra-total" aria-live="polite">
