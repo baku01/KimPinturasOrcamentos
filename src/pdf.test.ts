@@ -3,8 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calcular } from './calculo';
 import { aplicarDeslocamento } from './deslocamento';
 import { adicionarServico, aplicarRegiao, novoOrcamento } from './padroes';
-import { baixarArquivo, compartilhar, gerarPdf, montarDocumento, podeCompartilhar } from './pdf';
-import type { Orcamento } from './tipos';
+import {
+  baixarArquivo,
+  compartilhar,
+  gerarPdf,
+  gerarPdfLista,
+  montarDocumento,
+  montarLista,
+  podeCompartilhar,
+  podeDetalhar,
+} from './pdf';
+import type { RespostasGuia } from './guia/tipos';
+import type { Orcamento, Servico } from './tipos';
 
 const digitado = (centavos: number | null) => ({
   centavos,
@@ -61,7 +71,16 @@ function textos(no: unknown): string[] {
   return [];
 }
 
-const documento = (o: Orcamento) => textos(montarDocumento(o, calcular(o), '2000-01-02').content);
+const HOJE = '2000-01-02';
+/** A proposta, que é o PDF padrão. */
+const documento = (o: Orcamento) => textos(montarDocumento(o, calcular(o), HOJE).content);
+const detalhado = (o: Orcamento) =>
+  textos(montarDocumento(o, calcular(o), HOJE, { detalhado: true }).content);
+
+const reais = (centavos: number) =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+    .format(centavos / 100)
+    .replaceAll('\u00a0', ' ');
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -69,25 +88,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('montarDocumento', () => {
-  it('mostra os mesmos totais do cálculo, com uma só linha de acréscimos', () => {
+describe('proposta ao cliente', () => {
+  it('separa o total em mão de obra e materiais, sem mostrar a composição', () => {
     const o = orcamento();
     // M 100,00 + MO 200,00 + extras 50,00 = 350,00; despesas 35,00; lucro 38,50.
     expect(calcular(o).total).toBe(42350);
     const t = documento(o);
 
-    expect(t).toContain('R$ 423,50');
-    expect(t).toContain('Despesas, impostos e lucro');
-    expect(t).toContain('R$ 73,50');
-    expect(t).not.toContain('Lucro');
-    expect(t).not.toContain('Despesas');
     expect(t).toEqual(
-      expect.arrayContaining(['Materiais', 'R$ 100,00', 'R$ 200,00', 'R$ 50,00']),
+      expect.arrayContaining(['Mão de obra', 'R$ 323,50', 'Materiais', 'R$ 100,00', 'R$ 423,50']),
     );
+    for (const interno of ['R$ 50,00', 'R$ 200,00', 'R$ 35,00', 'R$ 38,50']) {
+      expect(t.join('\n')).not.toContain(interno);
+    }
   });
 
-  it('traz prestador, cliente, ambiente, quantidades, validade e condições com acentos', () => {
-    const tudo = documento(orcamento()).join('\n');
+  it('um orçamento antigo sai como proposta, com o que o cliente precisa saber', () => {
+    const o = orcamento();
+    expect(o.versao).toBe(1);
+    const tudo = documento(o).join('\n');
 
     for (const trecho of [
       'Orçamento de pintura',
@@ -95,102 +114,202 @@ describe('montarDocumento', () => {
       'João Fictício',
       'Rua Imaginária, 0 - São Fictício/SP',
       'Área de serviço',
-      'Pintura fictícia · 10 m² · 1 demão',
-      '1 × embalagem de 10 L a R$ 100,00',
-      '10 m² × R$ 20,00',
+      'Pintura fictícia, 1 demão',
+      'Andaime fictício',
+      'Materiais incluídos no valor.',
+      'executar os serviços listados e fornecer os materiais incluídos',
+      'fornecer energia elétrica e água',
       'válido por 10 dias',
       'Condições de pagamento: à vista',
       'Início previsto: 01/02/2000',
       'Término previsto: a combinar',
-      'Informado pelo prestador em 02/01/2000',
       'Observação fictícia',
       'Assinatura do cliente',
     ]) {
       expect(tudo).toContain(trecho);
     }
-    expect(tudo).not.toContain('Estimativa');
+    expect(tudo).not.toContain('10 m²');
+    expect(tudo).not.toContain('preliminar');
+    expect(tudo).not.toContain('Prazo estimado');
   });
 
-  it('identifica preço de tabela como estimativa', () => {
-    let o: Orcamento = { ...orcamento(), servicos: [], insumos: [], extras: [] };
-    o = aplicarRegiao(o, { cidade: 'São Fictício', uf: 'SP', coords: null });
-    o = adicionarServico(o, 'pintura-parede-interna', 'a', 'area');
-    const tudo = documento(o).join('\n');
-
-    expect(tudo).toContain('Estimativa: SINAPI 11/2026 SP');
-    expect(tudo).toContain('por L');
-    expect(tudo).toContain('Não são preço cotado em loja.');
-    expect(tudo).toContain('www.caixa.gov.br');
+  const servico = (id: string, mudancas: Partial<Servico>): Servico => ({
+    id,
+    catalogoId: 'pintura-parede-interna',
+    nome: `Nome interno ${id}`,
+    ambienteId: 'c1',
+    superficie: 'paredes',
+    demaos: 2,
+    demaosPadrao: 2,
+    consumos: [],
+    horas: [],
+    maoDeObra: { modo: 'hora' },
+    ...mudancas,
   });
 
-  it('mostra origem de loja e de IA, com o endereço quando houver', () => {
-    const o = orcamento();
-    const comOrigens: Orcamento = {
-      ...o,
-      extras: [
+  const quarto = (): Orcamento => ({
+    ...orcamento(),
+    ambientes: [
+      {
+        id: 'c1',
+        nome: 'Quarto',
+        medidas: { tipo: 'comodo', comprimentoM: 3, larguraM: 3, peDireitoM: 2.6 },
+        vaos: [],
+      },
+    ],
+    servicos: [
+      servico('pintura', {}),
+      servico('teto', { catalogoId: 'pintura-teto', superficie: 'teto' }),
+      servico('massa', {
+        catalogoId: 'massa-corrida',
+        parteArea: 0.25,
+        fatorHoras: 1.5,
+        motivo: 'Motivo escrito para o pintor',
+      }),
+      servico('lona', { catalogoId: 'protecao-piso', superficie: 'piso', demaos: 1 }),
+    ],
+    insumos: [],
+    extras: [],
+  });
+
+  it('descreve os serviços em linguagem simples, preparos primeiro', () => {
+    const t = documento(quarto());
+    const linhas = [
+      'Proteção do piso com lona',
+      'Massa e lixamento nos pontos com defeito (cerca de 25% da parede)',
+      'Pintura com tinta acrílica nas paredes e no teto, 2 demãos',
+    ];
+    const inicio = t.indexOf(linhas[0]!);
+    expect(t.slice(inicio, inicio + 3)).toEqual(linhas);
+    expect(t.join('\n')).not.toMatch(/Nome interno|Motivo|1,5|h\/m²/);
+  });
+
+  const diagnostico = {
+    condicoes: [{ condicao: 'umidade', parte: 25 }],
+    brilho: false,
+    liso: false,
+    cor: 'parecida',
+    corNova: 'Branco',
+  } as const;
+
+  const respostas: RespostasGuia = {
+    teto: null,
+    imovel: 'casa',
+    elementos: ['paredes-internas'],
+    jeitoDeMedir: 'olho',
+    comodos: [],
+    paredes: { ...diagnostico, condicoes: [...diagnostico.condicoes] },
+    externas: [],
+    pecas: [],
+    pisoM2: null,
+    moveis: null,
+    horasMoveis: null,
+    consertoAntes: true,
+    horasBuracos: null,
+    protegerPiso: null,
+    execucao: null,
+    andaime: null,
+    materiais: null,
+    respondidas: [],
+    descartados: [],
+  };
+
+  it('avisa da umidade, da medida aproximada e diz a cor', () => {
+    const o = quarto();
+    o.ambientes = o.ambientes.map((a) => ({
+      ...a,
+      incerteza: { paredesPct: 15, tetoPct: 20 },
+    }));
+    const vaos = { quantidade: 0, larguraM: 0, alturaM: 0 };
+    o.guia = {
+      ...respostas,
+      comodos: [
         {
-          id: 'x',
-          descricao: 'Item de loja',
-          quantidade: 1,
-          preco: {
-            centavos: 100,
-            origem: {
-              tipo: 'loja',
-              nome: 'Loja Fictícia',
-              url: 'https://loja.example/produto?id=1',
-              data: '2000-01-02',
-            },
-          },
-        },
-        {
-          id: 'y',
-          descricao: 'Item da IA',
-          quantidade: 1,
-          preco: {
-            centavos: 100,
-            origem: { tipo: 'ia', provedor: 'anthropic', url: null, data: '2000-01-02' },
-          },
+          id: 'c1',
+          tipo: 'quarto',
+          nome: 'Quarto',
+          tamanho: null,
+          portas: vaos,
+          janelas: vaos,
+          azulejoAteM: null,
         },
       ],
     };
-    const t = documento(comOrigens);
+    const tudo = documento(o).join('\n');
 
-    expect(t).toEqual(expect.arrayContaining(['Loja Loja Fictícia, 02/01/2000', 'loja.example']));
-    expect(t).toContain('https://loja.example/produto?id=1');
+    expect(tudo).toContain('Orçamento preliminar, sujeito à confirmação das medidas no local.');
+    expect(tudo).toContain('O conserto da umidade não está incluído');
+    expect(tudo).toContain('Cor: Branco');
+  });
+
+  it('com equipe, o prazo são os dias de obra', () => {
+    const o = quarto();
+    o.equipe = {
+      voce: 20_000,
+      outros: [],
+      transporteDia: 0,
+      alimentacaoDia: 0,
+      despesasDia: 0,
+      jornadaH: 8,
+      rendimentoExtraPct: 80,
+      diasInformados: 3,
+    };
+    const tudo = documento(o).join('\n');
+
+    expect(tudo).toContain('Prazo estimado: 3 dias de obra');
+    expect(tudo).not.toContain('Término previsto');
+  });
+
+  it('material do cliente: diz o que comprar e não separa valores', () => {
+    const o = orcamento();
+    o.insumos = o.insumos.map((i) => ({ ...i, fornecedor: 'cliente' }));
+    const t = documento(o);
+
     expect(t).toEqual(
-      expect.arrayContaining(['Pesquisado por IA (Anthropic), 02/01/2000', ' · sem fonte verificada']),
+      expect.arrayContaining([
+        'Materiais não incluídos no valor: são comprados pelo cliente.',
+        'São eles: Tinta fictícia.',
+      ]),
     );
+    expect(t.join('\n')).toContain('comprar os materiais por sua conta');
+    expect(t).not.toContain('Mão de obra');
+    expect(detalhado(o)).toEqual(expect.arrayContaining(['Comprado pelo cliente', '—']));
+  });
+
+  it('valor final abaixo do material: só o total, e o detalhado vira proposta', () => {
+    const o: Orcamento = { ...orcamento(), valorFinal: 8000 };
+    const t = documento(o);
+
+    expect(t).toContain('R$ 80,00');
+    expect(t).not.toContain('Mão de obra');
+    expect(t).not.toContain('R$ 100,00');
+    expect(podeDetalhar(o, calcular(o))).toBe(false);
+    expect(detalhado(o)).toEqual(t);
+  });
+
+  it('quebra palavra que não caberia na linha', () => {
+    const o = orcamento();
+    o.cliente = { ...o.cliente, nome: 'A'.repeat(80) };
+    o.ambientes = o.ambientes.map((a) => ({ ...a, nome: 'B'.repeat(80) }));
+    const maior = Math.max(
+      ...documento(o).flatMap((t) => t.split(/\s+/).map((palavra) => palavra.length)),
+    );
+    expect(maior).toBeLessThanOrEqual(32);
   });
 
   it('com pendência, não apresenta zero no lugar do preço', () => {
     const o = orcamento();
     o.extras = [{ id: 'x', descricao: 'Sem preço', quantidade: 1, preco: digitado(null) }];
-    const t = documento(o);
 
-    expect(t).toContain('pendente');
-    expect(t).toContain('ORÇAMENTO INCOMPLETO: há itens pendentes.');
-    expect(t).not.toContain('R$ 0,00');
-  });
-
-  it('mostra o deslocamento como dias × custo, sem os dados do veículo', () => {
-    const dados = {
-      kmIdaVolta: 37,
-      kmEstimado: true,
-      consumoKmPorL: 13,
-      precoLitro: 689,
-      outrosPorDia: 0,
-    };
-    // 37 ÷ 13 × R$ 6,89 = R$ 19,61 por dia; 3 dias = R$ 58,83.
-    const tres = documento(aplicarDeslocamento(orcamento(), dados, 3, '2000-01-02'));
-    expect(tres).toEqual(expect.arrayContaining(['Deslocamento', '3 dias × R$ 19,61', 'R$ 58,83']));
-    expect(tres.join('\n')).not.toMatch(/km|combust|6,89/i);
-
-    const um = documento(aplicarDeslocamento(orcamento(), dados, 1, '2000-01-02'));
-    expect(um).toContain('1 dia × R$ 19,61');
+    for (const t of [documento(o), detalhado(o)]) {
+      expect(t).toContain('pendente');
+      expect(t).toContain('ORÇAMENTO INCOMPLETO: há itens pendentes.');
+      expect(t).not.toContain('R$ 0,00');
+    }
   });
 
   it('usa página estreita para leitura no celular', () => {
-    const d = montarDocumento(orcamento(), calcular(orcamento()), '2000-01-02');
+    const d = montarDocumento(orcamento(), calcular(orcamento()), HOJE);
     expect(d.pageSize).toBe('A5');
     expect(d.defaultStyle?.fontSize).toBeGreaterThanOrEqual(11);
   });
@@ -204,6 +323,137 @@ describe('montarDocumento', () => {
   });
 });
 
+describe('PDF detalhado', () => {
+  it('mostra quantidades e preços, com a mão de obra numa linha só', () => {
+    const t = detalhado(orcamento());
+
+    expect(t.join('\n')).toContain('Pintura fictícia · 10 m² · 1 demão');
+    expect(t.join('\n')).toContain('1 × embalagem de 10 L a R$ 100,00');
+    // 423,50 − 100,00 de material − 50,00 de extras
+    expect(t).toEqual(
+      expect.arrayContaining(['Mão de obra', 'R$ 273,50', 'R$ 100,00', 'R$ 50,00', 'R$ 423,50']),
+    );
+    expect(t.join('\n')).not.toContain('R$ 20,00');
+  });
+
+  it('mostra medida direta e piso', () => {
+    const o = orcamento();
+    o.ambientes = [
+      { id: 'a', nome: 'Sala', medidas: { tipo: 'direto', paredesM2: 30, tetoM2: 12 }, vaos: [] },
+    ];
+    o.servicos = o.servicos.map((s) => ({ ...s, superficie: 'piso' }));
+    const tudo = detalhado(o).join('\n');
+
+    expect(tudo).toContain('Área informada: paredes 30 m², teto e piso 12 m²');
+    expect(tudo).toContain('Pintura fictícia · piso · 12 m²');
+  });
+
+  it('mostra o deslocamento como dias × custo, sem o veículo; a proposta não o mostra', () => {
+    const dados = {
+      kmIdaVolta: 37,
+      kmEstimado: true,
+      consumoKmPorL: 13,
+      precoLitro: 689,
+      outrosPorDia: 0,
+    };
+    // 37 ÷ 13 × R$ 6,89 = R$ 19,61 por dia; 3 dias = R$ 58,83.
+    const o = aplicarDeslocamento(orcamento(), dados, 3, HOJE);
+    const tres = detalhado(o);
+    expect(tres).toEqual(expect.arrayContaining(['Deslocamento', '3 dias × R$ 19,61', 'R$ 58,83']));
+    expect(tres.join('\n')).not.toMatch(/km|combust|6,89/i);
+    expect(documento(o).join('\n')).not.toMatch(/Deslocamento|19,61/);
+
+    const um = detalhado(aplicarDeslocamento(orcamento(), dados, 1, HOJE));
+    expect(um).toContain('1 dia × R$ 19,61');
+  });
+});
+
+describe('o que nunca vai para o cliente', () => {
+  /** Preços de tabela, de loja e de IA, equipe, despesas, reserva e lucro. */
+  const completo = (): Orcamento => {
+    let o: Orcamento = { ...orcamento(), servicos: [], insumos: [] };
+    o = aplicarRegiao(o, { cidade: 'São Fictício', uf: 'SP', coords: null });
+    o = adicionarServico(o, 'pintura-parede-interna', 'a', 'area');
+    const origem = { url: 'https://loja.example/item', data: HOJE };
+    return {
+      ...o,
+      extras: [
+        {
+          id: 'x',
+          descricao: 'Item de loja',
+          quantidade: 1,
+          preco: { centavos: 100, origem: { tipo: 'loja', nome: 'Fictícia', ...origem } },
+        },
+        {
+          id: 'y',
+          descricao: 'Outro item',
+          quantidade: 1,
+          preco: { centavos: 100, origem: { tipo: 'ia', provedor: 'anthropic', ...origem } },
+        },
+      ],
+      percentuais: { despesasPct: 4, impostoPct: 5, lucroPct: 7.4, reservaPct: 10 },
+      equipe: {
+        voce: 20_000,
+        outros: [{ id: 'a', funcao: 'ajudante', quantidade: 1, diaria: 10_000 }],
+        transporteDia: 1000,
+        alimentacaoDia: 1500,
+        despesasDia: 700,
+        jornadaH: 8,
+        rendimentoExtraPct: 80,
+        diasInformados: null,
+      },
+    };
+  };
+
+  it.each([false, true])('detalhado = %s: sem origem, custos da equipe ou margem', (opcao) => {
+    const o = completo();
+    const r = calcular(o);
+    expect(r.total).not.toBeNull();
+    const tudo = JSON.stringify(montarDocumento(o, r, HOJE, { detalhado: opcao }));
+
+    expect(tudo).not.toMatch(
+      /Informado pelo|Estimativa|SINAPI|Pesquisado|caixa\.gov|loja\.example|Loja Fictícia/,
+    );
+    expect(tudo).not.toMatch(/diária|reserva|lucro|despesa|valor\/hora|por hora|imposto/i);
+    expect(tudo).not.toMatch(/Transporte|Alimentação|Pintor|Servente|Ajudante/);
+  });
+
+  it('mão de obra e materiais somam o total', () => {
+    const o = completo();
+    const r = calcular(o);
+    expect(documento(o)).toEqual(
+      expect.arrayContaining([
+        reais(r.total! - r.subtotalMateriais),
+        reais(r.subtotalMateriais),
+        reais(r.total!),
+      ]),
+    );
+  });
+});
+
+describe('lista de compras em PDF', () => {
+  it('não tem preço, endereço nem telefone', () => {
+    const o = orcamento();
+    o.cliente = { ...o.cliente, contato: '(11) 90000-0000' };
+    const tudo = textos(montarLista(o, calcular(o), HOJE).content).join('\n');
+
+    expect(tudo).toContain('Eu compro');
+    expect(tudo).toContain('Tinta fictícia: 1 lata de 10 L');
+    expect(tudo).not.toMatch(/R\$|Rua Imaginária|90000/);
+  });
+
+  it('gera o arquivo, e recusa quando as quantidades não estão certas', async () => {
+    const agora = new Date(2000, 0, 2, 9, 5, 7);
+    const arquivo = await gerarPdfLista(orcamento(), HOJE, agora);
+    expect(arquivo.name).toBe('lista-de-compras-joao-ficticio-2000-01-02-090507.pdf');
+    expect(await arquivo.slice(0, 5).text()).toBe('%PDF-');
+
+    const o = orcamento();
+    o.ambientes = o.ambientes.map((a) => ({ ...a, medidas: { tipo: 'area', areaM2: 0 } }));
+    await expect(gerarPdfLista(o, HOJE)).rejects.toThrow('quantidades');
+  }, 30_000);
+});
+
 describe('gerarPdf', () => {
   it('recusa orçamento com pendência', async () => {
     const o = orcamento();
@@ -215,7 +465,7 @@ describe('gerarPdf', () => {
     const rede = vi.fn(() => Promise.reject(new Error('sem internet')));
     vi.stubGlobal('fetch', rede);
     const agora = new Date(2000, 0, 2, 9, 5, 7); // hora local
-    const arquivo = await gerarPdf(orcamento(), '2000-01-02', agora);
+    const arquivo = await gerarPdf(orcamento(), '2000-01-02', { agora });
 
     expect(arquivo.type).toBe('application/pdf');
     expect(arquivo.name).toBe('orcamento-joao-ficticio-2000-01-02-090507.pdf');
