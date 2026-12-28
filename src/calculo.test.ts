@@ -1,7 +1,7 @@
 // Todos os preços, consumos e percentuais deste arquivo são FICTÍCIOS: gabaritos das
 // fórmulas (exemplos da seção 4 de docs/pesquisa/composicao-custos.md), não referências.
 import { describe, expect, it } from 'vitest';
-import { calcular } from './calculo';
+import { areaLiquida, calcular } from './calculo';
 import type {
   Ambiente,
   Embalagem,
@@ -459,5 +459,337 @@ describe('entradas inválidas', () => {
   it('preço zero digitado é aceito', () => {
     const r = calcular(entrada({ extras: [extra('cortesia', 1, 0)] }));
     expect(r.total).toBe(0);
+  });
+});
+
+// --- Orçamento guiado (docs/orcamento-guiado.md) ----------------------------------------
+
+describe('área líquida', () => {
+  const direto = (paredesM2: number | null, tetoM2: number | null): Ambiente => ({
+    id: 'd',
+    nome: 'Direto fictício',
+    medidas: { tipo: 'direto', paredesM2, tetoM2 },
+    vaos: [vao('porta', 0.8, 2.1)],
+  });
+
+  it('medida direta já é líquida, e o piso é o teto', () => {
+    const a = direto(30, 12.5);
+    expect(areaLiquida(a, 'paredes')).toBe(30);
+    expect(areaLiquida(a, 'teto')).toBe(12.5);
+    expect(areaLiquida(a, 'piso')).toBe(12.5);
+    expect(areaLiquida(a, 'area')).toBeNull();
+  });
+
+  it('medida direta não informada não serve para a superfície', () => {
+    expect(areaLiquida(direto(null, 12), 'paredes')).toBeNull();
+    expect(areaLiquida(direto(30, null), 'piso')).toBeNull();
+  });
+
+  it('o piso do cômodo não desconta vãos; pano não tem piso', () => {
+    expect(areaLiquida(comodo([vao('porta', 0.8, 2.1)]), 'piso')).toBe(12);
+    expect(areaLiquida(plano(10), 'piso')).toBeNull();
+  });
+});
+
+describe('parte da área, dificuldade e horas fixas', () => {
+  const horas = [{ funcaoId: 'sinapi:88310', horasPorM2: 0.2 }];
+  const base = (servicos: Servico[], parte: Partial<EntradaCalculo> = {}) =>
+    entrada({
+      ambientes: [plano(100)],
+      servicos,
+      insumos: [insumo('tinta', 0, [lata(1, 100)]), insumo('massa', 0, [lata(1, 100)])],
+      funcoes: [funcao('sinapi:88310', 4000)],
+      ...parte,
+    });
+
+  it('100 m² com 20% de correção: 20 m² de massa e 100 m² de pintura', () => {
+    const r = calcular(
+      base([
+        { ...servico({ id: 'massa', insumoId: 'massa', horas }), parteArea: 0.2 },
+        servico({ id: 'pintura', horas }),
+      ]),
+    );
+    expect(r.areas).toEqual([
+      { servicoId: 'massa', areaM2: 20 },
+      { servicoId: 'pintura', areaM2: 100 },
+    ]);
+    // 100 m² × 2 demãos × 0,1 = 20 L de tinta; 20 m² × 2 × 0,1 = 4 kg de massa
+    expect(r.materiais.map((m) => [m.insumoId, m.consumo])).toEqual([
+      ['tinta', 20],
+      ['massa', 4],
+    ]);
+    // 20 m² × 0,2 = 4 h; 100 m² × 0,2 = 20 h
+    expect(r.horasPorServico).toEqual([
+      { servicoId: 'massa', pintor: 4, ajudante: 0 },
+      { servicoId: 'pintura', pintor: 20, ajudante: 0 },
+    ]);
+    expect(r.maoDeObra[0]?.quantidade).toBe(24);
+  });
+
+  it('a dificuldade multiplica só as horas', () => {
+    const r = calcular(base([{ ...servico({ horas }), fatorHoras: 1.3 }]));
+    expect(r.materiais[0]?.consumo).toBe(20);
+    expect(r.maoDeObra[0]?.quantidade).toBe(26); // 100 × 0,2 × 1,3
+  });
+
+  it.each<[string, Partial<Servico>]>([
+    ['parte zero', { parteArea: 0 }],
+    ['parte acima de 1', { parteArea: 1.5 }],
+    ['parte em branco', { parteArea: Number.NaN }],
+    ['dificuldade abaixo de 1', { fatorHoras: 0.5 }],
+    ['dificuldade acima de 2', { fatorHoras: 2.5 }],
+  ])('%s é pendência', (_, mudancas) => {
+    const r = calcular(base([{ ...servico({ horas }), ...mudancas }]));
+    expect(r.total).toBeNull();
+    expect(r.pendencias).toContainEqual(expect.objectContaining({ itemId: 's1', motivo: 'dado' }));
+  });
+
+  const moveis = { id: 'moveis', descricao: 'Móveis', horasPintor: 2, horasAjudante: 0 };
+
+  it('sem equipe, as horas fixas saem pelo preço/hora do pintor', () => {
+    const r = calcular(base([servico({ horas })], { horasFixas: [moveis] }));
+    expect(r.maoDeObra[0]?.quantidade).toBe(22);
+    expect(r.total).not.toBeNull();
+  });
+
+  it('sem a função no orçamento, as horas fixas ficam pendentes', () => {
+    const r = calcular(base([servico({ horas })], { horasFixas: [{ ...moveis, horasAjudante: 1 }] }));
+    expect(r.total).toBeNull();
+    expect(r.pendencias).toContainEqual(expect.objectContaining({ itemId: 'moveis' }));
+  });
+});
+
+describe('quem compra o material', () => {
+  const com = (fornecedor: 'cliente' | 'jatem', centavos: number | null): EntradaCalculo =>
+    entrada({
+      ambientes: [plano(100)],
+      servicos: [servico()],
+      insumos: [{ ...insumo('tinta', 0, [lata(1, centavos)]), fornecedor }],
+      percentuais: { despesasPct: 0, impostoPct: 0, lucroPct: 0, reservaPct: 10 },
+      extras: [extra('fixo', 1, 1000)],
+    });
+
+  it('do cliente: só a quantidade, sem preço, sem soma e sem reserva', () => {
+    for (const centavos of [500, null]) {
+      const r = calcular(com('cliente', centavos));
+      expect(r.materiais[0]).toMatchObject({
+        consumo: 20,
+        embalagens: [],
+        subtotal: null,
+        fornecedor: 'cliente',
+      });
+      expect(r).toMatchObject({ subtotalMateriais: 0, reserva: 100, total: 1100, pendencias: [] });
+    }
+  });
+
+  it('o que já tem continua no preço', () => {
+    // 20 L × R$ 5,00 = R$ 100,00; + extra R$ 10,00; reserva 10%
+    const r = calcular(com('jatem', 500));
+    expect(r).toMatchObject({ subtotalMateriais: 10_000, reserva: 1100, total: 12_100 });
+  });
+
+  it('o que já tem, sem preço, conta zero e não trava', () => {
+    const r = calcular(com('jatem', null));
+    expect(r.materiais[0]).toMatchObject({ consumo: 20, subtotal: 0 });
+    expect(r).toMatchObject({ total: 1100, pendencias: [] });
+  });
+});
+
+describe('reserva, faixa e valor final', () => {
+  const comPercentuais = (reservaPct?: number, valorFinal?: number | null): EntradaCalculo =>
+    entrada({
+      extras: [extra('servico', 1, 67130)],
+      percentuais: { despesasPct: 5, impostoPct: 0, lucroPct: 10, reservaPct },
+      valorFinal,
+    });
+
+  it('sem reserva, o recomendado é o total de sempre', () => {
+    const r = calcular(comPercentuais());
+    // despesas 3357; lucro 10% de 70487 = 7049
+    expect(r).toMatchObject({
+      reserva: 0,
+      minimo: 70487,
+      recomendado: 77536,
+      faixa: { de: 77536, ate: 77536 },
+      total: 77536,
+      incertezaPct: 0,
+      prazo: null,
+    });
+  });
+
+  it('a reserva entra antes do lucro', () => {
+    // reserva 10% de 67130 = 6713; lucro 10% de (67130 + 6713 + 3357) = 7720
+    const r = calcular(comPercentuais(10));
+    expect(r).toMatchObject({
+      reserva: 6713,
+      lucro: 7720,
+      recomendado: 84920,
+      minimo: 70487,
+      faixa: { de: 77536, ate: 84920 },
+    });
+  });
+
+  it.each([0, 50_000, 200_000])('o valor final %i vira o total sem mexer no resto', (valor) => {
+    const r = calcular(comPercentuais(10, valor));
+    expect(r).toMatchObject({ parcial: valor, total: valor, recomendado: 84920, lucro: 7720 });
+  });
+
+  it('valor final vazio usa o recomendado', () => {
+    expect(calcular(comPercentuais(10, null)).total).toBe(84920);
+  });
+
+  it('o alto da faixa aumenta as áreas pela incerteza', () => {
+    const porM2: Servico['maoDeObra'] = { modo: 'm2', preco: preco(1000) };
+    const r = calcular(
+      entrada({
+        ambientes: [{ ...plano(100), incerteza: { paredesPct: 15, tetoPct: 30 } }],
+        servicos: [{ ...servico({ maoDeObra: porM2 }), consumos: [] }],
+      }),
+    );
+    expect(r.incertezaPct).toBe(15);
+    expect(r.faixa).toEqual({ de: 100_000, ate: 115_000 });
+    expect(r.areas[0]?.areaM2).toBe(100);
+    expect(r.total).toBe(100_000);
+  });
+
+  const sozinho = {
+    voce: 20_000,
+    outros: [],
+    transporteDia: 1000,
+    alimentacaoDia: 1000,
+    despesasDia: 1000,
+    jornadaH: 8,
+    rendimentoExtraPct: 80,
+    diasInformados: null,
+  };
+
+  it('o alto da faixa aumenta consumo, horas e dias da equipe', () => {
+    const obra = (areaM2: number): EntradaCalculo =>
+      entrada({
+        ambientes: [{ ...plano(areaM2), incerteza: { paredesPct: 15, tetoPct: 15 } }],
+        servicos: [servico({ horas: [{ funcaoId: 'sinapi:88310', horasPorM2: 0.3 }] })],
+        insumos: [insumo('tinta', 0, [lata(1, 1000)])],
+        funcoes: [funcao('sinapi:88310', null)],
+        percentuais: { despesasPct: 0, impostoPct: 0, lucroPct: 10, reservaPct: 10 },
+        equipe: sozinho,
+      });
+
+    // 100 m²: 20 L = 200,00; 30 h = 4 dias = 800,00; 4 visitas × 20,00 = 80,00; F = 40,00
+    // (1080,00 + 108,00 + 40,00) × 1,1 = 1350,80; sem a reserva, 1232,00
+    const r = calcular(obra(100));
+    expect(r.materiais[0]?.consumo).toBe(20);
+    expect(r.prazo).toMatchObject({ horasPintor: 30, dias: 4, visitas: 4 });
+    expect(r).toMatchObject({ total: 135_080, faixa: { de: 123_200, ate: 153_780 } });
+
+    // O alto é a obra de 115 m²: 23 L = 230,00; 34,5 h = 4,5 dias = 900,00;
+    // 5 visitas = 100,00; F = 45,00. (1230,00 + 123,00 + 45,00) × 1,1 = 1537,80
+    const maior = calcular(obra(115));
+    expect(maior.materiais[0]?.consumo).toBe(23);
+    expect(maior.prazo).toMatchObject({ horasPintor: 34.5, dias: 4.5, visitas: 5 });
+    expect(maior.recomendado).toBe(r.faixa.ate);
+  });
+
+  it.each<[string, Partial<EntradaCalculo>]>([
+    [
+      'só por m²',
+      {
+        ambientes: [plano(10)],
+        servicos: [
+          { ...servico({ maoDeObra: { modo: 'm2', preco: preco(1000) } }), consumos: [] },
+        ],
+      },
+    ],
+    ['só com extras', { extras: [extra('fixo', 1, 10_000)] }],
+  ])('obra %s não tem dias: as despesas saem pelo percentual', (_, parte) => {
+    const r = calcular(
+      entrada({
+        ...parte,
+        percentuais: { despesasPct: 5, impostoPct: 0, lucroPct: 0 },
+        equipe: sozinho,
+      }),
+    );
+    expect(r.prazo?.dias).toBe(0);
+    expect(r).toMatchObject({ custoDireto: 10_000, despesas: 500, total: 10_500 });
+  });
+
+  it('a incerteza é a média pela área: paredes e teto', () => {
+    const r = calcular(
+      entrada({
+        ambientes: [
+          {
+            id: 'd',
+            nome: 'Direto fictício',
+            medidas: { tipo: 'direto', paredesM2: 30, tetoM2: 10 },
+            vaos: [],
+            incerteza: { paredesPct: 10, tetoPct: 20 },
+          },
+        ],
+        servicos: [
+          { ...servico({ id: 'p', ambienteId: 'd', superficie: 'paredes' }), consumos: [] },
+          { ...servico({ id: 't', ambienteId: 'd', superficie: 'teto' }), consumos: [] },
+        ],
+      }),
+    );
+    expect(r.incertezaPct).toBe(12.5); // (30×10 + 10×20) ÷ 40
+  });
+});
+
+describe('caso de teste da pesquisa, pelas fórmulas do contrato', () => {
+  // Quarto médio 2,80 × 3,35 × 2,60, porta e janela, paredes e teto, sozinho, material do
+  // cliente. Diária R$ 200; transporte e alimentação R$ 40/dia; despesas R$ 10/dia.
+  // Paredes 28,80 m², teto 9,38 m². Horas (88489 e 88488): 9,10 → 1,5 dia e 2 visitas.
+  const pintura = (superficie: Superficie, pintor: number, servente: number): Servico => ({
+    ...servico({ id: superficie, ambienteId: 'quarto', superficie }),
+    catalogoId: superficie === 'teto' ? 'pintura-teto' : 'pintura-parede-interna',
+    consumos: [{ insumoId: 'tinta', porDemaoM2: 0.11425 }],
+    horas: [
+      { funcaoId: 'sinapi:88310', horasPorM2: pintor },
+      { funcaoId: 'sinapi:88316', horasPorM2: servente },
+    ],
+  });
+  const caso: EntradaCalculo = entrada({
+    ambientes: [
+      {
+        id: 'quarto',
+        nome: 'Quarto fictício',
+        medidas: { tipo: 'comodo', comprimentoM: 2.8, larguraM: 3.35, peDireitoM: 2.6 },
+        vaos: [vao('porta', 0.8, 2.1), vao('janela', 1.5, 1)],
+        incerteza: { paredesPct: 15, tetoPct: 15 },
+      },
+    ],
+    servicos: [pintura('paredes', 0.1631, 0.0544), pintura('teto', 0.227, 0.0757)],
+    insumos: [{ ...insumo('tinta', 0, []), fornecedor: 'cliente' }],
+    funcoes: [funcao('sinapi:88310', null), funcao('sinapi:88316', null)],
+    percentuais: { despesasPct: 4, impostoPct: 0, lucroPct: 7.4, reservaPct: 10 },
+    equipe: {
+      voce: 20_000,
+      outros: [],
+      transporteDia: 2000,
+      alimentacaoDia: 2000,
+      despesasDia: 1000,
+      jornadaH: 8,
+      rendimentoExtraPct: 80,
+      diasInformados: null,
+    },
+  });
+
+  it('confere prazo, custo, mínimo, recomendado e faixa', () => {
+    const r = calcular(caso);
+    expect(r.areas.map((a) => a.areaM2)).toEqual([28.8, 9.38]);
+    expect(r.materiais[0]?.consumo).toBe(8.7241);
+    expect(r.prazo).toMatchObject({ horasPintor: 9.1, horasAjudante: 0, dias: 1.5, visitas: 2 });
+    // CD = 1,5 × 200 + 2 × 40 = 380; F = 1,5 × 10 = 15; R = 38
+    // mínimo 395; sem reserva 395 × 1,074 = 424,23; recomendado 433 × 1,074 = 465,04
+    // Com 15% a mais de área ainda cabe em 1,5 dia.
+    expect(r).toMatchObject({
+      custoDireto: 38_000,
+      despesas: 1500,
+      reserva: 3800,
+      minimo: 39_500,
+      recomendado: 46_504,
+      faixa: { de: 42_423, ate: 46_504 },
+      total: 46_504,
+      pendencias: [],
+    });
   });
 });

@@ -1,4 +1,5 @@
-// Tipos do domínio. Contrato em docs/decisoes.md.
+// Tipos do domínio. Contrato em docs/decisoes.md e docs/orcamento-guiado.md.
+import type { RespostasGuia } from './guia/tipos';
 
 export type Centavos = number; // inteiro >= 0
 export type Provedor = 'anthropic' | 'openai';
@@ -24,6 +25,8 @@ export interface Extra {
   catalogoId?: string; // item de EXTRAS_SUGERIDOS, para atualizar a referência por UF
   unidade?: string; // ex.: 'm² x mês'; sem ela, 'un'
   deslocamento?: Deslocamento; // só no extra de deslocamento, para recalcular
+  porVisita?: true; // quantidade = visitas calculadas pelo prazo da equipe
+  guia?: string; // chave estável do que o guia criou
 }
 
 /** Dados de um dia de ida e volta até a obra. */
@@ -32,13 +35,14 @@ export interface Deslocamento {
   kmEstimado: boolean;
   consumoKmPorL: number;
   precoLitro: Centavos;
-  outrosPorDia: Centavos;
+  outrosPorDia: Centavos; // com equipe: só pedágio e estacionamento
 }
 
 export interface Percentuais {
   despesasPct: number;
   impostoPct: number;
   lucroPct: number;
+  reservaPct?: number; // para imprevistos; ausente = 0
 }
 
 export interface Coordenadas {
@@ -65,7 +69,7 @@ export interface Loja {
 }
 
 export type Unidade = 'L' | 'kg' | 'un';
-export type Superficie = 'paredes' | 'teto' | 'area';
+export type Superficie = 'paredes' | 'teto' | 'area' | 'piso'; // piso = comprimento × largura
 
 export interface Vao {
   id: string;
@@ -76,14 +80,21 @@ export interface Vao {
 
 export type Medidas =
   | { tipo: 'comodo'; comprimentoM: number; larguraM: number; peDireitoM: number }
-  | { tipo: 'area'; areaM2: number }; // fachada, porta, piso, metal...
+  | { tipo: 'area'; areaM2: number } // fachada, porta, piso, metal...
+  // Já líquida: os vãos não descontam. O piso tem a área do teto.
+  | { tipo: 'direto'; paredesM2: number | null; tetoM2: number | null };
 
-/** `comodo`: superfícies 'paredes' (menos vãos) e 'teto'. `area`: só 'area' (menos vãos). */
+/**
+ * `comodo`: 'paredes' (menos vãos), 'teto' e 'piso'. `area`: só 'area' (menos vãos).
+ * `direto`: 'paredes', 'teto' e 'piso', sem descontar vãos.
+ */
 export interface Ambiente {
   id: string;
   nome: string;
   medidas: Medidas;
   vaos: Vao[];
+  // Só na estimativa visual. 'area' usa paredesPct; 'piso' usa tetoPct.
+  incerteza?: { paredesPct: number; tetoPct: number };
 }
 
 export interface Consumo {
@@ -108,6 +119,10 @@ export interface Servico {
   consumos: Consumo[];
   horas: HoraServico[];
   maoDeObra: { modo: 'hora' } | { modo: 'm2'; preco: Preco };
+  parteArea?: number; // 0 < x <= 1; ausente = 1. Multiplica a área (material e horas)
+  fatorHoras?: number; // 1 a 2; ausente = 1. Multiplica só as horas
+  motivo?: string; // frase simples de por que entrou
+  guia?: string; // chave estável do que o guia criou; ausente = incluído pela pessoa
 }
 
 export interface Embalagem {
@@ -116,18 +131,67 @@ export interface Embalagem {
   preco: Preco;
 }
 
+/** Quem compra o material. 'jatem': o profissional já tem. */
+export type Fornecedor = 'profissional' | 'cliente' | 'jatem';
+
 export interface Insumo {
   id: string; // 'sinapi:7356' ou uuid
   nome: string;
   unidade: Unidade;
   perdaPct: number;
   embalagens: Embalagem[];
+  fornecedor?: Fornecedor; // ausente = 'profissional'
 }
 
 export interface Funcao {
   id: string; // 'sinapi:88310' ou uuid
   nome: string;
   precoHora: Preco;
+}
+
+/** Tempo que não depende da área, como mover móveis. */
+export interface HorasFixas {
+  id: string;
+  descricao: string;
+  horasPintor: number;
+  horasAjudante: number;
+  motivo?: string;
+  guia?: string;
+}
+
+export interface Pessoa {
+  id: string;
+  funcao: 'pintor' | 'ajudante';
+  quantidade: number;
+  diaria: Centavos | null;
+}
+
+export interface Equipe {
+  voce: Centavos | null; // quanto o profissional quer ganhar por dia
+  outros: Pessoa[];
+  transporteDia: Centavos; // gasto do dia, da equipe toda
+  alimentacaoDia: Centavos; // idem
+  despesasDia: Centavos; // despesas mensais ÷ dias do mês; 0 = não cadastrou
+  jornadaH: number; // 8
+  rendimentoExtraPct: number; // 80 (hipótese): quanto rende cada pessoa a mais
+  diasInformados: number | null; // a pessoa corrigiu os dias
+}
+
+/** Custo do profissional, guardado na configuração. */
+export interface PerfilProfissional {
+  diaria: Centavos | null;
+  rendaMensal: Centavos | null;
+  diasMes: number; // 20 (hipótese)
+  transporteDia: Centavos;
+  alimentacaoDia: Centavos;
+  ajudantes: number;
+  diariaAjudante: Centavos | null;
+  jornadaH: number; // 8
+  despesasMes: { ferramentas: Centavos; equipamentos: Centavos; outras: Centavos };
+  reservaPct: number; // 10
+  lucroPct: number; // 7.4
+  impostoPct: number; // 0
+  rendimentoExtraPct: number; // 80
 }
 
 export interface EntradaCalculo {
@@ -137,6 +201,9 @@ export interface EntradaCalculo {
   funcoes: Funcao[];
   extras: Extra[];
   percentuais: Percentuais;
+  horasFixas?: HorasFixas[];
+  equipe?: Equipe;
+  valorFinal?: Centavos | null; // preço que o profissional decidiu cobrar
 }
 
 export interface Prestador {
@@ -146,7 +213,7 @@ export interface Prestador {
 }
 
 export interface Orcamento extends EntradaCalculo {
-  versao: 1;
+  versao: 1 | 2; // 2: usa algum campo do orçamento guiado
   id: string;
   criadoEm: string;
   atualizadoEm: string;
@@ -158,6 +225,8 @@ export interface Orcamento extends EntradaCalculo {
   inicioPrevisto: string;
   terminoPrevisto: string;
   observacoes: string;
+  materiaisPor?: 'profissional' | 'cliente';
+  guia?: RespostasGuia;
 }
 
 export interface Linha {
@@ -183,6 +252,7 @@ export interface LinhaMaterial {
   }[];
   subtotal: Centavos | null;
   estimativa: boolean; // true se usa preço de referência
+  fornecedor: Fornecedor;
 }
 
 export interface Resultado {
@@ -197,7 +267,21 @@ export interface Resultado {
   despesas: Centavos;
   lucro: Centavos;
   imposto: Centavos; // parcial - (custoDireto + despesas + lucro)
-  parcial: Centavos;
+  reserva: Centavos;
+  minimo: Centavos; // cobre custos e despesas, sem reserva nem lucro
+  recomendado: Centavos;
+  faixa: { de: Centavos; ate: Centavos };
+  incertezaPct: number; // 0 = medidas exatas
+  horasPorServico: { servicoId: string; pintor: number; ajudante: number }[];
+  prazo: {
+    horasPintor: number;
+    horasAjudante: number;
+    dias: number; // de trabalho
+    visitas: number; // dias de obra
+    pessoas: number;
+    pessoasUteis: number; // quem passa disso não adianta o prazo
+  } | null; // null sem equipe
+  parcial: Centavos; // valorFinal, ou o recomendado
   total: Centavos | null; // null se houver pendência
   pendencias: { itemId: string; descricao: string; motivo: 'preco' | 'dado' }[];
 }

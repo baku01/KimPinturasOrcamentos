@@ -109,7 +109,7 @@ prazo em dias de obra. Cura de reboco novo (30 dias) é aviso, não entra na con
 
 ```
 CD = mão de obra + gastos do dia + materiais do profissional + extras
-F  = equipe com despesasDia > 0 ? despesasDia × dias : CD × despesasPct
+F  = equipe com despesasDia > 0 e dias > 0 ? despesasDia × dias : CD × despesasPct
 R  = CD × reservaPct
 mínimo      = (CD + F) ÷ (1 − imposto)
 semReserva  = (CD + F) × (1 + lucro) ÷ (1 − imposto)
@@ -279,6 +279,8 @@ fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica 
 - Teto `bom`: só pintura, 2 demãos. A cor das paredes não muda as demãos do teto.
 - `conservada`: só pintura; `lixamento-parede` se tiver brilho e não houver massa na área toda.
 - `manchas`: `limpeza-parede` na parte afetada, e sugestão de bloqueador de manchas se não sair.
+  É a única condição que gera limpeza: `textura`, como `conservada`, não gera (encareceria sem
+  haver sujeira).
 - `muitas`: massa na área toda. `liso` pedido: massa na área toda. Várias condições que pedem o
   mesmo serviço: uma vez só, com a maior parte.
 - `buracos`: massa na parte afetada e `horasFixas` "Fechar buracos" com o tempo que o pintor
@@ -306,12 +308,14 @@ fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica 
   `repintura-metal`; bom: `lixamento-metal` + `repintura-metal`. Verniz: 3 demãos em madeira nova.
 - Fita crepe: `(perímetro + contorno dos vãos) × 1,10 ÷ 50` rolos, somada aos consumos da
   pintura de parede daquele cômodo, com ou sem proteção de piso.
-- `limpeza-final` entra sempre que houver piso conhecido.
+- `limpeza-final` entra só no cômodo que tem algum serviço do guia e piso conhecido.
 
 **Alertas:** os doze exemplos da seção 11 do pedido, mais os desta página. "Prazo incompatível" =
 `diasInformados` menor que o calculado, com o botão "Usar N dias" (sugestão: ele pode ser mais
 rápido). "Mobiliado sem proteção" = há móveis, sem as horas de móveis e sem `protecao-piso`.
-"Consumíveis" = pintura interna sem fita ou sem proteção de piso. "Distante sem
+"Consumíveis" = pintura interna sem fita ou sem proteção de piso (não conta o que o guia não
+consegue incluir: a fita em cômodo medido só pela área, sem perímetro, e a proteção onde a área do
+piso não é conhecida). "Distante sem
 deslocamento" só com posição da base e da obra, acima de 30 km em linha reta (hipótese).
 
 ## 7. Telas

@@ -1,3 +1,4 @@
+import { diasDeSecagem, ehFuncaoDeAjudante, planejar, quantas } from './equipe';
 import type {
   Ambiente,
   Centavos,
@@ -8,6 +9,7 @@ import type {
   Origem,
   Preco,
   Resultado,
+  Servico,
   Superficie,
 } from './tipos';
 
@@ -20,6 +22,10 @@ const MAX_POR_M2 = 1_000;
 const MAX_PCT = 1_000;
 const MAX_CENTAVOS = 100_000_000_000;
 const MAX_BUSCA_EMBALAGENS = 2_000_000;
+const MAX_FATOR_HORAS = 2;
+// Sem equipe, as horas fixas saem pelo preço destas funções.
+const PINTOR = 'sinapi:88310';
+const SERVENTE = 'sinapi:88316';
 
 // --- Frações exatas -------------------------------------------------------------------
 // Dinheiro e quantidades não passam por ponto flutuante: 671,30 × 5% é 33,565 de
@@ -31,6 +37,7 @@ export interface Fracao {
 }
 
 const ZERO: Fracao = { n: 0n, d: 1n };
+const UM: Fracao = { n: 1n, d: 1n };
 
 /** Converte um número finito e não negativo pelo seu texto decimal. */
 export function fracao(x: number): Fracao {
@@ -56,7 +63,10 @@ const subtrair = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.d - b.n * a.d
 /** Arredonda meio para cima uma fração não negativa. */
 export const inteiroMaisProximo = (f: Fracao): number => Number((2n * f.n + f.d) / (2n * f.d));
 
-const arredondar = (f: Fracao, casas: number): number =>
+/** Arredonda para cima uma fração não negativa. */
+export const teto = (f: Fracao): number => Number((f.n + f.d - 1n) / f.d);
+
+export const arredondar = (f: Fracao, casas: number): number =>
   inteiroMaisProximo(vezes(f, { n: 10n ** BigInt(casas), d: 1n })) / 10 ** casas;
 
 // --- Validação ------------------------------------------------------------------------
@@ -78,21 +88,33 @@ function precoUsavel(p: Preco): { centavos: Centavos; origem: Origem } | null {
 const precoInvalido = (p: Preco): boolean => p.centavos !== null && !centavosValidos(p.centavos);
 
 type Pendencia = Resultado['pendencias'][number];
-type Pender = (itemId: string, descricao: string, motivo: Pendencia['motivo']) => void;
+export type Pender = (itemId: string, descricao: string, motivo: Pendencia['motivo']) => void;
 
 // --- Área -----------------------------------------------------------------------------
 
-/** Área líquida com 2 casas, ou null se as medidas não servem para a superfície. */
-function areaLiquida(ambiente: Ambiente, superficie: Superficie): number | null {
+/**
+ * Área líquida com 2 casas, ou null se as medidas não servem para a superfície. Vãos só
+ * descontam de paredes e de panos.
+ */
+export function areaLiquida(ambiente: Ambiente, superficie: Superficie): number | null {
   const m = ambiente.medidas;
+  const emM2 = (f: Fracao): number | null => {
+    const area = arredondar(f, 2);
+    return area > 0 ? area : null;
+  };
   let bruta: Fracao;
 
+  if (m.tipo === 'direto') {
+    if (superficie === 'area') return null;
+    const informada = superficie === 'paredes' ? m.paredesM2 : m.tetoM2;
+    if (informada === null || !positivo(informada, MAX_AREA_M2)) return null;
+    return emM2(fracao(informada));
+  }
   if (m.tipo === 'comodo') {
     const medidas = [m.comprimentoM, m.larguraM, m.peDireitoM];
     if (!medidas.every((x) => positivo(x, MAX_METROS))) return null;
-    if (superficie === 'teto') {
-      const teto = arredondar(vezes(fracao(m.comprimentoM), fracao(m.larguraM)), 2);
-      return teto > 0 ? teto : null;
+    if (superficie === 'teto' || superficie === 'piso') {
+      return emM2(vezes(fracao(m.comprimentoM), fracao(m.larguraM)));
     }
     if (superficie !== 'paredes') return null;
     const perimetro = vezes(fracao(2), somar(fracao(m.comprimentoM), fracao(m.larguraM)));
@@ -111,8 +133,7 @@ function areaLiquida(ambiente: Ambiente, superficie: Superficie): number | null 
   }
   // Vãos maiores que a área bruta são erro de digitação: não zerar em silêncio.
   if (liquida.n <= 0n) return null;
-  const resultado = arredondar(liquida, 2);
-  return resultado > 0 ? resultado : null;
+  return emM2(liquida);
 }
 
 // --- Embalagens -----------------------------------------------------------------------
@@ -205,6 +226,19 @@ function menorCusto(necessario: number, opcoes: readonly Opcao[]): number[] | nu
 }
 
 function linhaMaterial(insumo: Insumo, consumo: number, pender: Pender): LinhaMaterial {
+  const linha: LinhaMaterial = {
+    insumoId: insumo.id,
+    descricao: insumo.nome,
+    unidade: insumo.unidade,
+    consumo,
+    embalagens: [],
+    subtotal: null,
+    estimativa: false,
+    fornecedor: insumo.fornecedor ?? 'profissional',
+  };
+  // Do cliente: só a quantidade. Não soma nem pede preço.
+  if (linha.fornecedor === 'cliente') return linha;
+
   const comPreco: Opcao[] = [];
   for (const embalagem of insumo.embalagens) {
     // Milésimos de unidade, arredondando para baixo: nunca prometer mais do que a lata tem.
@@ -226,17 +260,10 @@ function linhaMaterial(insumo: Insumo, consumo: number, pender: Pender): LinhaMa
   const reais = comPreco.filter((o) => o.origem.tipo !== 'referencia');
   const usadas = (reais.length > 0 ? reais : comPreco).sort((a, b) => b.passo - a.passo);
 
-  const linha: LinhaMaterial = {
-    insumoId: insumo.id,
-    descricao: insumo.nome,
-    unidade: insumo.unidade,
-    consumo,
-    embalagens: [],
-    subtotal: null,
-    estimativa: false,
-  };
   if (usadas.length === 0) {
-    pender(insumo.id, `${insumo.nome}: falta o preço`, 'preco');
+    // O que já tem continua no preço; sem preço conhecido, conta zero e não trava.
+    if (linha.fornecedor === 'jatem') linha.subtotal = 0;
+    else pender(insumo.id, `${insumo.nome}: falta o preço`, 'preco');
     return linha;
   }
 
@@ -270,9 +297,10 @@ const PREFIXO_SUPERFICIE: Record<Superficie, string> = {
   paredes: 'paredes de ',
   teto: 'teto de ',
   area: '',
+  piso: 'piso de ',
 };
 
-function linhaSimples(
+export function linhaSimples(
   id: string,
   descricao: string,
   quantidade: number,
@@ -296,41 +324,79 @@ function acumular(mapa: Map<string, Fracao>, chave: string, valor: Fracao): void
   mapa.set(chave, somar(mapa.get(chave) ?? ZERO, valor));
 }
 
-export function calcular(e: EntradaCalculo): Resultado {
-  const pendencias = new Map<string, Pendencia>();
-  const pender: Pender = (itemId, descricao, motivo) => {
-    pendencias.set(`${motivo}:${itemId}`, { itemId, descricao, motivo });
-  };
+const pctDeIncerteza = (ambiente: Ambiente, servico: Servico): number => {
+  const { incerteza } = ambiente;
+  if (!incerteza) return 0;
+  const doPiso = servico.superficie === 'teto' || servico.superficie === 'piso';
+  return doPiso ? incerteza.tetoPct : incerteza.paredesPct;
+};
 
-  if (e.servicos.length === 0 && e.extras.length === 0) {
+/** Em cada ambiente com serviço, o piso; sem ele, as paredes ou o pano. Diz quantos cabem. */
+function areaDeTrabalho(e: EntradaCalculo): Fracao {
+  let total = ZERO;
+  for (const ambiente of e.ambientes) {
+    if (!e.servicos.some((s) => s.ambienteId === ambiente.id)) continue;
+    const area =
+      areaLiquida(ambiente, 'piso') ??
+      areaLiquida(ambiente, 'paredes') ??
+      areaLiquida(ambiente, 'area') ??
+      0;
+    total = somar(total, fracao(area));
+  }
+  return total;
+}
+
+/** O que o cálculo tira das respostas, numa escala de áreas (1, ou 1 + incerteza). */
+function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
+  const { equipe } = e;
+  const horasFixas = e.horasFixas ?? [];
+  if (e.servicos.length === 0 && e.extras.length === 0 && horasFixas.length === 0) {
     pender('orcamento', 'Inclua ao menos um serviço ou item extra', 'dado');
   }
 
   const areas: Resultado['areas'] = [];
   const consumos = new Map<string, Fracao>();
   const horas = new Map<string, Fracao>();
+  const horasPorServico: Resultado['horasPorServico'] = [];
   const porM2: Linha[] = [];
   const idsInsumos = new Set(e.insumos.map((i) => i.id));
   const idsFuncoes = new Set(e.funcoes.map((f) => f.id));
+  const semAjudante = equipe !== undefined && quantas(equipe, 'ajudante') === 0;
+  let somaAreas = ZERO;
+  let somaIncerteza = ZERO;
 
   for (const servico of e.servicos) {
     const ambiente = e.ambientes.find((a) => a.id === servico.ambienteId);
     // A superfície evita linhas idênticas para paredes e teto do mesmo cômodo.
     const local = ambiente && `${PREFIXO_SUPERFICIE[servico.superficie]}${ambiente.nome}`;
     const descricao = local ? `${servico.nome} - ${local}` : servico.nome;
-    const area = ambiente ? areaLiquida(ambiente, servico.superficie) : null;
-    if (area === null) {
+    const liquida = ambiente ? areaLiquida(ambiente, servico.superficie) : null;
+    if (!ambiente || liquida === null) {
       pender(servico.id, `${descricao}: confira as medidas e os vãos`, 'dado');
       continue;
     }
-    areas.push({ servicoId: servico.id, areaM2: area });
+    const parte = servico.parteArea ?? 1;
+    if (!positivo(parte, 1)) {
+      pender(servico.id, `${descricao}: confira a parte da área`, 'dado');
+      continue;
+    }
+    const area = vezes(vezes(fracao(liquida), fracao(parte)), escala);
+    const areaM2 = arredondar(area, 2);
+    areas.push({ servicoId: servico.id, areaM2 });
+
+    const pct = pctDeIncerteza(ambiente, servico);
+    if (naoNegativo(pct, 100)) {
+      somaAreas = somar(somaAreas, area);
+      somaIncerteza = somar(somaIncerteza, vezes(area, fracao(pct)));
+    } else {
+      pender(servico.id, `${descricao}: confira a incerteza das medidas`, 'dado');
+    }
 
     if (!positivo(servico.demaos, MAX_DEMAOS) || !positivo(servico.demaosPadrao, MAX_DEMAOS)) {
       pender(servico.id, `${descricao}: confira o número de demãos`, 'dado');
       continue;
     }
-    const demaos = fracao(servico.demaos);
-    const areaDemaos = vezes(fracao(area), demaos);
+    const areaDemaos = vezes(area, fracao(servico.demaos));
 
     for (const c of servico.consumos) {
       if (!positivo(c.porDemaoM2, MAX_POR_M2) || !idsInsumos.has(c.insumoId)) {
@@ -342,16 +408,49 @@ export function calcular(e: EntradaCalculo): Resultado {
 
     if (servico.maoDeObra.modo === 'm2') {
       const rotulo = `${descricao} (mão de obra por m²)`;
-      porM2.push(linhaSimples(servico.id, rotulo, area, 'm²', servico.maoDeObra.preco, pender));
+      porM2.push(linhaSimples(servico.id, rotulo, areaM2, 'm²', servico.maoDeObra.preco, pender));
       continue;
     }
+    const fator = servico.fatorHoras ?? 1;
+    if (!(fator >= 1 && fator <= MAX_FATOR_HORAS)) {
+      pender(servico.id, `${descricao}: confira a dificuldade`, 'dado');
+      continue;
+    }
+    let pintor = ZERO;
+    let ajudante = ZERO;
     for (const h of servico.horas) {
       if (!naoNegativo(h.horasPorM2, MAX_POR_M2) || !idsFuncoes.has(h.funcaoId)) {
         pender(servico.id, `${descricao}: confira as horas de mão de obra`, 'dado');
         continue;
       }
-      const total = dividir(vezes(areaDemaos, fracao(h.horasPorM2)), fracao(servico.demaosPadrao));
+      const base = dividir(vezes(areaDemaos, fracao(h.horasPorM2)), fracao(servico.demaosPadrao));
+      const total = vezes(base, fracao(fator));
       acumular(horas, h.funcaoId, total);
+      if (ehFuncaoDeAjudante(h.funcaoId) && !semAjudante) ajudante = somar(ajudante, total);
+      else pintor = somar(pintor, total);
+    }
+    horasPorServico.push({
+      servicoId: servico.id,
+      pintor: arredondar(pintor, 2),
+      ajudante: arredondar(ajudante, 2),
+    });
+  }
+
+  for (const fixa of horasFixas) {
+    const partes = [
+      [PINTOR, fixa.horasPintor],
+      [SERVENTE, fixa.horasAjudante],
+    ] as const;
+    for (const [funcaoId, quantidade] of partes) {
+      if (!naoNegativo(quantidade, MAX_QUANTIDADE)) {
+        pender(fixa.id, `${fixa.descricao}: confira as horas`, 'dado');
+      } else if (quantidade > 0) {
+        if (!equipe && !idsFuncoes.has(funcaoId)) {
+          const nome = funcaoId === PINTOR ? 'pintor' : 'servente';
+          pender(fixa.id, `${fixa.descricao}: falta o preço da hora de ${nome}`, 'dado');
+        }
+        acumular(horas, funcaoId, fracao(quantidade));
+      }
     }
   }
 
@@ -374,19 +473,46 @@ export function calcular(e: EntradaCalculo): Resultado {
     materiais.push(linhaMaterial(insumo, consumo, pender));
   }
 
+  // Com equipe, o que se paga são diárias: o preço por hora não entra.
+  let plano: ReturnType<typeof planejar> | null = null;
   const maoDeObra: Linha[] = [];
-  for (const funcao of e.funcoes) {
-    const total = horas.get(funcao.id);
-    if (!total) continue;
-    const quantidade = arredondar(total, 2);
-    if (quantidade === 0) continue;
-    maoDeObra.push(
-      linhaSimples(funcao.id, funcao.nome, quantidade, 'h', funcao.precoHora, pender),
-    );
+  if (equipe) {
+    let horasPintor = ZERO;
+    let horasAjudante = ZERO;
+    for (const [funcaoId, total] of horas) {
+      if (ehFuncaoDeAjudante(funcaoId) && !semAjudante) {
+        horasAjudante = somar(horasAjudante, total);
+      } else {
+        horasPintor = somar(horasPintor, total);
+      }
+    }
+    const obra = {
+      horasPintor,
+      horasAjudante,
+      areaTrabalhoM2: areaDeTrabalho(e),
+      secagem: diasDeSecagem(e.servicos),
+      temDeslocamento: e.extras.some(
+        (x) => x.catalogoId === 'deslocamento' || x.deslocamento !== undefined,
+      ),
+    };
+    plano = planejar(equipe, obra, pender);
+    maoDeObra.push(...plano.maoDeObra);
+  } else {
+    for (const funcao of e.funcoes) {
+      const total = horas.get(funcao.id);
+      if (!total) continue;
+      const quantidade = arredondar(total, 2);
+      if (quantidade === 0) continue;
+      maoDeObra.push(
+        linhaSimples(funcao.id, funcao.nome, quantidade, 'h', funcao.precoHora, pender),
+      );
+    }
   }
   maoDeObra.push(...porM2);
 
-  const extras: Linha[] = e.extras.map((x) => {
+  const visitas = plano?.prazo.visitas ?? 0;
+  const extras: Linha[] = e.extras.map((original) => {
+    const x = original.porVisita && visitas > 0 ? { ...original, quantidade: visitas } : original;
     const unidade = x.unidade?.trim() || 'un';
     const semDescricao = x.descricao.trim() === '';
     const nome = semDescricao ? 'Item extra' : x.descricao;
@@ -411,6 +537,7 @@ export function calcular(e: EntradaCalculo): Resultado {
     const linha = linhaSimples(x.id, nome, x.quantidade, unidade, x.preco, pender);
     return { ...linha, descricao: x.descricao };
   });
+  extras.push(...(plano?.gastos ?? []));
 
   const subtotalMateriais = somaConhecida(materiais);
   const subtotalMaoDeObra = somaConhecida(maoDeObra);
@@ -422,8 +549,9 @@ export function calcular(e: EntradaCalculo): Resultado {
     pender(`percentual:${nome}`, `Confira o percentual de ${nome}`, 'dado');
     return ZERO;
   };
-  const { despesasPct, lucroPct, impostoPct } = e.percentuais;
+  const { despesasPct, lucroPct, impostoPct, reservaPct = 0 } = e.percentuais;
   const taxaDespesas = taxa(despesasPct, 'despesas', naoNegativo(despesasPct, MAX_PCT));
+  const taxaReserva = taxa(reservaPct, 'reserva', naoNegativo(reservaPct, MAX_PCT));
   const taxaLucro = taxa(lucroPct, 'lucro', naoNegativo(lucroPct, MAX_PCT));
   const taxaImposto = taxa(
     impostoPct,
@@ -431,13 +559,25 @@ export function calcular(e: EntradaCalculo): Resultado {
     naoNegativo(impostoPct, MAX_PCT) && impostoPct < 100,
   );
 
-  const despesas = inteiroMaisProximo(vezes(fracao(custoDireto), taxaDespesas));
-  const lucro = inteiroMaisProximo(vezes(fracao(custoDireto + despesas), taxaLucro));
-  const semImposto = custoDireto + despesas + lucro;
+  // Despesas do negócio: o valor cadastrado por dia ou o percentual, nunca os dois.
+  const despesasDia = equipe?.despesasDia ?? 0;
+  if (despesasDia !== 0 && !centavosValidos(despesasDia)) {
+    pender('equipe:despesas', 'Confira as despesas mensais', 'dado');
+  }
+  const despesas =
+    // Obra sem dias (só por m² ou extras) zeraria as despesas: aí vale o percentual.
+    plano && plano.prazo.dias > 0 && despesasDia > 0 && centavosValidos(despesasDia)
+      ? inteiroMaisProximo(vezes(fracao(despesasDia), fracao(plano.prazo.dias)))
+      : inteiroMaisProximo(vezes(fracao(custoDireto), taxaDespesas));
+  const reserva = inteiroMaisProximo(vezes(fracao(custoDireto), taxaReserva));
+
   // Imposto "por dentro": incide sobre o preço final.
-  const parcial = inteiroMaisProximo(
-    dividir(fracao(semImposto), subtrair(fracao(1), taxaImposto)),
-  );
+  const comImposto = (valor: number): Centavos =>
+    inteiroMaisProximo(dividir(fracao(valor), subtrair(UM, taxaImposto)));
+  const comLucro = (custo: number): number =>
+    custo + inteiroMaisProximo(vezes(fracao(custo), taxaLucro));
+  const semImposto = comLucro(custoDireto + reserva + despesas);
+  const lucro = semImposto - (custoDireto + reserva + despesas);
 
   return {
     areas,
@@ -449,8 +589,42 @@ export function calcular(e: EntradaCalculo): Resultado {
     subtotalExtras,
     custoDireto,
     despesas,
+    reserva,
     lucro,
-    imposto: parcial - semImposto,
+    imposto: comImposto(semImposto) - semImposto,
+    minimo: comImposto(custoDireto + despesas),
+    semReserva: comImposto(comLucro(custoDireto + despesas)),
+    recomendado: comImposto(semImposto),
+    incerteza: somaAreas.n > 0n ? dividir(somaIncerteza, somaAreas) : ZERO, // em %
+    horasPorServico,
+    prazo: plano?.prazo ?? null,
+  };
+}
+
+export function calcular(e: EntradaCalculo): Resultado {
+  const pendencias = new Map<string, Pendencia>();
+  const pender: Pender = (itemId, descricao, motivo) => {
+    pendencias.set(`${motivo}:${itemId}`, { itemId, descricao, motivo });
+  };
+
+  const { semReserva, incerteza, recomendado, ...resto } = custear(e, UM, pender);
+  // O alto da faixa é a mesma conta com as áreas maiores; as pendências são as de cima.
+  const ate =
+    incerteza.n > 0n
+      ? custear(e, somar(UM, dividir(incerteza, fracao(100))), () => undefined).recomendado
+      : recomendado;
+
+  const valorFinal = e.valorFinal ?? null;
+  if (valorFinal !== null && !centavosValidos(valorFinal)) {
+    pender('valorFinal', 'Confira o valor final', 'dado');
+  }
+  const parcial = valorFinal !== null && centavosValidos(valorFinal) ? valorFinal : recomendado;
+
+  return {
+    ...resto,
+    recomendado,
+    faixa: { de: semReserva, ate },
+    incertezaPct: arredondar(incerteza, 2),
     parcial,
     total: pendencias.size === 0 ? parcial : null,
     pendencias: [...pendencias.values()],

@@ -21,6 +21,8 @@ import {
   salvar,
   salvarConfig,
 } from './armazenamento';
+import { calcular } from './calculo';
+import type { Diagnostico } from './guia/tipos';
 import type { Orcamento } from './tipos';
 
 class ArmazenamentoFalso {
@@ -464,5 +466,247 @@ describe('cópia de segurança', () => {
     expect(() => importarDados('isto não é json')).toThrow(ErroArmazenamento);
     expect(() => importarDados('{"orcamentos":[]}')).toThrow(ErroArmazenamento);
     expect(local.length).toBe(0);
+  });
+});
+
+// --- orçamento guiado -------------------------------------------------------
+
+/** Todos os campos novos preenchidos, com valores fictícios. */
+function guiado(): Orcamento {
+  const base = exemplo('guiado');
+  const diagnostico: Diagnostico = {
+    condicoes: [
+      { condicao: 'mofo', parte: 'pontos' },
+      { condicao: 'descascando', parte: 25 },
+    ],
+    brilho: true,
+    liso: false,
+    cor: 'escura-clara',
+    corNova: 'Branco',
+  };
+  const vaos = { quantidade: 1, larguraM: 0.8, alturaM: 2.1 };
+  const [a1, a2] = base.ambientes;
+  const [s1, s2] = base.servicos;
+  return {
+    ...base,
+    versao: 2,
+    ambientes: [
+      { ...a1!, incerteza: { paredesPct: 15, tetoPct: 20 } },
+      a2!,
+      {
+        id: 'a3',
+        nome: 'Direto de teste',
+        medidas: { tipo: 'direto', paredesM2: 30, tetoM2: null },
+        vaos: [],
+      },
+    ],
+    servicos: [
+      { ...s1!, parteArea: 0.25, fatorHoras: 1.3, motivo: 'Motivo fictício', guia: 'a1:massa' },
+      s2!,
+      { ...s1!, id: 's3', superficie: 'piso' },
+    ],
+    insumos: base.insumos.map((i) => ({ ...i, fornecedor: 'jatem' })),
+    extras: base.extras.map((x) => ({ ...x, porVisita: true, guia: 'andaime' })),
+    percentuais: { ...base.percentuais, reservaPct: 10 },
+    horasFixas: [
+      {
+        id: 'h1',
+        descricao: 'Móveis',
+        horasPintor: 2,
+        horasAjudante: 1,
+        motivo: 'Motivo fictício',
+        guia: 'moveis',
+      },
+    ],
+    equipe: {
+      voce: null,
+      outros: [{ id: 'p1', funcao: 'ajudante', quantidade: 2, diaria: 9000 }],
+      transporteDia: 1000,
+      alimentacaoDia: 1500,
+      despesasDia: 500,
+      jornadaH: 8,
+      rendimentoExtraPct: 80,
+      diasInformados: 3.5,
+    },
+    valorFinal: 0,
+    materiaisPor: 'cliente',
+    guia: {
+      teto: 'igual',
+      imovel: 'casa',
+      elementos: ['paredes-internas', 'tetos', 'portas'],
+      jeitoDeMedir: 'olho',
+      comodos: [
+        {
+          id: 'c1',
+          tipo: 'quarto',
+          nome: 'Quarto',
+          tamanho: {
+            modo: 'olho',
+            referencia: 'quarto-m',
+            ajuste: { comprimentoM: 3, larguraM: 3, alturaM: 2.6 },
+          },
+          portas: vaos,
+          janelas: vaos,
+          azulejoAteM: 1.5,
+          diagnostico,
+        },
+        {
+          id: 'c2',
+          tipo: 'sala',
+          nome: 'Sala',
+          tamanho: { modo: 'medidas', comprimentoM: 4, larguraM: null, alturaM: 2.6 },
+          portas: vaos,
+          janelas: vaos,
+          azulejoAteM: null,
+        },
+        {
+          id: 'c3',
+          tipo: 'outro',
+          nome: 'Depósito',
+          tamanho: { modo: 'direto', paredesM2: 20, tetoM2: null },
+          portas: vaos,
+          janelas: vaos,
+          azulejoAteM: null,
+        },
+      ],
+      paredes: diagnostico,
+      externas: [
+        {
+          id: 'e1',
+          elemento: 'muro',
+          nome: 'Muro',
+          larguraM: 10,
+          alturaM: 2,
+          areaM2: null,
+          diagnostico,
+        },
+      ],
+      pecas: [
+        {
+          id: 'pe1',
+          elemento: 'portas',
+          quantidade: 2,
+          larguraM: 0.8,
+          alturaM: 2.1,
+          material: 'madeira',
+          forma: 'com-batente',
+          estado: 'boa',
+          acabamento: 'verniz',
+        },
+      ],
+      pisoM2: 20,
+      moveis: 'muitos',
+      horasMoveis: 2,
+      consertoAntes: true,
+      horasBuracos: 1,
+      protegerPiso: true,
+      execucao: 'dificil',
+      andaime: { alturaM: 4, meses: 1 },
+      materiais: 'cliente',
+      respondidas: ['imovel'],
+      descartados: ['a1:limpeza'],
+    },
+  };
+}
+
+describe('orçamento guiado', () => {
+  it('ida e volta de todos os campos novos: salvo, rascunho e cópia', () => {
+    salvar(guiado());
+    expect(obter('guiado')).toEqual(guiado());
+    expect(gravarRascunho(guiado())).toBe(true);
+    expect(lerRascunho('guiado')).toEqual(guiado());
+
+    const copia = exportarDados();
+    local.itens.clear();
+    expect(importarDados(copia)).toEqual({ importados: 1, ignorados: 0 });
+    expect(obter('guiado')).toEqual(guiado());
+  });
+
+  it('andaime dispensado e sem andaime também voltam', () => {
+    for (const andaime of ['nao', null] as const) {
+      const o = guiado();
+      o.guia = { ...o.guia!, andaime };
+      salvar(o);
+      expect(obter('guiado')?.guia?.andaime).toBe(andaime);
+    }
+  });
+
+  it.each<[string, Partial<Orcamento>]>([
+    ['equipe', { equipe: guiado().equipe }],
+    ['valor final zero', { valorFinal: 0 }],
+    ['horas fixas', { horasFixas: guiado().horasFixas }],
+    ['reserva', { percentuais: { despesasPct: 1, impostoPct: 2, lucroPct: 3, reservaPct: 0 } }],
+    ['quem compra', { materiaisPor: 'cliente' }],
+  ])('com %s é gravado como versão 2', (_, campo) => {
+    salvar({ ...exemplo(), ...campo });
+    expect(obter('teste-1')?.versao).toBe(2);
+    gravarRascunho({ ...exemplo(), ...campo });
+    expect(lerRascunho('teste-1')?.versao).toBe(2);
+  });
+
+  it('sem campo novo continua na versão 1', () => {
+    salvar({ ...exemplo(), valorFinal: null, horasFixas: [] });
+    expect(obter('teste-1')?.versao).toBe(1);
+  });
+
+  it('orçamento gravado antes abre com o mesmo total', () => {
+    // Cômodo 4 × 3 × 2,5, porta e janela, paredes e teto: o total de sempre é R$ 775,36.
+    const antigo =
+      '{"versao":1,"id":"antigo","criadoEm":"2027-01-01","atualizadoEm":"2027-01-01",' +
+      '"prestador":{"nome":"","documento":"","contato":""},' +
+      '"cliente":{"nome":"","contato":"","enderecoObra":""},"regiao":null,' +
+      '"ambientes":[{"id":"sala","nome":"Sala","medidas":{"tipo":"comodo","comprimentoM":4,' +
+      '"larguraM":3,"peDireitoM":2.5},"vaos":[' +
+      '{"id":"p","larguraM":0.8,"alturaM":2.1,"quantidade":1},' +
+      '{"id":"j","larguraM":1.5,"alturaM":1,"quantidade":1}]}],' +
+      '"servicos":[' +
+      '{"id":"s1","catalogoId":null,"nome":"Pintura","ambienteId":"sala","superficie":"paredes",' +
+      '"demaos":2,"demaosPadrao":2,"consumos":[{"insumoId":"tinta","porDemaoM2":0.1}],' +
+      '"horas":[{"funcaoId":"pintor","horasPorM2":0.18},{"funcaoId":"servente","horasPorM2":0.05}],' +
+      '"maoDeObra":{"modo":"hora"}},' +
+      '{"id":"s2","catalogoId":null,"nome":"Pintura","ambienteId":"sala","superficie":"teto",' +
+      '"demaos":2,"demaosPadrao":2,"consumos":[{"insumoId":"tinta","porDemaoM2":0.1}],' +
+      '"horas":[{"funcaoId":"pintor","horasPorM2":0.18},{"funcaoId":"servente","horasPorM2":0.05}],' +
+      '"maoDeObra":{"modo":"hora"}}],' +
+      '"insumos":[{"id":"tinta","nome":"Tinta","unidade":"L","perdaPct":10,"embalagens":[' +
+      '{"id":"a","tamanho":18,"preco":{"centavos":30000,"origem":{"tipo":"digitado","data":"2027-01-01"}}},' +
+      '{"id":"b","tamanho":3.6,"preco":{"centavos":8000,"origem":{"tipo":"digitado","data":"2027-01-01"}}},' +
+      '{"id":"c","tamanho":0.9,"preco":{"centavos":3000,"origem":{"tipo":"digitado","data":"2027-01-01"}}}]}],' +
+      '"funcoes":[' +
+      '{"id":"pintor","nome":"Pintor","precoHora":{"centavos":4000,"origem":{"tipo":"digitado","data":"2027-01-01"}}},' +
+      '{"id":"servente","nome":"Servente","precoHora":{"centavos":3000,"origem":{"tipo":"digitado","data":"2027-01-01"}}}],' +
+      '"extras":[{"id":"d","descricao":"Deslocamento","quantidade":2,' +
+      '"preco":{"centavos":2500,"origem":{"tipo":"digitado","data":"2027-01-01"}}}],' +
+      '"percentuais":{"despesasPct":5,"impostoPct":0,"lucroPct":10},"validadeDias":10,' +
+      '"condicoesPagamento":"","inicioPrevisto":"","terminoPrevisto":"","observacoes":""}';
+    local.setItem('orc:v1:orcamento:antigo', antigo);
+
+    const o = obter('antigo')!;
+    expect(o.versao).toBe(1);
+    expect(calcular(o)).toMatchObject({ total: 77536, recomendado: 77536, reserva: 0 });
+  });
+
+  const perfil = {
+    diaria: null,
+    rendaMensal: 400_000,
+    diasMes: 20,
+    transporteDia: 1000,
+    alimentacaoDia: 1500,
+    ajudantes: 1,
+    diariaAjudante: 9000,
+    jornadaH: 8,
+    despesasMes: { ferramentas: 5000, equipamentos: 3000, outras: 12_000 },
+    reservaPct: 10,
+    lucroPct: 7.4,
+    impostoPct: 0,
+    rendimentoExtraPct: 80,
+  };
+
+  it('guarda o perfil, que começa vazio e fica fora da cópia de segurança', () => {
+    expect(lerConfig().perfil).toBeNull();
+    salvarConfig({ ...lerConfig(), perfil });
+    expect(lerConfig().perfil).toEqual(perfil);
+    salvar(exemplo());
+    expect(exportarDados()).not.toContain('rendaMensal');
   });
 });

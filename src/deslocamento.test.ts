@@ -88,6 +88,18 @@ describe('sugerirDias', () => {
     expect(sugerirDias(resultado())).toBeNull();
   });
 
+  it('com equipe, são as visitas do prazo', () => {
+    const prazo = {
+      horasPintor: 8,
+      horasAjudante: 0,
+      dias: 1,
+      visitas: 3,
+      pessoas: 1,
+      pessoasUteis: 1,
+    };
+    expect(sugerirDias({ ...resultado([1, 'dia']), prazo })).toBe(3);
+  });
+
   it('dá null com mão de obra por m², mesmo havendo horas', () => {
     expect(sugerirDias(resultado([120, 'm²']))).toBeNull();
     expect(sugerirDias(resultado([17, 'h'], [120, 'm²']))).toBeNull();
@@ -148,6 +160,48 @@ describe('aplicarDeslocamento', () => {
     expect(o.extras).toHaveLength(2);
     expect(o.extras[0]).toMatchObject({ id: primeiro.id, quantidade: 2 });
     expect(o.extras[1]).toEqual(pedagio);
+  });
+
+  it('recalcular mantém a marca do guia', () => {
+    const doGuia: Extra = { ...novoExtra('deslocamento', 'SP'), guia: 'deslocamento' };
+    const o = aplicarDeslocamento(orcamento([doGuia]), dados(), 2, HOJE);
+    expect(o.extras[0]?.guia).toBe('deslocamento');
+  });
+
+  // Só horas fixas: 16 h ÷ 8 h por dia = 2 dias; 56 h = 7 dias.
+  const comObra = (o: Orcamento, horasPintor: number): Orcamento => ({
+    ...o,
+    equipe: {
+      voce: 20_000,
+      outros: [],
+      transporteDia: 2000,
+      alimentacaoDia: 0,
+      despesasDia: 0,
+      jornadaH: 8,
+      rendimentoExtraPct: 80,
+      diasInformados: null,
+    },
+    horasFixas: [{ id: 'fixa', descricao: 'Trabalho fictício', horasPintor, horasAjudante: 0 }],
+  });
+
+  it('acompanhando, o deslocamento segue as visitas quando a obra cresce', () => {
+    const o = aplicarDeslocamento(comObra(orcamento(), 16), dados(), 2, HOJE, true);
+    expect(o.extras[0]?.porVisita).toBe(true);
+    expect(calcular(o).extras).toEqual([
+      expect.objectContaining({ quantidade: 2, subtotal: 6100 }),
+    ]);
+
+    // O transporte da equipe continua fora: só o deslocamento, agora nas 7 visitas.
+    const maior = calcular(comObra(o, 56));
+    expect(maior.prazo?.visitas).toBe(7);
+    expect(maior.extras).toEqual([expect.objectContaining({ quantidade: 7, subtotal: 21_350 })]);
+  });
+
+  it('com dias digitados, deixa de acompanhar as visitas', () => {
+    const antes = aplicarDeslocamento(comObra(orcamento(), 56), dados(), 2, HOJE, true);
+    const o = aplicarDeslocamento(antes, dados(), 3, HOJE);
+    expect(o.extras[0]?.porVisita).toBeUndefined();
+    expect(calcular(o).extras[0]).toMatchObject({ quantidade: 3, subtotal: 9150 });
   });
 
   it('faltando dado, deixa o preço pendente', () => {

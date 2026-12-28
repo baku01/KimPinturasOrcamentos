@@ -58,11 +58,13 @@ export function custoDiario(d: Deslocamento): Centavos | null {
 }
 
 /**
- * A função com mais horas dita o prazo, em dias de 8 horas. Null sem horas ou com mão de
- * obra por m²: o prazo dela é desconhecido, e a sugestão sairia menor que o real.
+ * Com equipe, são as visitas do prazo. Sem ela, a função com mais horas dita o prazo, em
+ * dias de 8 horas. Null sem horas ou com mão de obra por m²: o prazo dela é desconhecido, e
+ * a sugestão sairia menor que o real.
  */
 export function sugerirDias(r: Resultado): number | null {
   if (r.maoDeObra.some((l) => l.unidade === 'm²')) return null;
+  if (r.prazo) return r.prazo.visitas || null;
   const maior = Math.max(0, ...r.maoDeObra.map((l) => l.quantidade));
   return maior > 0 ? Math.ceil(maior / HORAS_POR_DIA) : null;
 }
@@ -70,13 +72,15 @@ export function sugerirDias(r: Resultado): number | null {
 /**
  * Cria o extra de deslocamento ou substitui um só: o que já tem os dados do cálculo ou,
  * sem nenhum, o primeiro do catálogo. Os demais ficam. Faltando dado para o custo, o preço
- * fica pendente.
+ * fica pendente. Com `acompanhar`, o cálculo com equipe troca `dias` pelas visitas do prazo,
+ * mesmo que a obra mude depois; sem, valem os dias digitados.
  */
 export function aplicarDeslocamento(
   o: Orcamento,
   d: Deslocamento,
   dias: number,
   hoje: string,
+  acompanhar = false,
 ): Orcamento {
   const centavos = custoDiario(d);
   const anterior =
@@ -90,6 +94,8 @@ export function aplicarDeslocamento(
     quantidade: dias,
     preco: { centavos, origem: centavos === null ? null : { tipo: 'digitado', data: hoje } },
     deslocamento: { ...d },
+    ...(acompanhar ? { porVisita: true as const } : {}),
+    ...(anterior?.guia === undefined ? {} : { guia: anterior.guia }),
   };
   const extras = anterior
     ? o.extras.map((x) => (x === anterior ? extra : x))

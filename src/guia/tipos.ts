@@ -1,0 +1,127 @@
+// Respostas do orçamento guiado. Contrato em docs/orcamento-guiado.md, seção 6.
+
+export type Imovel = 'casa' | 'apartamento' | 'comercio' | 'outro';
+
+export type Elemento =
+  | 'paredes-internas'
+  | 'tetos'
+  | 'paredes-externas'
+  | 'fachada'
+  | 'muro'
+  | 'portas'
+  | 'janelas'
+  | 'grades'
+  | 'portoes'
+  | 'pisos'
+  | 'outros';
+
+export type Condicao =
+  | 'nova'
+  | 'conservada'
+  | 'pequenas'
+  | 'muitas'
+  | 'descascando'
+  | 'buracos'
+  | 'manchas'
+  | 'mofo'
+  | 'umidade'
+  | 'po'
+  | 'textura'
+  | 'nao-sei';
+
+/** Proporção afetada, em %. 'pontos' = 5% (hipótese). */
+export type Parte = 'pontos' | 25 | 50 | 75 | 100;
+
+export type Cor = 'parecida' | 'escura-clara' | 'clara-escura' | 'viva';
+
+export interface Diagnostico {
+  condicoes: { condicao: Condicao; parte: Parte }[];
+  brilho: boolean;
+  liso: boolean;
+  cor: Cor;
+  corNova?: string;
+}
+
+export type TipoComodo =
+  | 'quarto'
+  | 'sala'
+  | 'cozinha'
+  | 'banheiro'
+  | 'corredor'
+  | 'garagem'
+  | 'outro';
+
+export type Tamanho =
+  | {
+      modo: 'medidas';
+      comprimentoM: number | null;
+      larguraM: number | null;
+      alturaM: number | null;
+    }
+  | { modo: 'direto'; paredesM2: number | null; tetoM2: number | null }
+  | {
+      modo: 'olho';
+      referencia: string;
+      ajuste?: { comprimentoM: number; larguraM: number; alturaM: number };
+    };
+
+export interface Vaos {
+  quantidade: number;
+  larguraM: number;
+  alturaM: number;
+}
+
+export interface Comodo {
+  id: string;
+  tipo: TipoComodo;
+  nome: string;
+  tamanho: Tamanho | null;
+  portas: Vaos;
+  janelas: Vaos;
+  azulejoAteM: number | null;
+  diagnostico?: Diagnostico; // só se diferente do geral
+}
+
+export interface AreaExterna {
+  id: string;
+  elemento: 'paredes-externas' | 'fachada' | 'muro' | 'outros';
+  nome: string;
+  larguraM: number | null;
+  alturaM: number | null;
+  areaM2: number | null;
+  diagnostico: Diagnostico | null;
+}
+
+export interface Peca {
+  id: string;
+  elemento: 'portas' | 'janelas' | 'grades' | 'portoes';
+  quantidade: number;
+  larguraM: number;
+  alturaM: number;
+  material: 'madeira' | 'ferro';
+  forma: 'com-batente' | 'sem-batente' | 'veneziana' | 'vazada' | 'chapa'; // multiplicador do vão
+  estado: 'nova' | 'boa' | 'ruim' | 'ferrugem';
+  acabamento: 'esmalte' | 'verniz';
+}
+
+export interface RespostasGuia {
+  teto: 'bom' | 'igual' | null; // 'igual' = mesmo diagnóstico das paredes
+  imovel: Imovel | null;
+  elementos: Elemento[];
+  jeitoDeMedir: 'medidas' | 'direto' | 'olho' | null;
+  comodos: Comodo[];
+  paredes: Diagnostico | null; // geral, para os cômodos
+  externas: AreaExterna[];
+  pecas: Peca[];
+  pisoM2: number | null; // sem cômodos
+  moveis: 'vazio' | 'poucos' | 'muitos' | null;
+  horasMoveis: number | null; // informada pelo pintor
+  consertoAntes: boolean; // umidade: o conserto será feito antes
+  horasBuracos: number | null; // idem, só com 'buracos'
+  protegerPiso: boolean | null;
+  execucao: 'normal' | 'dificil' | 'muito-dificil' | null; // 1 / 1,3 / 1,6 (hipótese)
+  andaime: { alturaM: number | null; meses: number } | null | 'nao';
+  materiais: 'profissional' | 'cliente' | null;
+  respondidas: string[];
+  descartados: string[];
+}
