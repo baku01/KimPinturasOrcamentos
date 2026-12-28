@@ -108,8 +108,8 @@ describe('planejarServicos', () => {
     expect(precisaEscolherSuperficie(ids)).toBe(true);
     const plano = planejarServicos(com(comodo), 'sala', ids, 'teto');
     expect(plano.itens.map((i) => `${i.catalogoId}:${i.superficie}`)).toEqual([
-      'selador-interno:teto',
-      'massa-corrida:teto',
+      'selador-teto:teto',
+      'massa-corrida-teto:teto',
     ]);
     expect(plano.ignorados.join()).toContain('é de parede, não vai no teto');
   });
@@ -150,8 +150,8 @@ describe('planejarServicos', () => {
     expect(planejarServicos(com(comodo), 'sala', ids, 'teto').oferta).toContain('não vai no teto');
     const aceito = planejarServicos(com(comodo), 'sala', ids, 'teto', true);
     expect(aceito.itens.map((i) => i.catalogoId)).toEqual([
-      'selador-interno',
-      'massa-corrida',
+      'selador-teto',
+      'massa-corrida-teto',
       'pintura-teto',
     ]);
     expect(planejarServicos(com(comodo), 'sala', ids, 'paredes').oferta).toBeNull();
@@ -230,6 +230,18 @@ describe('resumo, nomes e rascunho', () => {
     expect(gruposPendentes(o, calcular(o))).toMatchObject({ materiais: true, maoDeObra: true });
   });
 
+  it('material que o cliente compra não deixa o grupo pendente', () => {
+    const o = incluir(com(comodo), 'sala', ['pintura-parede-interna']);
+    expect(gruposPendentes(o, calcular(o)).materiais).toBe(true); // sem preço, pende
+    const doCliente: Orcamento = {
+      ...o,
+      insumos: o.insumos.map((i) => ({ ...i, fornecedor: 'cliente' as const })),
+    };
+    const r = calcular(doCliente);
+    expect(r.materiais.every((m) => m.subtotal === null)).toBe(true);
+    expect(gruposPendentes(doCliente, r).materiais).toBe(false);
+  });
+
   it('não repete o nome padrão', () => {
     expect(nomeNovoAmbiente([])).toBe('Ambiente 1');
     expect(nomeNovoAmbiente([{ ...comodo, nome: 'Ambiente 2' }])).toBe('Ambiente 3');
@@ -290,6 +302,27 @@ describe('deslocamento', () => {
     expect(outroKm.extras).toHaveLength(1);
     // Recalcular refaz o resto e não toca no custo digitado.
     expect(calcularCom(outroKm)?.extra.preco.centavos).toBe(9999);
+  });
+
+  it('com equipe os dias seguem o prazo até a pessoa digitar', () => {
+    const equipe = {
+      voce: 20_000,
+      outros: [],
+      transporteDia: 0,
+      alimentacaoDia: 0,
+      despesasDia: 0,
+      jornadaH: 8,
+      rendimentoExtraPct: 80,
+      diasInformados: null,
+    };
+    const comServico = incluir({ ...obra, equipe }, 'sala', ['pintura-parede-interna']);
+    const feito = calcularCom(comServico);
+    expect(feito?.extra.porVisita).toBe(true);
+    const comKm = editarDeslocamento(feito?.orcamento ?? obra, { km: 30 }, '2000-01-01');
+    expect(acharDeslocamento(comKm)?.porVisita).toBe(true);
+    const digitado = editarDeslocamento(comKm, { dias: 4 }, '2000-01-01');
+    expect(acharDeslocamento(digitado)?.porVisita).toBeUndefined();
+    expect(acharDeslocamento(digitado)?.quantidade).toBe(4);
   });
 
   it('avisa na confirmação o que troca os dias e o que continua', () => {
@@ -353,5 +386,33 @@ describe('deslocamento', () => {
 
   it('não calcula sem os dados do veículo', () => {
     expect(calcularViagem(obra, calcular(obra), { base, veiculo: null }, '2000-01-01')).toBeNull();
+  });
+});
+
+describe('piso e cômodo medido em m²', () => {
+  const emM2: Ambiente = {
+    id: 'quarto',
+    nome: 'Quarto',
+    medidas: { tipo: 'direto', paredesM2: 30, tetoM2: null },
+    vaos: [],
+  };
+
+  it('serviço de piso entra no piso, sem depender de parede ou teto', () => {
+    const o = incluir(com(comodo), 'sala', ['protecao-piso']);
+    expect(lugares(o)).toEqual(['protecao-piso@sala:piso']);
+  });
+
+  it('só entra o que tem a área informada', () => {
+    const ids = ['pintura-parede-interna', 'pintura-teto'];
+    const plano = planejarServicos(com(emM2), 'quarto', ids, 'paredes');
+    expect(plano.itens).toEqual([
+      { catalogoId: 'pintura-parede-interna', ambienteId: 'quarto', superficie: 'paredes' },
+    ]);
+    expect(plano.ignorados.join()).toContain('área de teto');
+  });
+
+  it('trocar para m² deixa as duas áreas em branco', () => {
+    const o = trocarMedida(com(comodo), 'sala', 'direto');
+    expect(o.ambientes[0]?.medidas).toEqual({ tipo: 'direto', paredesM2: null, tetoM2: null });
   });
 });

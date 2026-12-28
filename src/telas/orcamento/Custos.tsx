@@ -1,9 +1,29 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { EXTRAS_SUGERIDOS, novoExtra } from '../../padroes';
-import type { Extra, Insumo, LinhaMaterial, Orcamento, Percentuais, Preco, Resultado } from '../../tipos';
-import { CampoNumero, CampoPreco, CampoTexto } from '../campos';
-import { anunciar, dinheiro, focar, hojeIso, linkSeguro, numero, semFonte, useAviso } from '../comum';
+import type {
+  Equipe,
+  Extra,
+  Fornecedor,
+  Insumo,
+  LinhaMaterial,
+  Orcamento,
+  Percentuais,
+  Preco,
+  Resultado,
+} from '../../tipos';
+import { CampoEscolha, CampoNumero, CampoPreco, CampoTexto } from '../campos';
+import {
+  NOME_FORNECEDOR,
+  anunciar,
+  dinheiro,
+  focar,
+  hojeIso,
+  linkSeguro,
+  numero,
+  semFonte,
+  useAviso,
+} from '../comum';
 import { Deslocamento } from './Deslocamento';
 import {
   acharDeslocamento,
@@ -53,6 +73,9 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
 
   const percentual = (campo: keyof Percentuais) => (valor: number | null) =>
     mudar((a) => ({ ...a, percentuais: { ...a.percentuais, [campo]: valor ?? Number.NaN } }));
+  // Campo novo e opcional: em branco é sem reserva.
+  const reserva = (valor: number | null) =>
+    mudar((a) => ({ ...a, versao: 2, percentuais: { ...a.percentuais, reservaPct: valor ?? 0 } }));
 
   return (
     <section id="sec-custos" className="bloco" tabIndex={-1} aria-labelledby="titulo-custos">
@@ -71,7 +94,9 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
       ))}
 
       <h3>Mão de obra</h3>
-      {o.funcoes.map((funcao) => (
+      {o.equipe ? <CamposDaEquipe equipe={o.equipe} mudar={mudar} /> : null}
+      {/* Com equipe a conta é por diária: o valor por hora não entra. */}
+      {(o.equipe ? [] : o.funcoes).map((funcao) => (
         <fieldset key={funcao.id} className="cartao" id={`item-${funcao.id}`}>
           <legend>{funcao.nome}</legend>
           <CampoPreco
@@ -178,8 +203,74 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
             <CampoNumero rotulo={rotulo} valor={o.percentuais[campo]} aoMudar={percentual(campo)} />
           </div>
         ))}
+        <div id="item-percentual:reserva">
+          <CampoNumero
+            rotulo="Reserva para imprevistos (%)"
+            valor={o.percentuais.reservaPct ?? 0}
+            zeroVazio
+            aoMudar={reserva}
+          />
+        </div>
       </div>
     </section>
+  );
+}
+
+function CamposDaEquipe({ equipe, mudar }: { equipe: Equipe; mudar: Mudar }) {
+  const alterar = (f: (e: Equipe) => Equipe) =>
+    mudar((o) => (o.equipe ? { ...o, equipe: f(o.equipe) } : o));
+  const centavos = (reais: number | null) => (reais === null ? null : Math.round(reais * 100));
+  const reais = (valor: number | null) => (valor === null ? null : valor / 100);
+
+  return (
+    <fieldset className="cartao" id="item-equipe" tabIndex={-1}>
+      <legend>Equipe e diárias</legend>
+      <div id="item-voce">
+        <CampoNumero
+          rotulo="Sua diária (R$)"
+          valor={reais(equipe.voce)}
+          casas={2}
+          reais
+          aoMudar={(v) => alterar((e) => ({ ...e, voce: centavos(v) }))}
+        />
+      </div>
+      {equipe.outros.map((p) => (
+        <div key={p.id} className="grade-curta" id={`item-${p.id}`}>
+          <CampoNumero
+            rotulo={`Quantidade de ${p.funcao === 'ajudante' ? 'ajudantes' : 'outros pintores'}`}
+            valor={p.quantidade}
+            casas={0}
+            aoMudar={(v) =>
+              alterar((e) => ({
+                ...e,
+                outros: e.outros.map((x) =>
+                  x.id === p.id ? { ...x, quantidade: Math.round(v ?? 0) } : x,
+                ),
+              }))
+            }
+          />
+          <CampoNumero
+            rotulo={`Diária do ${p.funcao} (R$)`}
+            valor={reais(p.diaria)}
+            casas={2}
+            reais
+            aoMudar={(v) =>
+              alterar((e) => ({
+                ...e,
+                outros: e.outros.map((x) => (x.id === p.id ? { ...x, diaria: centavos(v) } : x)),
+              }))
+            }
+          />
+        </div>
+      ))}
+      <CampoNumero
+        rotulo="Dias de trabalho"
+        valor={equipe.diasInformados}
+        casas={1}
+        aoMudar={(v) => alterar((e) => ({ ...e, diasInformados: v }))}
+        descricao="Em branco, o app calcula pelo tamanho do serviço."
+      />
+    </fieldset>
   );
 }
 
@@ -196,6 +287,15 @@ function CartaoInsumo({
 }) {
   const alterar = (f: (i: Insumo) => Insumo) =>
     mudar((o) => ({ ...o, insumos: o.insumos.map((i) => (i.id === insumo.id ? f(i) : i)) }));
+  const fornecedor = insumo.fornecedor ?? 'profissional';
+  const quemFornece = (valor: string) =>
+    mudar((o) => ({
+      ...o,
+      versao: 2,
+      insumos: o.insumos.map((i) =>
+        i.id === insumo.id ? { ...i, fornecedor: valor as Fornecedor } : i,
+      ),
+    }));
   const recipiente = insumo.unidade === 'L' ? 'lata' : 'embalagem';
   const unidade = insumo.unidade === 'un' ? 'unidade' : insumo.unidade;
 
@@ -220,13 +320,25 @@ function CartaoInsumo({
       {linha ? (
         <p>
           {compra}{' '}
-          <strong>{linha.subtotal === null ? 'Preço pendente' : dinheiro(linha.subtotal)}</strong>
+          <strong>
+            {fornecedor === 'cliente'
+              ? 'Fora do preço: o cliente compra.'
+              : linha.subtotal === null
+                ? 'Preço pendente'
+                : dinheiro(linha.subtotal)}
+          </strong>
           {linha.estimativa ? <span className="selo">Estimativa</span> : null}
           {linha.embalagens.some((e) => semFonte(e.origem)) ? (
             <span className="alerta">Usa preço da IA sem fonte verificada</span>
           ) : null}
         </p>
       ) : null}
+
+      <CampoEscolha rotulo="Quem fornece" valor={fornecedor} aoMudar={quemFornece}>
+        {Object.entries(NOME_FORNECEDOR).map(([valor, nome]) => (
+          <option key={valor} value={valor}>{nome}</option>
+        ))}
+      </CampoEscolha>
 
       <NovaEmbalagem insumo={insumo} recipiente={recipiente} alterar={alterar} />
 

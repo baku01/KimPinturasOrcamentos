@@ -1,12 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { REFERENCIA } from './padroes';
 import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
 import { ouvirAnuncios, podeSair, revelarCampo, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
+import { TelaConversa } from './telas/conversa/Conversa';
+import { Icone } from './telas/icones';
 import { Lista } from './telas/Lista';
 import { TelaOrcamento } from './telas/Orcamento';
 
-function Tela() {
+const MARCA = 'icones/icone-192.png';
+const TELA_LARGA = '(min-width: 64rem)';
+
+interface Rota {
+  endereco: string;
+  vez: number; // muda a cada troca de tela, para remontar
+}
+
+function useRota(): Rota {
   // Lido só no `hashchange`: trocar o endereço ao salvar não remonta a tela.
   const [rota, setRota] = useState(() => ({ endereco: window.location.hash, vez: 0 }));
   useEffect(() => {
@@ -27,15 +38,73 @@ function Tela() {
     if (rota.vez > 0) document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
   }, [rota.vez]);
 
-  const { endereco, vez } = rota;
+  return rota;
+}
+
+type Pagina = 'conversa' | 'orcamentos' | 'config' | 'edicao';
+
+function paginaDe(endereco: string): { pagina: Pagina; parametro: string | null } {
   const config = /^#\/config(?:\/([^/]+))?$/.exec(endereco);
-  if (config) return <TelaConfig key={vez} voltar={config[1] ?? null} />;
-  const achado = /^#\/orcamento\/([^/]+)$/.exec(endereco);
-  if (achado?.[1]) {
-    const id = achado[1] === 'novo' ? null : achado[1];
-    return <TelaOrcamento key={vez} id={id} />;
+  if (config) return { pagina: 'config', parametro: config[1] ?? null };
+  const edicao = /^#\/orcamento\/([^/]+)$/.exec(endereco);
+  if (edicao?.[1]) return { pagina: 'edicao', parametro: edicao[1] };
+  if (endereco === '#/orcamentos') return { pagina: 'orcamentos', parametro: null };
+  return { pagina: 'conversa', parametro: endereco === '#/nova' ? 'nova' : null };
+}
+
+function Tela({ endereco, vez }: Rota) {
+  const { pagina, parametro } = paginaDe(endereco);
+  if (pagina === 'config') return <TelaConfig key={vez} voltar={parametro} />;
+  if (pagina === 'edicao') {
+    return <TelaOrcamento key={vez} id={parametro === 'novo' ? null : parametro} />;
   }
-  return <Lista key={vez} />;
+  if (pagina === 'orcamentos') return <Lista key={vez} />;
+  return <TelaConversa key={vez} nova={parametro === 'nova'} />;
+}
+
+const ITENS = [
+  { href: '#/nova', nome: 'Nova conversa', icone: 'compose', pagina: null },
+  { href: '#/', nome: 'Conversa', icone: 'roller', pagina: 'conversa' },
+  { href: '#/orcamentos', nome: 'Orçamentos', icone: 'file', pagina: 'orcamentos' },
+  { href: '#/config', nome: 'Configurações', icone: 'sliders', pagina: 'config' },
+] as const;
+
+/** Menu fixo no computador e gaveta no celular. */
+function useGaveta() {
+  const [aberta, setAberta] = useState(false);
+  const abrir = useRef<HTMLButtonElement>(null);
+  const fechar = useRef<HTMLButtonElement>(null);
+  const devolver = useRef(false);
+
+  useEffect(() => {
+    const larga = window.matchMedia(TELA_LARGA);
+    const mudou = () => setAberta(false);
+    larga.addEventListener('change', mudou);
+    return () => larga.removeEventListener('change', mudou);
+  }, []);
+
+  useEffect(() => {
+    if (aberta) {
+      fechar.current?.focus();
+      const tecla = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape') return;
+        devolver.current = true;
+        setAberta(false);
+      };
+      document.addEventListener('keydown', tecla);
+      return () => document.removeEventListener('keydown', tecla);
+    }
+    // Só depois de o resto da tela deixar de estar inerte.
+    if (devolver.current) abrir.current?.focus();
+    devolver.current = false;
+    return undefined;
+  }, [aberta]);
+
+  const recolher = (voltarAoBotao: boolean) => {
+    devolver.current = voltarAoBotao && aberta;
+    setAberta(false);
+  };
+  return { aberta, abrir, fechar, mostrar: () => setAberta(true), recolher };
 }
 
 /** Revela o campo ao focar e quando o teclado muda a altura útil. */
@@ -75,55 +144,107 @@ function Instalar() {
 
 export function App() {
   const online = useOnline();
+  const rota = useRota();
+  const gaveta = useGaveta();
   const [atualizar, setAtualizar] = useState<(() => void) | null>(null);
   const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
   useEffect(() => registrarPwa((f) => setAtualizar(() => f)), []);
   useEffect(() => ouvirAnuncios(setAnuncio), []);
 
+  const { pagina } = paginaDe(rota.endereco);
+  // Sem troca de endereço não há novo título para receber o foco.
+  const escolheu = (e: MouseEvent<HTMLAnchorElement>) =>
+    gaveta.recolher(e.currentTarget.hash === (window.location.hash || '#/'));
+
   return (
-    <>
-      <header className="topo">
-        <a className="marca" href="#/">Orçamento de pintura</a>
+    <div className={gaveta.aberta ? 'app gaveta' : 'app'}>
+      <div className="lado" id="menu-lateral">
+        <div className="lado-cabeca">
+          <img src={MARCA} alt="" width={28} height={28} />
+          <span>Kim Pinturas</span>
+          <button
+            type="button"
+            className="icone fechar"
+            ref={gaveta.fechar}
+            aria-label="Fechar menu"
+            onClick={() => gaveta.recolher(true)}
+          >
+            <Icone nome="x" />
+          </button>
+        </div>
         <nav aria-label="Principal">
-          <a href="#/">Orçamentos</a>
-          <a href="#/config">Configurações</a>
+          {ITENS.map((item) => (
+            <a
+              key={item.href}
+              href={item.href}
+              aria-current={item.pagina === pagina ? 'page' : undefined}
+              onClick={escolheu}
+            >
+              <Icone nome={item.icone} />
+              {item.nome}
+            </a>
+          ))}
         </nav>
-      </header>
+      </div>
+      <div className="veu" onClick={() => gaveta.recolher(true)} />
 
-      <main>
-        {atualizar ? (
-          <div className="faixa" role="status">
-            <p>Há uma versão nova. O rascunho é mantido.</p>
-            <button type="button" onClick={() => (podeSair() ? atualizar() : undefined)}>
-              Atualizar agora
-            </button>
-          </div>
-        ) : null}
-        {!online ? (
-          <p className="faixa" role="status">
-            Sem internet. Você pode criar, editar, salvar e gerar PDF; lojas, CEP e IA ficam
-            indisponíveis.
+      <div className="coluna" inert={gaveta.aberta}>
+        <header className="topo">
+          <button
+            type="button"
+            className="icone"
+            ref={gaveta.abrir}
+            aria-label="Abrir menu"
+            aria-controls="menu-lateral"
+            aria-expanded={gaveta.aberta}
+            onClick={gaveta.mostrar}
+          >
+            <Icone nome="menu" />
+          </button>
+          <img src={MARCA} alt="" width={28} height={28} />
+          <span>Kim Pinturas</span>
+        </header>
+
+        <main>
+          {atualizar ? (
+            <div className="faixa" role="status">
+              <p>Há uma versão nova. O rascunho é mantido.</p>
+              <button type="button" onClick={() => (podeSair() ? atualizar() : undefined)}>
+                Atualizar agora
+              </button>
+            </div>
+          ) : null}
+          {!online ? (
+            <p className="faixa" role="status">
+              Sem internet. Você pode criar, editar, salvar e gerar PDF; lojas, CEP e IA ficam
+              indisponíveis.
+            </p>
+          ) : null}
+          <Instalar />
+          <Tela {...rota} />
+          <div className="so-leitor" aria-live="polite">{anuncio}</div>
+        </main>
+
+        <footer>
+          <p>
+            Seus dados ficam só neste aparelho. A localização, o CEP, a rua desse CEP e a cidade vão
+            para os serviços de mapa e de CEP quando você busca. Com a IA, a cidade, a descrição, os
+            itens e as lojas vão para o provedor escolhido.
           </p>
-        ) : null}
-        <Instalar />
-        <Tela />
-        <div className="so-leitor" aria-live="polite">{anuncio}</div>
-      </main>
-
-      <footer>
-        <p>
-          Seus dados ficam só neste aparelho. A localização, o CEP, a rua desse CEP e a cidade vão
-          para os serviços de mapa e de CEP quando você busca. Com a IA, a cidade, a descrição, os itens e as lojas
-          vão para o provedor escolhido.
-        </p>
-        <p>
-          Preços de referência: {REFERENCIA.fonte}, {REFERENCIA.mes}. Mapas e lojas:{' '}
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
-            © colaboradores do OpenStreetMap
-          </a>
-        </p>
-      </footer>
-    </>
+          <p>
+            Preços de referência: {REFERENCIA.fonte}, {REFERENCIA.mes}. Mapas e lojas:{' '}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
+              © colaboradores do OpenStreetMap
+            </a>
+          </p>
+          <p>
+            <a href="licencas-de-terceiros.txt" target="_blank" rel="noopener noreferrer">
+              Licenças de terceiros
+            </a>
+          </p>
+        </footer>
+      </div>
+    </div>
   );
 }

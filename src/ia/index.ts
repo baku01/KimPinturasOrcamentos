@@ -1,5 +1,6 @@
 // IA opcional: monta o pedido (sem dados do cliente), chama o provedor escolhido e
 // aplica a sugestão que o usuário aceitar.
+import { areaLiquida } from '../calculo';
 import {
   adicionarServico,
   CATALOGO,
@@ -38,15 +39,17 @@ export interface RespostaIA {
 
 const MAX_LOJAS = 15;
 
-function areasDoAmbiente({ medidas, vaos }: Ambiente): Partial<Record<Superficie, number>> {
-  const descontar = vaos.reduce((s, v) => s + v.larguraM * v.alturaM * v.quantidade, 0);
-  const arredondar = (m2: number) => Math.max(0, Math.round(m2 * 100) / 100);
-  if (medidas.tipo === 'area') return { area: arredondar(medidas.areaM2 - descontar) };
-  const { comprimentoM, larguraM, peDireitoM } = medidas;
-  return {
-    paredes: arredondar(2 * (comprimentoM + larguraM) * peDireitoM - descontar),
-    teto: arredondar(comprimentoM * larguraM),
-  };
+// Para a IA, o cômodo medido em m² é um cômodo como os outros.
+const tipoNoPedido = ({ medidas }: Ambiente): PedidoIA['ambientes'][number]['tipo'] =>
+  medidas.tipo === 'area' ? 'area' : 'comodo';
+
+function areasDoAmbiente(a: Ambiente): Partial<Record<Superficie, number>> {
+  if (a.medidas.tipo === 'area') return { area: areaLiquida(a, 'area') ?? 0 };
+  const paredes = areaLiquida(a, 'paredes');
+  const teto = areaLiquida(a, 'teto');
+  if (a.medidas.tipo === 'comodo') return { paredes: paredes ?? 0, teto: teto ?? 0 };
+  // Medido em m²: a parte sem área informada não é oferecida.
+  return { ...(paredes === null ? {} : { paredes }), ...(teto === null ? {} : { teto }) };
 }
 
 const PALAVRA = /[\p{L}\p{M}\p{N}]+/gu;
@@ -100,7 +103,7 @@ function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string
 function servicoCabe(
   catalogoId: string,
   superficie: Superficie,
-  tipo: Ambiente['medidas']['tipo'],
+  tipo: PedidoIA['ambientes'][number]['tipo'],
 ): boolean {
   const { superficies, ambiente } = superficiesDoServico(catalogoId);
   if ((tipo === 'area') !== (superficie === 'area')) return false;
@@ -112,7 +115,11 @@ function servicoCabe(
 function semServicosQueNaoCabem(s: Sugestao, pedido: PedidoIA): Sugestao {
   const servicos = s.servicos.filter((item) => {
     const ambiente = pedido.ambientes.find((a) => a.id === item.ambienteId);
-    return ambiente !== undefined && servicoCabe(item.catalogoId, item.superficie, ambiente.tipo);
+    return (
+      ambiente !== undefined &&
+      ambiente.areasM2[item.superficie] !== undefined &&
+      servicoCabe(item.catalogoId, item.superficie, ambiente.tipo)
+    );
   });
   const fora = s.servicos.filter((item) => !servicos.includes(item));
   if (fora.length === 0) return s;
@@ -246,10 +253,14 @@ export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: stri
     descricaoServico: semDadosDoCliente(descricaoServico, o.cliente),
     ambientes: o.ambientes.map((a) => ({
       id: a.id,
-      tipo: a.medidas.tipo,
+      tipo: tipoNoPedido(a),
       areasM2: areasDoAmbiente(a),
     })),
-    catalogo: CATALOGO.map(({ id, nome }) => ({ id, nome, ...superficiesDoServico(id) })),
+    // 'piso' é só do orçamento guiado: a resposta da IA não o aceita.
+    catalogo: CATALOGO.map(({ id, nome }) => {
+      const { superficies, ambiente } = superficiesDoServico(id);
+      return { id, nome, superficies: superficies.filter((s) => s !== 'piso'), ambiente };
+    }),
     servicosAtuais: o.servicos.map(({ catalogoId, ambienteId, superficie }) => ({
       catalogoId,
       ambienteId,
@@ -305,7 +316,7 @@ export function aplicarSugestao(
   // Serviços primeiro: são eles que trazem os insumos e as funções a precificar.
   for (const item of s.servicos) {
     const ambiente = novo.ambientes.find((a) => a.id === item.ambienteId);
-    if (!ambiente || !servicoCabe(item.catalogoId, item.superficie, ambiente.medidas.tipo)) {
+    if (!ambiente || !servicoCabe(item.catalogoId, item.superficie, tipoNoPedido(ambiente))) {
       continue;
     }
     const repetido = novo.servicos.some(

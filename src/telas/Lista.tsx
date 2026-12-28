@@ -15,6 +15,7 @@ import { novoOrcamento } from '../padroes';
 import { ehIosNaoInstalado } from '../pwa';
 import type { Orcamento } from '../tipos';
 import { AVISO_IOS, anunciar, dataDe, focar, navegar, textoDoTotal } from './comum';
+import { guardarConversa } from './conversa/atual';
 import {
   detalheDoRascunho,
   nomeDoCliente as nomeDe,
@@ -56,6 +57,16 @@ export function Lista() {
     if (!window.confirm(`Descartar o rascunho de ${rotulo}? Não dá para desfazer.`)) return;
     apagarRascunho(o.id);
     recarregar(`Rascunho de ${rotulo} descartado.`);
+  };
+
+  // O rascunho do orçamento guiado continua na conversa; os outros, na edição avançada.
+  const retomar = (o: Orcamento) => {
+    if (!o.guia) {
+      navegar(`/orcamento/${o.id}`);
+      return;
+    }
+    guardarConversa(o.id);
+    navegar('/');
   };
 
   const apagarIlegiveis = () => {
@@ -103,7 +114,7 @@ export function Lista() {
                 <p>{salvo ? 'Alterações não salvas em um orçamento salvo.' : 'Orçamento ainda não salvo.'}</p>
                 <p className="nota">{detalheDoRascunho(o)}</p>
                 <div className="acoes">
-                  <button type="button" aria-label={`Retomar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => navegar(`/orcamento/${o.id}`)}>
+                  <button type="button" aria-label={`Retomar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => retomar(o)}>
                     Retomar
                   </button>
                   <button type="button" className="perigo" aria-label={`Descartar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => descartar(o)}>

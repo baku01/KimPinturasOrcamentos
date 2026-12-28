@@ -171,6 +171,24 @@ describe('montarPedido', () => {
     });
   });
 
+  it('manda o cômodo medido em m² só com a área informada, e não oferece piso', () => {
+    const o: Orcamento = {
+      ...orcamento(),
+      ambientes: [
+        {
+          id: 'quarto',
+          nome: 'Quarto',
+          medidas: { tipo: 'direto', paredesM2: 30, tetoM2: null },
+          vaos: [],
+        },
+      ],
+      servicos: [],
+    };
+    const { ambientes, catalogo } = montarPedido(o, [], '');
+    expect(ambientes).toEqual([{ id: 'quarto', tipo: 'comodo', areasM2: { paredes: 30 } }]);
+    expect(catalogo.flatMap((c) => c.superficies)).not.toContain('piso');
+  });
+
   it('manda só as descrições dos extras com unidade própria, sem dados do cliente', () => {
     const semPreco: Preco = { centavos: null, origem: null };
     const o: Orcamento = {

@@ -42,7 +42,9 @@ export function temMedidas({ medidas }: Ambiente): boolean {
   const valores =
     medidas.tipo === 'area'
       ? [medidas.areaM2]
-      : [medidas.comprimentoM, medidas.larguraM, medidas.peDireitoM];
+      : medidas.tipo === 'direto'
+        ? [medidas.paredesM2 ?? 0, medidas.tetoM2 ?? 0]
+        : [medidas.comprimentoM, medidas.larguraM, medidas.peDireitoM];
   return valores.some((v) => v > 0);
 }
 
@@ -63,7 +65,9 @@ export function trocarMedida(o: Orcamento, ambienteId: string, tipo: Medidas['ti
   const medidas: Medidas =
     tipo === 'area'
       ? { tipo, areaM2: 0 }
-      : { tipo, comprimentoM: 0, larguraM: 0, peDireitoM: 0 };
+      : tipo === 'direto'
+        ? { tipo, paredesM2: null, tetoM2: null }
+        : { tipo, comprimentoM: 0, larguraM: 0, peDireitoM: 0 };
   return {
     ...limpo,
     ambientes: limpo.ambientes.map((a) => (a.id === ambienteId ? { ...a, medidas } : a)),
@@ -103,10 +107,20 @@ export function precosPerdidos(antes: Orcamento, depois: Orcamento): string[] {
 
 // --- Serviços -----------------------------------------------------------------------------
 
+// Preparo de parede que tem serviço próprio de teto no catálogo. A pintura é oferecida à parte.
+const NO_TETO: Partial<Record<string, string>> = {
+  'selador-interno': 'selador-teto',
+  'massa-corrida': 'massa-corrida-teto',
+  'textura-interna': 'textura-teto',
+  'fundo-preparador': 'fundo-preparador-teto',
+};
+
 /** Superfícies do cômodo em que o serviço cabe. Serviço externo só cabe nas paredes. */
 function superficiesNoComodo(catalogoId: string): Superficie[] {
   const { superficies, ambiente } = superficiesDoServico(catalogoId);
-  return ambiente === 'externo' ? ['paredes'] : superficies.filter((s) => s !== 'area');
+  if (ambiente === 'externo') return ['paredes'];
+  const noComodo = superficies.filter((s) => s !== 'area');
+  return NO_TETO[catalogoId] === undefined ? noComodo : [...noComodo, 'teto'];
 }
 
 /** Só há o que escolher quando algum serviço cabe tanto na parede quanto no teto. */
@@ -134,7 +148,9 @@ const catalogo = (id: string) => CATALOGO.find((c) => c.id === id);
 function emVariosAmbientes(o: Orcamento, itens: ItemPlanejado[]): string[] {
   const porLugares = new Map<string, string[]>(); // ambientes -> serviços
   for (const catalogoId of new Set(itens.map((i) => i.catalogoId))) {
-    if (superficiesDoServico(catalogoId).ambiente !== 'qualquer') continue;
+    const { superficies, ambiente } = superficiesDoServico(catalogoId);
+    // Preparo de parede ou teto serve a qualquer cômodo: não há o que confirmar.
+    if (ambiente !== 'qualquer' || superficies.includes('paredes')) continue;
     const ids = new Set(itens.filter((i) => i.catalogoId === catalogoId).map((i) => i.ambienteId));
     if (ids.size < 2) continue;
     const lugares = o.ambientes
@@ -164,10 +180,15 @@ export function planejarServicos(
     for (const escolhido of catalogoIds) {
       let catalogoId = escolhido;
       const paredeNoTeto =
-        ambiente.medidas.tipo === 'comodo' &&
+        ambiente.medidas.tipo !== 'area' &&
         escolheSuperficie &&
         onde === 'teto' &&
         escolhido === 'pintura-parede-interna';
+      const parDeTeto =
+        ambiente.medidas.tipo !== 'area' && escolheSuperficie && onde === 'teto'
+          ? NO_TETO[escolhido]
+          : undefined;
+      if (parDeTeto) catalogoId = parDeTeto;
       if (paredeNoTeto && pinturaDeTeto) catalogoId = 'pintura-teto';
       else if (paredeNoTeto) {
         const temPintura = o.servicos.some(
@@ -185,22 +206,36 @@ export function planejarServicos(
       let superficie: Superficie = 'area';
       let duvida = '';
 
-      if (ambiente.medidas.tipo === 'comodo') {
+      const medidas = ambiente.medidas;
+      if (medidas.tipo !== 'area') {
         const possiveis = superficiesNoComodo(catalogoId);
         const primeira = possiveis[0];
         if (!primeira) {
           ignorar('precisa de um ambiente medido por área');
           continue;
         }
-        if (escolheSuperficie && !possiveis.includes(onde)) {
+        // Serviço só de piso não depende da escolha entre parede e teto.
+        const escolhe = escolheSuperficie && !(possiveis.length === 1 && primeira === 'piso');
+        if (escolhe && !possiveis.includes(onde)) {
           ignorar(onde === 'teto' ? 'é de parede, não vai no teto' : 'é de teto, não vai na parede');
           continue;
         }
-        superficie = escolheSuperficie ? onde : primeira;
+        superficie = escolhe ? onde : primeira;
+        // Medido em m²: sem a área daquela parte não há o que calcular. O piso usa a do teto.
+        if (medidas.tipo === 'direto') {
+          if (superficie === 'paredes' && medidas.paredesM2 === null) {
+            ignorar('o ambiente não tem área de parede informada');
+            continue;
+          }
+          if (superficie !== 'paredes' && medidas.tetoM2 === null) {
+            ignorar('o ambiente não tem área de teto informada');
+            continue;
+          }
+        }
         if (uso === 'externo') duvida = 'é serviço de área externa e o ambiente é um cômodo';
       } else {
         if (!superficies.includes('area')) {
-          ignorar('é de teto e só entra em cômodo');
+          ignorar(`é de ${superficies.includes('piso') ? 'piso' : 'teto'} e só entra em cômodo`);
           continue;
         }
         if (uso === 'interno') {
@@ -304,8 +339,14 @@ export function gruposPendentes(
     linhas.some((l) => l.subtotal === null);
   const servico = algum(o.servicos);
   return {
-    materiais: servico || algum(o.insumos) || semValor(r.materiais),
-    maoDeObra: servico || algum(o.funcoes) || semValor(r.maoDeObra),
+    // O material do cliente fica fora do preço: não ter subtotal não é pendência.
+    materiais:
+      servico || algum(o.insumos) || semValor(r.materiais.filter((m) => m.fornecedor !== 'cliente')),
+    maoDeObra:
+      servico ||
+      algum(o.funcoes) ||
+      semValor(r.maoDeObra) ||
+      [...comDado].some((id) => id.startsWith('equipe:')),
     extras: algum(o.extras) || semValor(r.extras),
   };
 }
@@ -401,7 +442,10 @@ export function editarDeslocamento(
   const antes = acharDeslocamento(o);
   const dados = dadosDaViagem(antes);
   const d = parte.km === undefined ? dados : { ...dados, kmIdaVolta: parte.km, kmEstimado: false };
-  const novo = aplicarDeslocamento(o, d, parte.dias ?? antes?.quantidade ?? 0, hoje);
+  // Dias digitados valem como estão; mexendo só no resto, continua seguindo o prazo.
+  const acompanhar = parte.dias === undefined && antes?.porVisita === true;
+  const dias = parte.dias ?? antes?.quantidade ?? 0;
+  const novo = aplicarDeslocamento(o, d, dias, hoje, acompanhar);
   if (parte.centavos !== undefined) {
     return semLinhaVazia(
       comPreco(
@@ -439,7 +483,9 @@ export function calcularViagem(
     precoLitro: v.precoLitro,
     outrosPorDia: v.outrosPorDia || 0,
   };
-  let orcamento = aplicarDeslocamento(o, d, sugerirDias(r) ?? antes?.quantidade ?? 0, hoje);
+  const sugerido = sugerirDias(r);
+  const dias = sugerido ?? antes?.quantidade ?? 0;
+  let orcamento = aplicarDeslocamento(o, d, dias, hoje, sugerido !== null);
   if (antes && custoDigitado(antes)) orcamento = comPreco(orcamento, antes.preco);
   const extra = acharDeslocamento(orcamento);
   return extra ? { orcamento, extra } : null;

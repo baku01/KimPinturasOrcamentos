@@ -33,12 +33,16 @@ export function Deslocamento({
   const x = acharDeslocamento(o);
   const dados = dadosDaViagem(x);
   const calculado = calcularViagem(o, r, config, hoje);
-  const mudancas = calculado ? mudancasDaViagem(x, calculado.extra) : [];
+  // Acompanhando o prazo, valem as visitas da conta, e não o número guardado.
+  const linha = r.extras.find((l) => l.id === x?.id);
+  const dias = (x?.porVisita ? linha?.quantidade : x?.quantidade) ?? null;
+  const atual = x && dias !== null ? { ...x, quantidade: dias } : x;
+  const mudancas = calculado ? mudancasDaViagem(atual, calculado.extra) : [];
   const jaCalculado = dados.precoLitro > 0;
   const oferecer = calculado !== null && (!jaCalculado || mudancas.length > 0);
   const estimado = kmEstimadoPara(o, config.base);
   const sugerido = sugerirDias(r);
-  const subtotal = r.extras.find((l) => l.id === x?.id)?.subtotal ?? null;
+  const subtotal = linha?.subtotal ?? null;
   const porDia = x?.preco.centavos ?? null;
   const kmVelho = kmDesatualizado(x, estimado);
   // Como estava o bloco quando o campo recebeu o foco, para desfazer um número não entendido.
@@ -74,7 +78,7 @@ export function Deslocamento({
   const usarConfiguracoes = () => {
     if (!calculado) return;
     const preenchido = x && (x.preco.centavos !== null || dados.kmIdaVolta > 0 || x.quantidade > 0);
-    const pergunta = perguntaDeRecalculo(x, calculado.extra);
+    const pergunta = perguntaDeRecalculo(atual, calculado.extra);
     if (preenchido && mudancas.length > 0 && !window.confirm(pergunta)) return;
     mudar((a) => calcularViagem(a, r, config, hoje)?.orcamento ?? a);
     anunciar('Deslocamento calculado. É uma estimativa: confira os valores.');
@@ -136,14 +140,16 @@ export function Deslocamento({
           </div>
           <CampoNumero
             rotulo="Dias de deslocamento"
-            valor={x?.quantidade ?? null}
+            valor={dias}
             zeroVazio
             aoMudar={(v) => editar({ dias: v ?? 0 })}
             aoFocar={guardar}
             aoRestaurar={restaurar}
             descricao={
-              sugerido !== null
-                ? `Sugestão: ${numero(sugerido)} (função com mais horas, em dias de 8 horas).`
+              x?.porVisita && r.prazo
+                ? 'Acompanha o prazo da equipe. Se você digitar, vale o seu número.'
+                : sugerido !== null
+                ? `Sugestão: ${numero(sugerido)} (${r.prazo ? 'dias de obra pelo prazo da equipe' : 'função com mais horas, em dias de 8 horas'}).`
                 : r.maoDeObra.some((l) => l.unidade === 'm²')
                   ? 'Sem sugestão: há mão de obra por m², de prazo desconhecido. Informe os dias.'
                   : 'Sem horas nos serviços: informe os dias.'
@@ -166,7 +172,7 @@ export function Deslocamento({
                   ? undefined
                   : kmVelho
                     ? 'Calculado com os km anteriores.'
-                    : 'Estimativa: km ÷ consumo × preço do litro + outros gastos.'
+                    : 'Estimativa: km ÷ consumo × preço do litro + pedágio e estacionamento.'
             }
           />
         </div>

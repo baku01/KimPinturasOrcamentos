@@ -17,6 +17,7 @@ import { MODELOS } from '../ia';
 import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
 import { Localizar } from './Localizar';
+import { PerfilDoDia } from './PerfilDoDia';
 import { CampoEscolha, CampoNumero, CampoTexto } from './campos';
 import { NOME_PROVEDOR, anunciar, focar, hojeIso, mensagemDeErro, useAviso } from './comum';
 
@@ -127,6 +128,8 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
         </div>
       </section>
 
+      <PerfilDoDia perfil={config.perfil} aoMudar={(perfil) => mudar({ ...config, perfil })} />
+
       <section className="bloco" aria-labelledby="titulo-saida">
         <h2 id="titulo-saida" tabIndex={-1}>De onde você sai</h2>
         <p className="nota">
@@ -194,7 +197,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
             casas={2}
             reais
             aoMudar={(v) => veiculo({ outrosPorDia: emCentavos(v) })}
-            descricao="Por exemplo, pedágio e estacionamento. Em branco conta como zero."
+            descricao="Só pedágio e estacionamento. Em branco conta como zero."
           />
         </div>
         {temVolta ? (

@@ -59,7 +59,7 @@ export function TelaOrcamento({ id }: { id: string | null }) {
       <>
         <h1 tabIndex={-1}>Orçamento não encontrado</h1>
         <p>Ele pode ter sido excluído ou estar em outro aparelho.</p>
-        <a className="botao" href="#/">Ver orçamentos</a>
+        <a className="botao" href="#/orcamentos">Ver orçamentos</a>
       </>
     );
   }
@@ -154,7 +154,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
     apagarRascunho(o.id);
     marcarSemRascunho(false); // a saída já foi confirmada
     anunciar(oQueHouve);
-    navegar('/');
+    navegar('/orcamentos');
   };
 
   const descartar = () => {

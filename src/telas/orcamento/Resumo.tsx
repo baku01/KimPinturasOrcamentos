@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar } from '../../pdf';
+import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar, podeDetalhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
 import { CampoArea, CampoNumero, CampoTexto } from '../campos';
 import {
@@ -12,6 +12,7 @@ import {
   semFonte,
   textoDoTotal,
 } from '../comum';
+import { ListaCompras } from './ListaCompras';
 import { gruposPendentes } from './regras';
 import {
   linkWhatsapp,
@@ -29,6 +30,7 @@ function alvoDaPendencia(
   { itemId, motivo }: Resultado['pendencias'][number],
 ): string {
   if (itemId === 'orcamento') return 'sec-servicos';
+  if (itemId.startsWith('equipe:')) return 'item-equipe';
   // Sem área calculada, o problema está nas medidas do ambiente.
   const servico = o.servicos.find((s) => s.id === itemId);
   if (servico && motivo === 'dado' && !r.areas.some((a) => a.servicoId === itemId)) {
@@ -52,6 +54,8 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
     ['Extras', pendente.extras ? null : r.subtotalExtras],
     ['Custo direto', r.custoDireto],
     ['Despesas', r.despesas],
+    // Orçamento sem reserva continua com as mesmas linhas de antes.
+    ...(r.reserva > 0 ? [['Reserva para imprevistos', r.reserva] as [string, number]] : []),
     ['Lucro', r.lucro],
     ['Imposto', r.imposto],
   ];
@@ -134,19 +138,23 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
         </div>
       </details>
 
-      <Pdf o={o} total={r.total} />
+      <Pdf o={o} r={r} />
+      <ListaCompras o={o} r={r} />
     </section>
   );
 }
 
 // Gera primeiro e oferece o envio depois: o compartilhamento exige um toque recente.
-function Pdf({ o, total }: { o: Orcamento; total: number | null }) {
+export function Pdf({ o, r }: { o: Orcamento; r: Resultado }) {
+  const { total } = r;
   const bloqueado = total === null;
+  // A proposta é o padrão; o detalhe dos custos só sai se a pessoa ligar.
+  const [detalhado, setDetalhado] = useState(false);
   const [pronto, setPronto] = useState<{ arquivo: File; de: string } | null>(null);
   const [gerando, setGerando] = useState(false);
   const [aviso, setAviso] = useState({ texto: '', de: '' });
   // Depois de qualquer edição o arquivo gerado deixa de valer; salvar não é edição.
-  const conteudo = JSON.stringify({ ...o, atualizadoEm: '' });
+  const conteudo = JSON.stringify({ ...o, atualizadoEm: '', detalhado });
   const arquivo = pronto?.de === conteudo && !bloqueado ? pronto.arquivo : null;
   const avisar = (texto: string) => setAviso({ texto, de: conteudo });
 
@@ -154,7 +162,7 @@ function Pdf({ o, total }: { o: Orcamento; total: number | null }) {
     setGerando(true);
     avisar('');
     try {
-      setPronto({ arquivo: await gerarPdf(o, hojeIso()), de: conteudo });
+      setPronto({ arquivo: await gerarPdf(o, hojeIso(), { detalhado }), de: conteudo });
       avisar('PDF pronto.');
     } catch (erro) {
       // As mensagens de pdf.ts já vêm em português.
@@ -168,6 +176,15 @@ function Pdf({ o, total }: { o: Orcamento; total: number | null }) {
     <div className="pdf">
       <h3>PDF para o cliente</h3>
       {bloqueado ? <p className="nota">Resolva as pendências para gerar o PDF.</p> : null}
+      <label className="marcar">
+        <input type="checkbox" checked={detalhado} onChange={(e) => setDetalhado(e.target.checked)} />
+        Mostrar detalhes dos custos
+      </label>
+      {!bloqueado && !podeDetalhar(o, r) ? (
+        <p className="aviso">
+          Esse valor não cobre materiais e extras, então não dá para detalhar: sai só a proposta.
+        </p>
+      ) : null}
       <button type="button" className={arquivo ? 'largo' : 'principal largo'} disabled={bloqueado || gerando} onClick={() => void gerar()}>
         {gerando ? 'Gerando…' : 'Gerar PDF'}
       </button>
