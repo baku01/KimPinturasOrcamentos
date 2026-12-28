@@ -250,6 +250,8 @@ export const test = base.extend<{ rede: Rede }>({
 export const PINTURA = 'Pintura de parede interna (premium)';
 export const TINTA = 'Tinta acrílica premium branca fosca';
 export const PRECO_POR_LITRO = 'Preço por L (R$)';
+/** Título da tela inicial, que é a conversa. */
+export const TITULO_CONVERSA = 'Que pintura vamos orçar?';
 /** Endereço de um orçamento que já tem id (salvo ou em rascunho). */
 export const ENDERECO_COM_ID = /#\/orcamento\/[0-9a-f-]{36}$/;
 
@@ -264,10 +266,12 @@ export const botao = (escopo: Page | Locator, nome: string) =>
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
 export const titulo = (page: Page, nome: string) =>
   page.getByRole('heading', { level: 1, name: nome, exact: true });
-export const menu = (page: Page, nome: string) =>
+export const linkDoMenu = (page: Page, nome: string) =>
   page
     .getByRole('navigation', { name: 'Principal' })
     .getByRole('link', { name: nome, exact: true });
+export const caixaDeDetalhes = (page: Page) =>
+  page.getByRole('checkbox', { name: 'Mostrar detalhes dos custos', exact: true });
 export const doResumo = (page: Page, nome: string) =>
   secao(page, 'Resumo')
     .locator('dl > div')
@@ -276,9 +280,18 @@ export const doResumo = (page: Page, nome: string) =>
 
 // --- passos ---------------------------------------------------------------------------
 
+/** Vai a uma tela pelo menu; no celular ele fica recolhido atrás de um botão. */
+export async function menu(page: Page, nome: string): Promise<void> {
+  const abrir = botao(page, 'Abrir menu');
+  const link = linkDoMenu(page, nome);
+  await expect(abrir.or(link).first()).toBeVisible();
+  if (await abrir.isVisible()) await abrir.click();
+  await link.click();
+}
+
+/** Edição avançada em branco; a tela inicial é a conversa. */
 export async function novoOrcamento(page: Page, inicio = './'): Promise<void> {
-  await page.goto(inicio);
-  await botao(page, 'Novo orçamento').click();
+  await page.goto(`${inicio}#/orcamento/novo`);
   await expect(titulo(page, 'Novo orçamento')).toBeVisible();
 }
 
@@ -450,11 +463,13 @@ const marcarCaptura = (page: Page, ligada: boolean): Promise<void> =>
     ligada,
   );
 
-/** Gera, baixa e guarda o PDF da tela atual. */
+/** Gera, baixa e guarda o PDF da tela atual: a proposta ou, se pedido, com os custos. */
 export async function baixarPdf(
   page: Page,
   destino: string,
+  { detalhado = false } = {},
 ): Promise<{ bytes: Buffer; nome: string }> {
+  await caixaDeDetalhes(page).setChecked(detalhado);
   await botao(page, 'Gerar PDF').click();
   await expect(page.getByText('PDF pronto.')).toBeVisible();
   const espera = page.waitForEvent('download');
@@ -462,4 +477,27 @@ export async function baixarPdf(
   const baixado = await espera;
   await baixado.saveAs(destino);
   return { bytes: await readFile(destino), nome: baixado.suggestedFilename() };
+}
+
+/**
+ * O que nenhum PDF mostra ao cliente, com ou sem detalhes: a origem dos preços, horas vezes
+ * valor por hora e as parcelas internas do preço. `texto` é o de `textoDoPdf`, sem espaços.
+ */
+export function semCustosInternos(texto: string): void {
+  for (const trecho of [
+    'Informadopeloprestador',
+    'Digitado',
+    'Tabeladereferência',
+    'SINAPI',
+    'PesquisadoporIA',
+    'semfonte',
+    'Despesas',
+    'lucro',
+    'Lucro',
+    'Reserva',
+    'R$38,83', // hora do pintor em SP
+    'R$32,18', // hora do servente em SP
+  ]) {
+    expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+  }
 }

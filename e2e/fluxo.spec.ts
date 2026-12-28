@@ -14,7 +14,11 @@
 //   + lata 3,6 L a 90 (3 latas = 270): 687,60 + 27,50 + 52,92 = 768,02
 //   + lata 0,9 L a 30 (2 × 3,6 + 1 × 0,9 = 210): 627,60 + 25,10 + 48,30 = 701,00
 //   + imposto 6% por dentro: 701,00 ÷ 0,94 = 745,74 (imposto 44,74)
-//   no PDF, "Despesas, impostos e lucro" = 745,74 − 627,60 = 118,14
+//
+// Na proposta ao cliente: materiais 210,00 e mão de obra 745,74 − 210,00 = 535,74. Com os
+// detalhes: 210,00 + andaime 150,00 + mão de obra 385,74 = 745,74.
+// Proposta do andaime sugerido: materiais 255,68 e mão de obra 5.187,92 − 255,68 = 4.932,24;
+// com os detalhes, andaime 4.121,40 e mão de obra 810,84.
 import { readFile } from 'node:fs/promises';
 import type { Dialog } from '@playwright/test';
 import {
@@ -31,6 +35,7 @@ import {
   baixarPdf,
   barra,
   botao,
+  caixaDeDetalhes,
   campo,
   confirmacao,
   doResumo,
@@ -43,6 +48,7 @@ import {
   salvar,
   salvarSimples,
   secao,
+  semCustosInternos,
   test,
   titulo,
   usarCidade,
@@ -51,6 +57,7 @@ import { textoDoPdf } from './pdf';
 
 const CLIENTE = 'João Conceição (teste)';
 const SELADOR = 'Selador acrílico em parede interna';
+const SELADOR_TETO = 'Selador acrílico em teto';
 
 test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo total na tela, no PDF e depois de reabrir', async ({
   page,
@@ -138,41 +145,79 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   const endereco = page.url();
   await foto(page, info, 'orcamento');
 
+  const contem = (texto: string, trechos: string[]) => {
+    for (const trecho of trechos) expect(texto, `"${trecho}" no PDF`).toContain(trecho);
+  };
+  const naoContem = (texto: string, trechos: string[]) => {
+    semCustosInternos(texto);
+    for (const trecho of trechos) {
+      expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+    }
+  };
   const conferirPdf = async (arquivo: string) => {
-    const pdf = await baixarPdf(page, artefato(info, arquivo));
+    // O padrão é a proposta: o que foi combinado e o valor, sem a conta por dentro.
+    const pdf = await baixarPdf(page, artefato(info, `${arquivo}.pdf`));
     expect(pdf.nome).toMatch(/^orcamento-joao-conceicao-teste-\d{4}-\d{2}-\d{2}-\d{6}\.pdf$/);
     expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
-    const texto = textoDoPdf(pdf.bytes);
-    for (const trecho of [
+    const proposta = textoDoPdf(pdf.bytes);
+    contem(proposta, [
       'Orçamentodepintura',
       'JoãoConceição(teste)',
       'PrestadorFictício',
       'CidadedeTeste/SP',
-      'TintasFictícias',
+      'Pinturacomtintaacrílicanasparedes,2demãos',
+      'Tambémincluído',
+      'Andaime',
+      'Materiaisincluídosnovalor.',
       'Mãodeobra',
-      'Equipamentoseoutros',
+      'R$535,74',
       'R$210,00',
-      'R$267,60',
-      'R$150,00',
-      'Despesas,impostoselucro',
-      'R$118,14',
       'R$745,74',
       '50%naaprovação(teste)',
       'Assinaturadocliente',
-    ]) {
-      expect(texto, `"${trecho}" no PDF`).toContain(trecho);
-    }
-  };
-  await conferirPdf('orcamento.pdf');
+    ]);
+    naoContem(proposta, [
+      'TintasFictícias',
+      'embalagem',
+      'Necessário',
+      '33,11',
+      'R$90,00',
+      'R$150,00',
+      'R$267,60',
+      'R$385,74',
+      'R$118,14',
+    ]);
 
-  await menu(page, 'Orçamentos').click();
+    // Só quem liga os detalhes leva quantidades e preços; a mão de obra é uma linha só.
+    const comCustos = await baixarPdf(page, artefato(info, `${arquivo}-detalhado.pdf`), {
+      detalhado: true,
+    });
+    const detalhado = textoDoPdf(comCustos.bytes);
+    contem(detalhado, [
+      'Tintaacrílicapremiumbrancafosca',
+      '33,11m²',
+      '2×embalagemde3,6LaR$90,00',
+      '1×embalagemde0,9LaR$30,00',
+      'R$210,00',
+      'Equipamentoseoutros',
+      '1un×R$150,00',
+      'Mãodeobra',
+      'R$385,74',
+      'R$745,74',
+    ]);
+    naoContem(detalhado, ['TintasFictícias', 'R$267,60', '5,4h', 'R$535,74', 'R$118,14']);
+  };
+  await expect(caixaDeDetalhes(page)).not.toBeChecked();
+  await conferirPdf('orcamento');
+
+  await menu(page, 'Orçamentos');
   const cartao = page.getByRole('listitem').filter({ hasText: CLIENTE });
   await expect(cartao).toContainText('R$ 745,74');
   await foto(page, info, 'lista');
   await page.reload();
   await botao(page, `Abrir orçamento de ${CLIENTE}`).click();
   await expect(barra(page)).toContainText('R$ 745,74');
-  await conferirPdf('orcamento-reaberto.pdf');
+  await conferirPdf('orcamento-reaberto');
 
   // Aba nova: só o que foi salvo no aparelho.
   const aba = await context.newPage();
@@ -180,7 +225,7 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   await expect(barra(aba)).toContainText('R$ 745,74');
   await expect(campo(aba, 'Nome do cliente')).toHaveValue(CLIENTE);
 
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   await foto(page, info, 'configuracoes');
 });
 
@@ -197,7 +242,7 @@ test('sem espaço no aparelho, o orçamento em edição não se perde', async ({
   await expect(aviso).toBeVisible();
 
   const pergunta = confirmacao(page, false);
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   expect(await pergunta).toContain('as alterações se perdem');
   await expect(page).toHaveURL(ENDERECO_COM_ID);
   await expect(nome).toHaveValue('Cliente Sem Espaço');
@@ -266,7 +311,7 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   await expect(page.getByText('Cliente Alterado')).toHaveCount(0);
   await botao(page, 'Abrir orçamento de Cliente Original').click();
   await expect(campo(page, 'Nome do cliente')).toHaveValue('Cliente Original');
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
 
   const excluir = botao(page, 'Excluir orçamento de Cliente Original');
   pergunta = confirmacao(page, false);
@@ -326,7 +371,7 @@ test('rascunho de orçamento salvo sobrevive a fechar a aba', async ({ page, con
   const outra = await context.newPage();
   await outra.goto(endereco);
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('A em edição');
-  await menu(outra, 'Orçamentos').click();
+  await menu(outra, 'Orçamentos');
   await expect(secao(outra, 'Rascunhos não salvos')).toContainText(
     'Alterações não salvas em um orçamento salvo.',
   );
@@ -346,7 +391,7 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
   await page.close();
 
   const outra = await context.newPage();
-  await outra.goto('./');
+  await outra.goto('./#/orcamentos');
   const rascunhos = secao(outra, 'Rascunhos não salvos');
   await expect(rascunhos).toContainText('Orçamento ainda não salvo.');
 
@@ -359,14 +404,14 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
   outra.on('dialog', recusar);
   await botao(outra, 'Novo orçamento').click();
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('');
-  await menu(outra, 'Orçamentos').click();
+  await menu(outra, 'Orçamentos');
   await expect(rascunhos.getByRole('listitem')).toHaveCount(1);
   await botao(outra, 'Retomar rascunho de Cliente Rascunho').click();
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('Cliente Rascunho');
   expect(perguntas).toEqual([]);
   outra.off('dialog', recusar);
 
-  await menu(outra, 'Orçamentos').click();
+  await menu(outra, 'Orçamentos');
   const descartar = botao(outra, 'Descartar rascunho de Cliente Rascunho');
   let pergunta = confirmacao(outra, false);
   await descartar.click();
@@ -395,7 +440,7 @@ interface Copia {
 
 test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async ({ page }) => {
   await salvarSimples(page, 'Cliente Exportado');
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   const espera = page.waitForEvent('download');
   await botao(page, 'Exportar orçamentos').click();
   const baixado = await espera;
@@ -406,12 +451,12 @@ test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async 
   expect(copia.versao).toBe(1);
   expect(copia.orcamentos.map((o) => o.cliente.nome)).toEqual(['Cliente Exportado']);
 
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
   const pergunta = confirmacao(page, true);
   await botao(page, 'Excluir orçamento de Cliente Exportado').click();
   await pergunta;
 
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   const importar = (conteudo: Buffer) =>
     campo(page, 'Importar orçamentos (arquivo .json)').setInputFiles({
       name: 'copia.json',
@@ -425,7 +470,7 @@ test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async 
   await importar(Buffer.from('isto não é json'));
   await expect(page.getByText('O arquivo não é um JSON válido.')).toBeVisible();
 
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
   await expect(page.getByRole('listitem').filter({ hasText: 'Cliente Exportado' })).toContainText(
     'R$ 111,70',
   );
@@ -445,10 +490,10 @@ test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async 
       data: '2026-01-01',
     };
   }
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   await importar(Buffer.from(JSON.stringify(copia)));
   await expect(page.getByText('Importados: 1.')).toBeVisible();
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
   await botao(page, 'Abrir orçamento de Cliente Adulterado').click();
   await expect(campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)')).toHaveValue('100');
   await expect(page.locator('a[href^="javascript:" i]')).toHaveCount(0);
@@ -469,9 +514,12 @@ test('preço digitado como "1.500" vale mil e quinhentos reais', async ({ page }
   await expect(barra(page)).toContainText('R$ 1.500,00');
 });
 
-// Cômodo 4 × 3 × 2,5 sem vãos, selador interno em paredes (35 m²) e teto (12 m²), ou os
-// mesmos 47 m² como área direta: 47 × 0,1666 = 7,8302 L -> 8 × 11,54 = 92,32;
-// pintor 3,13 h = 121,54; servente 1,04 h = 33,47; 247,33 + 9,89 + 19,03 = 276,25.
+// Cômodo 4 × 3 × 2,5 sem vãos, selador em paredes (35 m²) e no teto (12 m²), que tem serviço
+// e horas próprios: 47 × 0,1666 = 7,8302 L -> 8 × 11,54 = 92,32;
+//   pintor 35 × 0,0666 + 12 × 0,0927 = 3,44 h = 133,58;
+//   servente 35 × 0,0222 + 12 × 0,0309 = 1,15 h = 37,01; 262,91 + 10,52 + 20,23 = 293,66.
+// Os mesmos 47 m² como área direta, só com o de parede: pintor 3,13 h = 121,54;
+// servente 1,04 h = 33,47; 247,33 + 9,89 + 19,03 = 276,25.
 test('trocar cômodo, área e cômodo pede confirmação e não cobra em dobro', async ({ page }) => {
   let aceitar = true;
   const perguntas: string[] = [];
@@ -485,7 +533,9 @@ test('trocar cômodo, área e cômodo pede confirmação e não cobra em dobro',
   await botao(page, 'Adicionar ambiente').click();
   const ambiente = grupo(page, 'Ambiente 1');
   const formulario = page.getByRole('form', { name: 'Adicionar serviço' });
-  const cartoes = page.getByRole('group', { name: new RegExp(`^${SELADOR}: Ambiente 1,`) });
+  const cartoes = page.getByRole('group', {
+    name: new RegExp(`^(${SELADOR}|${SELADOR_TETO}): Ambiente 1,`),
+  });
   const total = doResumo(page, 'Total');
   const medirComodo = async () => {
     await campo(ambiente, 'Comprimento (m)').fill('4');
@@ -502,7 +552,9 @@ test('trocar cômodo, área e cômodo pede confirmação e não cobra em dobro',
     await adicionarSelador('paredes');
     await adicionarSelador('teto');
     await expect(cartoes).toHaveCount(2);
-    await expect(total).toHaveText('R$ 276,25');
+    // No teto entra o serviço de teto, e não o de parede com as horas de parede.
+    await expect(grupo(page, `${SELADOR_TETO}: Ambiente 1, teto`)).toBeVisible();
+    await expect(total).toHaveText('R$ 293,66');
   };
 
   await medirComodo();
@@ -521,11 +573,13 @@ test('trocar cômodo, área e cômodo pede confirmação e não cobra em dobro',
   await direta.click();
   expect(perguntas).toHaveLength(1);
   expect(perguntas[0]).toContain('Trocar o jeito de medir "Ambiente 1"?');
-  expect(perguntas[0]).toContain(`Serão removidos os serviços: ${SELADOR} (paredes); ${SELADOR} (teto).`);
+  expect(perguntas[0]).toContain(
+    `Serão removidos os serviços: ${SELADOR} (paredes); ${SELADOR_TETO} (teto).`,
+  );
   expect(perguntas[0]).toContain('As medidas digitadas serão apagadas.');
   await expect(comodo).toBeChecked();
   await expect(campo(ambiente, 'Comprimento (m)')).toHaveValue('4');
-  await expect(total).toHaveText('R$ 276,25');
+  await expect(total).toHaveText('R$ 293,66');
 
   aceitar = true;
   await direta.click();
@@ -606,14 +660,34 @@ test('andaime sugerido nasce sem quantidade, traz a referência e oferece a mont
   await expect(doResumo(page, 'Total')).toHaveText('R$ 5.187,92');
 
   const pdf = await baixarPdf(page, artefato(info, 'orcamento-andaime.pdf'));
-  const texto = textoDoPdf(pdf.bytes);
+  const proposta = textoDoPdf(pdf.bytes);
   for (const trecho of [
     'Alugueldeandaimedefachada',
     'Montagemedesmontagemdeandaimedefachada',
-    'R$2.520,00',
-    'R$1.601,40',
+    'R$255,68',
+    'R$4.932,24',
     'R$5.187,92',
   ]) {
-    expect(texto, `"${trecho}" no PDF`).toContain(trecho);
+    expect(proposta, `"${trecho}" no PDF`).toContain(trecho);
   }
+  semCustosInternos(proposta);
+  for (const trecho of ['R$2.520,00', 'R$1.601,40', 'R$21,00', 'R$26,69']) {
+    expect(proposta, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+  }
+
+  const comCustos = await baixarPdf(page, artefato(info, 'orcamento-andaime-detalhado.pdf'), {
+    detalhado: true,
+  });
+  const detalhado = textoDoPdf(comCustos.bytes);
+  for (const trecho of [
+    '120m²xmês×R$21,00',
+    '60m²×R$26,69',
+    'R$2.520,00',
+    'R$1.601,40',
+    'R$810,84',
+    'R$5.187,92',
+  ]) {
+    expect(detalhado, `"${trecho}" no PDF`).toContain(trecho);
+  }
+  semCustosInternos(detalhado);
 });

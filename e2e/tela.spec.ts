@@ -1,6 +1,7 @@
 // Subcaminho, larguras, alvos de toque, foco acima da barra, teclado e CSP.
 import type { Locator, Page } from '@playwright/test';
 import {
+  TITULO_CONVERSA,
   adicionarComodo,
   adicionarExtra,
   adicionarLata,
@@ -12,6 +13,7 @@ import {
   expect,
   grupo,
   guardarChave,
+  linkDoMenu,
   menu,
   naoEncoberto,
   novoOrcamento,
@@ -32,7 +34,8 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
   const salvo = page.url();
 
   for (const [rota, nome] of [
-    ['./', 'Orçamentos'],
+    ['./', TITULO_CONVERSA],
+    ['./#/orcamentos', 'Orçamentos'],
     ['./#/config', 'Configurações'],
     [salvo, 'Orçamento'],
     ['./#/orcamento/novo', 'Novo orçamento'],
@@ -47,6 +50,8 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
   await expect(titulo(aba, 'Orçamento')).toBeVisible();
   await aba.goto('./#/orcamento/nao-existe');
   await expect(titulo(aba, 'Orçamento não encontrado')).toBeVisible();
+  await aba.getByRole('link', { name: 'Ver orçamentos' }).click();
+  await expect(titulo(aba, 'Orçamentos')).toBeVisible();
 
   expect(falhas).toEqual([]);
   const doSite = rede.urls.filter((u) => u.startsWith('http://127.0.0.1'));
@@ -76,10 +81,10 @@ async function percorrerTelas(page: Page, verificar: (tela: string) => Promise<v
   await salvar(page);
   // Alteração depois de salvar: a lista mostra também a seção de rascunhos.
   await campo(page, 'Observações').fill('rascunho em aberto');
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   await expect(titulo(page, 'Configurações')).toBeVisible();
   await verificar('configurações');
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
   await expect(secao(page, 'Rascunhos não salvos')).toBeVisible();
   await verificar('lista');
 }
@@ -244,6 +249,9 @@ async function tabAte(page: Page, alvo: Locator): Promise<void> {
 test('dá para montar e salvar só com o teclado', async ({ page }, info) => {
   test.skip(info.project.name !== 'computador', 'teclado físico');
   await page.goto('./');
+  await tabAte(page, linkDoMenu(page, 'Orçamentos'));
+  await page.keyboard.press('Enter');
+  await expect(titulo(page, 'Orçamentos')).toBeVisible();
   const novo = botao(page, 'Novo orçamento');
   await tabAte(page, novo);
   expect(await novo.evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe('none');
@@ -285,7 +293,7 @@ test('a CSP bloqueia destino fora da lista (e o vigia percebe)', async ({ page, 
 
 test('no iPhone, explica como instalar; nos outros, não', async ({ page }, info) => {
   await page.goto('./');
-  await expect(titulo(page, 'Orçamentos')).toBeVisible();
+  await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
   const orientacao = page.getByText('Para instalar no iPhone ou iPad');
   if (info.project.name !== 'iphone') {
     await expect(orientacao).toHaveCount(0);

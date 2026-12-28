@@ -6,6 +6,7 @@ import {
   PAGINA_WHATSAPP,
   barra,
   botao,
+  caixaDeDetalhes,
   campo,
   expect,
   grupo,
@@ -238,6 +239,12 @@ test('mudar o orçamento retira o envio antigo, e a versão nova sai com outro n
   const primeiro = await enviarEBaixar();
   expect(primeiro).toBe('orcamento-cliente-envio-2026-12-28-100000.pdf');
   await expect(conversa(page)).toBeVisible();
+
+  // Pedir os detalhes troca o documento: o pronto não vale para o que está marcado.
+  await caixaDeDetalhes(page).check();
+  await expect(enviar(page)).toHaveCount(0);
+  await expect(conversa(page)).toHaveCount(0);
+  await caixaDeDetalhes(page).uncheck();
 
   await campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)').fill('200');
   await expect(barra(page)).toContainText('R$ 223,39');
