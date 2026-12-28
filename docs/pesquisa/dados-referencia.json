@@ -447,7 +447,8 @@
    "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
    "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
    "data_consulta": "2026-12-28",
-   "confirmado": true
+   "confirmado": true,
+   "nota": "Mantido o consumo do SINAPI, de 4 a 7 vezes o declarado pelo fabricante (ver diagnostico-superficies.md, fonte F24). Já inclui o lixamento."
   },
   {
    "id": "esmalte-metal",
@@ -650,6 +651,470 @@
    "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
    "data_consulta": "2026-12-28",
    "confirmado": true
+  },
+  {
+   "id": "selador-teto",
+   "nome": "Fundo selador acrílico em teto",
+   "categoria": "preparo",
+   "sinapi_codigo": 88484,
+   "sinapi_descricao": "FUNDO SELADOR ACRÍLICO, APLICAÇÃO MANUAL EM TETO, UMA DEMÃO. AF_04/2023",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 6085,
+     "descricao": "SELADOR ACRILICO OPACO PREMIUM INTERIOR/EXTERIOR",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.1666,
+     "consumo_por_demao_por_m2": 0.1666,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.0309, "coeficiente_por_demao": 0.0309},
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.0927, "coeficiente_por_demao": 0.0927}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "id": "massa-corrida-teto",
+   "nome": "Massa corrida (látex) em teto, com lixamento",
+   "categoria": "preparo",
+   "sinapi_codigo": 88496,
+   "sinapi_descricao": "EMASSAMENTO COM MASSA LÁTEX, APLICAÇÃO EM TETO, DUAS DEMÃOS, LIXAMENTO MANUAL. AF_04/2023",
+   "unidade": "m2",
+   "demaos_padrao": 2,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 43626,
+     "descricao": "MASSA CORRIDA PARA SUPERFICIES DE AMBIENTES INTERNOS",
+     "unidade": "KG",
+     "consumo_total_por_m2": 1.3389,
+     "consumo_por_demao_por_m2": 0.66945,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    },
+    {
+     "sinapi_insumo": 3767,
+     "descricao": "LIXA EM FOLHA PARA PAREDE OU MADEIRA, NUMERO 120, COR VERMELHA",
+     "unidade": "UN",
+     "consumo_total_por_m2": 0.0802,
+     "consumo_por_demao_por_m2": 0.0401,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.2473, "coeficiente_por_demao": 0.12365},
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.7419, "coeficiente_por_demao": 0.37095}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "id": "textura-teto",
+   "nome": "Textura acrílica lisa em teto",
+   "categoria": "acabamento",
+   "sinapi_codigo": 95306,
+   "sinapi_descricao": "TEXTURA ACRÍLICA, APLICAÇÃO MANUAL EM TETO, UMA DEMÃO. AF_04/2023",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 38877,
+     "descricao": "MASSA PREMIUM PARA TEXTURA LISA DE BASE ACRILICA, USO INTERNO E EXTERNO",
+     "unidade": "KG",
+     "consumo_total_por_m2": 1.1074,
+     "consumo_por_demao_por_m2": 1.1074,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.0715, "coeficiente_por_demao": 0.0715},
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.2144, "coeficiente_por_demao": 0.2144}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "id": "limpeza-parede",
+   "nome": "Limpeza de parede com pano úmido",
+   "categoria": "preparo",
+   "sinapi_codigo": 99806,
+   "sinapi_descricao": "LIMPEZA DE REVESTIMENTO CERÂMICO EM PAREDE COM PANO ÚMIDO. AF_10/2025_PS",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [
+    {
+     "sinapi_insumo": 13261,
+     "descricao": "FLANELA *30 X 40* CM",
+     "unidade": "UN",
+     "consumo_total_por_m2": 0.0314328,
+     "consumo_por_demao_por_m2": 0.0314328,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    },
+    {
+     "sinapi_insumo": 5318,
+     "descricao": "DILUENTE AGUARRAS",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.0222222,
+     "consumo_por_demao_por_m2": 0.0222222,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.1013847, "coeficiente_por_demao": 0.1013847}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "A composição oficial é \"LIMPEZA DE REVESTIMENTO CERÂMICO EM PAREDE COM PANO ÚMIDO. AF_10/2025_PS\": na parede pintada vale por analogia, por isso é estimativa. Flanela e aguarrás fazem parte dela."
+  },
+  {
+   "id": "lixamento-parede",
+   "nome": "Lixamento leve de parede ou teto",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "Analogia com SINAPI 102193 e 88495",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [
+    {
+     "sinapi_insumo": 3767,
+     "descricao": "LIXA EM FOLHA PARA PAREDE OU MADEIRA, NUMERO 120, COR VERMELHA",
+     "unidade": "UN",
+     "consumo_total_por_m2": 0.04,
+     "consumo_por_demao_por_m2": 0.04,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.054, "coeficiente_por_demao": 0.054}
+   ],
+   "fonte": "Hora: analogia com SINAPI 102193 (lixamento de madeira). Lixa: analogia com SINAPI 88495 (0,0401 un/m²). SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": false,
+   "nota": "Não somar com massa, que já inclui o lixamento."
+  },
+  {
+   "id": "raspagem",
+   "nome": "Raspagem de pintura solta",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "CDHU 407406, remoção de pintura látex",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 3767,
+     "descricao": "LIXA EM FOLHA PARA PAREDE OU MADEIRA, NUMERO 120, COR VERMELHA",
+     "unidade": "UN",
+     "consumo_total_por_m2": 0.3,
+     "consumo_por_demao_por_m2": 0.3,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.4, "coeficiente_por_demao": 0.4}
+   ],
+   "fonte": "CDHU, composições de serviços especiais, data-base 11/2025, item 407406",
+   "url": "https://stor.cdhu.sp.gov.br/sites-portais/publico/DOCUMENTOS/transparencia/licitacoes/tabelas-composicao/tabela-de-composicao-analitica-de-servicos-especiais/Composicao%20analitica%20de%20servicos%20especiais-11-25.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "A CDHU usa lixa de ferro nº 80; trocada pela lixa SINAPI 3767 (parede), no mesmo consumo."
+  },
+  {
+   "id": "tratamento-mofo",
+   "nome": "Tratamento de mofo com água sanitária",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "Analogia com SINAPI 99806 e CDHU 410136",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [
+    {
+     "sinapi_insumo": null,
+     "insumo_id": "agua-sanitaria",
+     "descricao": "Água sanitária",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.33,
+     "consumo_por_demao_por_m2": 0.33,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.1, "coeficiente_por_demao": 0.1}
+   ],
+   "fonte": "Hora: analogia com SINAPI 99806. Consumo: o de hipoclorito de sódio da CDHU 410136 (lavagem com hidrojato).",
+   "url": "https://stor.cdhu.sp.gov.br/sites-portais/publico/DOCUMENTOS/transparencia/licitacoes/tabelas-composicao/tabela-de-composicao-analitica-de-servicos-especiais/Composicao%20analitica%20de%20servicos%20especiais-11-25.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": false,
+   "nota": "O SINAPI não publica preço de água sanitária nem de hipoclorito: nasce sem preço."
+  },
+  {
+   "id": "fundo-preparador",
+   "nome": "Fundo preparador em parede",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "Horas do SINAPI 88485; consumo do fabricante",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [
+    {
+     "sinapi_insumo": 38122,
+     "descricao": "FUNDO PREPARADOR ACRILICO BASE AGUA",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.0655,
+     "consumo_por_demao_por_m2": 0.0655,
+     "perda_ja_incluida": false,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.0222, "coeficiente_por_demao": 0.0222},
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.0666, "coeficiente_por_demao": 0.0666}
+   ],
+   "fonte": "Horas: analogia com SINAPI 88485. Consumo: boletim Coral Fundo Preparador Base Água (até 55 m² por demão com 3,6 L).",
+   "url": "https://prdakzodecodocumentssa.blob.core.windows.net/public/tds/cr/br/pt/bt__fundo_preparador_base_agua.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": false,
+   "nota": "0,0655 L/m² é o consumo do rendimento máximo declarado, ou seja, o mínimo."
+  },
+  {
+   "id": "fundo-preparador-teto",
+   "nome": "Fundo preparador em teto",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "Horas do SINAPI 88484; consumo do fabricante",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [
+    {
+     "sinapi_insumo": 38122,
+     "descricao": "FUNDO PREPARADOR ACRILICO BASE AGUA",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.0655,
+     "consumo_por_demao_por_m2": 0.0655,
+     "perda_ja_incluida": false,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.0309, "coeficiente_por_demao": 0.0309},
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.0927, "coeficiente_por_demao": 0.0927}
+   ],
+   "fonte": "Horas: analogia com SINAPI 88484. Consumo: boletim Coral Fundo Preparador Base Água (até 55 m² por demão com 3,6 L).",
+   "url": "https://prdakzodecodocumentssa.blob.core.windows.net/public/tds/cr/br/pt/bt__fundo_preparador_base_agua.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": false,
+   "nota": "0,0655 L/m² é o consumo do rendimento máximo declarado, ou seja, o mínimo."
+  },
+  {
+   "id": "remocao-madeira",
+   "nome": "Remoção de esmalte ou verniz em madeira, com lixamento",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "CDHU 403484",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 3767,
+     "descricao": "LIXA EM FOLHA PARA PAREDE OU MADEIRA, NUMERO 120, COR VERMELHA",
+     "unidade": "UN",
+     "consumo_total_por_m2": 0.5,
+     "consumo_por_demao_por_m2": 0.5,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.3, "coeficiente_por_demao": 0.3}
+   ],
+   "fonte": "CDHU, composições de serviços especiais, data-base 11/2025, item 403484",
+   "url": "https://stor.cdhu.sp.gov.br/sites-portais/publico/DOCUMENTOS/transparencia/licitacoes/tabelas-composicao/tabela-de-composicao-analitica-de-servicos-especiais/Composicao%20analitica%20de%20servicos%20especiais-11-25.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "Lixa para madeira da CDHU trocada pela SINAPI 3767."
+  },
+  {
+   "id": "remocao-metal",
+   "nome": "Remoção de esmalte em ferro, com lixamento",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "CDHU 403485",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 3768,
+     "descricao": "LIXA EM FOLHA PARA FERRO, NUMERO 150",
+     "unidade": "UN",
+     "consumo_total_por_m2": 0.5,
+     "consumo_por_demao_por_m2": 0.5,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.25, "coeficiente_por_demao": 0.25}
+   ],
+   "fonte": "CDHU, composições de serviços especiais, data-base 11/2025, item 403485",
+   "url": "https://stor.cdhu.sp.gov.br/sites-portais/publico/DOCUMENTOS/transparencia/licitacoes/tabelas-composicao/tabela-de-composicao-analitica-de-servicos-especiais/Composicao%20analitica%20de%20servicos%20especiais-11-25.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "A CDHU usa lixa de ferro nº 80; trocada pela SINAPI 3768 (nº 150)."
+  },
+  {
+   "id": "repintura-metal",
+   "nome": "Repintura com esmalte sintético em metal",
+   "categoria": "acabamento",
+   "sinapi_codigo": 107887,
+   "sinapi_descricao": "REPINTURA COM TINTA ALQUÍDICA DE ACABAMENTO (ESMALTE SINTÉTICO ACETINADO) APLICADA A ROLO OU PINCEL SOBRE SUPERFÍCIES METÁLICAS (EXCETO PERFIL) EXECUTADO EM OBRA (02 DEMÃOS). AF_11/2026",
+   "unidade": "m2",
+   "demaos_padrao": 2,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 7311,
+     "descricao": "TINTA ESMALTE SINTETICO PREMIUM ACETINADO",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.3268342,
+     "consumo_por_demao_por_m2": 0.1634171,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    },
+    {
+     "sinapi_insumo": 5318,
+     "descricao": "DILUENTE AGUARRAS",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.0326834,
+     "consumo_por_demao_por_m2": 0.0163417,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 1.640119, "coeficiente_por_demao": 0.8200595}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "Composição só tem pintor, sem servente."
+  },
+  {
+   "id": "repintura-fundo-metal",
+   "nome": "Fundo para repintura em metal",
+   "categoria": "preparo",
+   "sinapi_codigo": 107871,
+   "sinapi_descricao": "REPINTURA COM TINTA ALQUÍDICA DE FUNDO APLICADA A ROLO OU PINCEL SOBRE SUPERFÍCIES METÁLICAS (EXCETO PERFIL) EXECUTADO EM OBRA (POR DEMÃO). AF_11/2026",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "oficial",
+   "materiais": [
+    {
+     "sinapi_insumo": 7307,
+     "descricao": "FUNDO ANTICORROSIVO PARA METAIS FERROSOS (ZARCAO)",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.1510665,
+     "consumo_por_demao_por_m2": 0.1510665,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    },
+    {
+     "sinapi_insumo": 5318,
+     "descricao": "DILUENTE AGUARRAS",
+     "unidade": "L",
+     "consumo_total_por_m2": 0.0151066,
+     "consumo_por_demao_por_m2": 0.0151066,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88310, "funcao": "pintor", "coeficiente_total": 0.8200595, "coeficiente_por_demao": 0.8200595}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "Composição só tem pintor, sem servente."
+  },
+  {
+   "id": "protecao-piso",
+   "nome": "Proteção de piso com lona plástica",
+   "categoria": "preparo",
+   "sinapi_codigo": null,
+   "base": "CDHU 404318",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [
+    {
+     "sinapi_insumo": 3777,
+     "descricao": "LONA PLASTICA PESADA PRETA, E = 150 MICRA",
+     "unidade": "M2",
+     "consumo_total_por_m2": 1.15,
+     "consumo_por_demao_por_m2": 1.15,
+     "perda_ja_incluida": true,
+     "perda_adicional_padrao_pct": 0
+    }
+   ],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.08, "coeficiente_por_demao": 0.08}
+   ],
+   "fonte": "CDHU, composições de serviços especiais, data-base 11/2025, item 404318",
+   "url": "https://stor.cdhu.sp.gov.br/sites-portais/publico/DOCUMENTOS/transparencia/licitacoes/tabelas-composicao/tabela-de-composicao-analitica-de-servicos-especiais/Composicao%20analitica%20de%20servicos%20especiais-11-25.pdf",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "A CDHU divide as 0,08 h entre pedreiro e servente; aqui vão todas para o servente. Lona SINAPI 3777 (preta, 150 micra) no lugar da branca e preta."
+  },
+  {
+   "id": "limpeza-final",
+   "nome": "Limpeza final do piso",
+   "categoria": "preparo",
+   "sinapi_codigo": 99802,
+   "sinapi_descricao": "LIMPEZA DE PISO CERÂMICO OU PORCELANATO COM VASSOURA A SECO. AF_10/2025",
+   "unidade": "m2",
+   "demaos_padrao": 1,
+   "classe": "estimativa",
+   "materiais": [],
+   "mao_de_obra_h_por_m2": [
+    {"sinapi_composicao": 88316, "funcao": "servente", "coeficiente_total": 0.0232184, "coeficiente_por_demao": 0.0232184}
+   ],
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba Analítico",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true,
+   "nota": "A composição é de piso cerâmico varrido a seco; usada em qualquer piso."
   }
  ],
  "presets": [
@@ -664,7 +1129,7 @@
   {
    "id": "repintura-parede-interna",
    "servicos": ["pintura-parede-interna"],
-   "nota": "Lixamento, limpeza e correções entram como item extra digitado.",
+   "nota": "Lixamento, limpeza e correções são serviços à parte, conforme o estado da parede.",
    "fonte": "Recomendação desta pesquisa (não é dado de fonte)",
    "url": null,
    "data_consulta": "2026-12-28",
@@ -681,7 +1146,8 @@
   },
   {
    "id": "madeira",
-   "servicos": ["lixamento-madeira", "fundo-madeira", "esmalte-madeira"],
+   "servicos": ["fundo-madeira", "esmalte-madeira"],
+   "nota": "Sem lixamento à parte: o fundo (SINAPI 102197) já o inclui.",
    "fonte": "Recomendação desta pesquisa (não é dado de fonte)",
    "url": null,
    "data_consulta": "2026-12-28",
@@ -718,7 +1184,7 @@
    "descricao": "LIXA EM FOLHA PARA PAREDE OU MADEIRA, NUMERO 120, COR VERMELHA",
    "unidade": "UN",
    "origem_preco": "CR",
-   "uso": ["massa-corrida", "massa-acrilica", "lixamento-madeira", "fundo-madeira"],
+   "uso": ["massa-corrida", "massa-acrilica", "lixamento-madeira", "fundo-madeira", "massa-corrida-teto", "lixamento-parede", "raspagem", "remocao-madeira"],
    "preco_unitario_brl": {
     "AC": 1.4, "AL": 1.0, "AM": 1.15, "AP": 1.08, "BA": 1.06, "CE": 0.75, "DF": 1.25, "ES": 1.61, "GO": 0.98,
     "MA": 1.08, "MG": 1.38, "MS": 1.28, "MT": 1.28, "PA": 0.94, "PB": 0.94, "PE": 0.86, "PI": 1.11, "PR": 1.48,
@@ -734,7 +1200,7 @@
    "descricao": "LIXA EM FOLHA PARA FERRO, NUMERO 150",
    "unidade": "UN",
    "origem_preco": "CR",
-   "uso": ["lixamento-metal"],
+   "uso": ["lixamento-metal", "remocao-metal"],
    "preco_unitario_brl": {
     "AC": 4.19, "AL": 3.01, "AM": 3.45, "AP": 3.23, "BA": 3.18, "CE": 2.25, "DF": 3.73, "ES": 4.81, "GO": 2.95,
     "MA": 3.23, "MG": 4.13, "MS": 3.83, "MT": 3.83, "PA": 2.82, "PB": 2.82, "PE": 2.58, "PI": 3.31, "PR": 4.42,
@@ -746,11 +1212,27 @@
    "confirmado": true
   },
   {
+   "sinapi_codigo": 3777,
+   "descricao": "LONA PLASTICA PESADA PRETA, E = 150 MICRA",
+   "unidade": "M2",
+   "origem_preco": "CR",
+   "uso": ["protecao-piso"],
+   "preco_unitario_brl": {
+    "AC": 2.02, "AL": 1.81, "AM": 1.17, "AP": 1.66, "BA": 1.85, "CE": 1.56, "DF": 2.25, "ES": 1.8, "GO": 1.85,
+    "MA": 1.95, "MG": 2.38, "MS": 2.24, "MT": 2.05, "PA": 1.61, "PB": 1.56, "PE": 1.96, "PI": 1.84, "PR": 2.02,
+    "RJ": 1.77, "RN": 1.76, "RO": 1.96, "RR": 1.56, "RS": 1.98, "SC": 2.14, "SE": 1.76, "SP": 2.21, "TO": 1.96
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba ISD (preços medianos, sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
    "sinapi_codigo": 5318,
    "descricao": "DILUENTE AGUARRAS",
    "unidade": "L",
    "origem_preco": "C",
-   "uso": ["esmalte-madeira", "fundo-madeira", "esmalte-metal", "fundo-metal", "verniz-madeira"],
+   "uso": ["esmalte-madeira", "fundo-madeira", "esmalte-metal", "fundo-metal", "verniz-madeira", "limpeza-parede", "repintura-metal", "repintura-fundo-metal"],
    "preco_unitario_brl": {
     "AC": 27.75, "AL": 28.0, "AM": 21.8, "AP": 21.0, "BA": 23.86, "CE": 28.01, "DF": 20.82, "ES": 24.21, "GO": 25.98,
     "MA": 24.5, "MG": 32.34, "MS": 19.2, "MT": 22.35, "PA": 21.05, "PB": 20.9, "PE": 36.98, "PI": 39.8, "PR": 23.2,
@@ -766,7 +1248,7 @@
    "descricao": "SELADOR ACRILICO OPACO PREMIUM INTERIOR/EXTERIOR",
    "unidade": "L",
    "origem_preco": "C",
-   "uso": ["selador-interno", "selador-externo", "pintura-piso"],
+   "uso": ["selador-interno", "selador-externo", "pintura-piso", "selador-teto"],
    "preco_unitario_brl": {
     "AC": 12.01, "AL": 10.32, "AM": 8.33, "AP": 7.01, "BA": 11.98, "CE": 10.7, "DF": 12.67, "ES": 12.22, "GO": 9.81,
     "MA": 7.51, "MG": 11.77, "MS": 7.22, "MT": 7.51, "PA": 9.87, "PB": 7.61, "PE": 12.98, "PI": 9.17, "PR": 8.97,
@@ -782,7 +1264,7 @@
    "descricao": "FUNDO ANTICORROSIVO PARA METAIS FERROSOS (ZARCAO)",
    "unidade": "L",
    "origem_preco": "CR",
-   "uso": ["fundo-metal"],
+   "uso": ["fundo-metal", "repintura-fundo-metal"],
    "preco_unitario_brl": {
     "AC": 38.68, "AL": 47.9, "AM": 35.96, "AP": 35.04, "BA": 50.34, "CE": 46.18, "DF": 50.91, "ES": 50.75, "GO": 41.45,
     "MA": 41.34, "MG": 56.48, "MS": 43.32, "MT": 45.4, "PA": 39.2, "PB": 35.96, "PE": 51.72, "PI": 39.14, "PR": 49.41,
@@ -798,7 +1280,7 @@
    "descricao": "TINTA ESMALTE SINTETICO PREMIUM ACETINADO",
    "unidade": "L",
    "origem_preco": "CR",
-   "uso": ["esmalte-madeira", "esmalte-metal"],
+   "uso": ["esmalte-madeira", "esmalte-metal", "repintura-metal"],
    "preco_unitario_brl": {
     "AC": 37.04, "AL": 45.87, "AM": 34.43, "AP": 33.56, "BA": 48.2, "CE": 44.22, "DF": 48.75, "ES": 48.6, "GO": 39.69,
     "MA": 39.59, "MG": 54.08, "MS": 41.48, "MT": 43.47, "PA": 37.53, "PB": 34.43, "PE": 49.53, "PI": 37.48, "PR": 47.32,
@@ -874,6 +1356,22 @@
    "confirmado": true
   },
   {
+   "sinapi_codigo": 13261,
+   "descricao": "FLANELA *30 X 40* CM",
+   "unidade": "UN",
+   "origem_preco": "CR",
+   "uso": ["limpeza-parede"],
+   "preco_unitario_brl": {
+    "AC": 2.61, "AL": 2.34, "AM": 1.52, "AP": 2.15, "BA": 2.4, "CE": 2.03, "DF": 2.91, "ES": 2.33, "GO": 2.4,
+    "MA": 2.52, "MG": 3.08, "MS": 2.9, "MT": 2.66, "PA": 2.09, "PB": 2.03, "PE": 2.53, "PI": 2.38, "PR": 2.62,
+    "RJ": 2.29, "RN": 2.28, "RO": 2.54, "RR": 2.03, "RS": 2.57, "SC": 2.77, "SE": 2.28, "SP": 2.86, "TO": 2.54
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba ISD (preços medianos, sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
    "sinapi_codigo": 35692,
    "descricao": "TINTA LATEX ACRILICA STANDARD, COR BRANCA",
    "unidade": "L",
@@ -890,11 +1388,27 @@
    "confirmado": true
   },
   {
+   "sinapi_codigo": 38122,
+   "descricao": "FUNDO PREPARADOR ACRILICO BASE AGUA",
+   "unidade": "L",
+   "origem_preco": "CR",
+   "uso": ["fundo-preparador", "fundo-preparador-teto"],
+   "preco_unitario_brl": {
+    "AC": 21.5, "AL": 18.47, "AM": 14.91, "AP": 12.55, "BA": 21.45, "CE": 19.15, "DF": 22.68, "ES": 21.87, "GO": 17.56,
+    "MA": 13.44, "MG": 21.07, "MS": 12.92, "MT": 13.44, "PA": 17.67, "PB": 13.62, "PE": 23.24, "PI": 16.41, "PR": 16.06,
+    "RJ": 24.87, "RN": 12.24, "RO": 14.73, "RR": 14.68, "RS": 14.93, "SC": 14.14, "SE": 12.92, "SP": 20.66, "TO": 20.25
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba ISD (preços medianos, sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
    "sinapi_codigo": 38877,
    "descricao": "MASSA PREMIUM PARA TEXTURA LISA DE BASE ACRILICA, USO INTERNO E EXTERNO",
    "unidade": "KG",
    "origem_preco": "CR",
-   "uso": ["textura-interna", "textura-externa"],
+   "uso": ["textura-interna", "textura-externa", "textura-teto"],
    "preco_unitario_brl": {
     "AC": 9.89, "AL": 7.9, "AM": 7.2, "AP": 8.09, "BA": 7.34, "CE": 7.78, "DF": 8.49, "ES": 7.79, "GO": 8.87,
     "MA": 9.91, "MG": 7.85, "MS": 7.17, "MT": 7.41, "PA": 8.76, "PB": 7.52, "PE": 7.75, "PI": 8.15, "PR": 7.42,
@@ -910,7 +1424,7 @@
    "descricao": "MASSA CORRIDA PARA SUPERFICIES DE AMBIENTES INTERNOS",
    "unidade": "KG",
    "origem_preco": "C",
-   "uso": ["massa-corrida"],
+   "uso": ["massa-corrida", "massa-corrida-teto"],
    "preco_unitario_brl": {
     "AC": 4.15, "AL": 2.98, "AM": 3.42, "AP": 3.2, "BA": 3.15, "CE": 2.23, "DF": 3.7, "ES": 4.77, "GO": 2.92,
     "MA": 3.2, "MG": 4.09, "MS": 3.8, "MT": 3.8, "PA": 2.8, "PB": 2.8, "PE": 2.56, "PI": 3.28, "PR": 4.38,
@@ -1533,6 +2047,153 @@
     "RJ": {"custo": 40.76, "pct_as": 0.0}, "RN": {"custo": 36.48, "pct_as": 0.0}, "RO": {"custo": 39.17, "pct_as": 0.0},
     "RR": {"custo": 38.75, "pct_as": 0.0}, "RS": {"custo": 36.12, "pct_as": 0.0}, "SC": {"custo": 37.11, "pct_as": 0.0},
     "SE": {"custo": 34.81, "pct_as": 0.0}, "SP": {"custo": 38.35, "pct_as": 0.0}, "TO": {"custo": 37.5, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 88484,
+   "descricao": "FUNDO SELADOR ACRÍLICO, APLICAÇÃO MANUAL EM TETO, UMA DEMÃO. AF_04/2023",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 5.98, "pct_as": 0.0}, "AL": {"custo": 5.17, "pct_as": 0.0}, "AM": {"custo": 5.55, "pct_as": 0.0},
+    "AP": {"custo": 4.51, "pct_as": 0.0}, "BA": {"custo": 6.23, "pct_as": 0.0}, "CE": {"custo": 5.73, "pct_as": 0.0},
+    "DF": {"custo": 6.18, "pct_as": 0.0}, "ES": {"custo": 6.83, "pct_as": 0.0}, "GO": {"custo": 5.58, "pct_as": 0.0},
+    "MA": {"custo": 4.79, "pct_as": 0.0}, "MG": {"custo": 5.99, "pct_as": 0.0}, "MS": {"custo": 4.84, "pct_as": 0.0},
+    "MT": {"custo": 5.17, "pct_as": 0.0}, "PA": {"custo": 5.79, "pct_as": 0.0}, "PB": {"custo": 4.93, "pct_as": 0.0},
+    "PE": {"custo": 5.93, "pct_as": 0.0}, "PI": {"custo": 5.17, "pct_as": 0.0}, "PR": {"custo": 6.53, "pct_as": 0.0},
+    "RJ": {"custo": 7.28, "pct_as": 0.0}, "RN": {"custo": 5.1, "pct_as": 0.0}, "RO": {"custo": 5.35, "pct_as": 0.0},
+    "RR": {"custo": 5.6, "pct_as": 0.0}, "RS": {"custo": 5.21, "pct_as": 0.0}, "SC": {"custo": 5.77, "pct_as": 0.0},
+    "SE": {"custo": 4.72, "pct_as": 0.0}, "SP": {"custo": 6.5, "pct_as": 0.0}, "TO": {"custo": 5.78, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 88496,
+   "descricao": "EMASSAMENTO COM MASSA LÁTEX, APLICAÇÃO EM TETO, DUAS DEMÃOS, LIXAMENTO MANUAL. AF_04/2023",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 37.55, "pct_as": 0.0}, "AL": {"custo": 31.84, "pct_as": 0.0}, "AM": {"custo": 38.06, "pct_as": 0.0},
+    "AP": {"custo": 31.27, "pct_as": 0.0}, "BA": {"custo": 38.33, "pct_as": 0.0}, "CE": {"custo": 34.75, "pct_as": 0.0},
+    "DF": {"custo": 37.73, "pct_as": 0.0}, "ES": {"custo": 45.0, "pct_as": 0.0}, "GO": {"custo": 35.67, "pct_as": 0.0},
+    "MA": {"custo": 32.76, "pct_as": 0.0}, "MG": {"custo": 37.96, "pct_as": 0.0}, "MS": {"custo": 34.33, "pct_as": 0.0},
+    "MT": {"custo": 36.62, "pct_as": 0.0}, "PA": {"custo": 37.08, "pct_as": 0.0}, "PB": {"custo": 33.21, "pct_as": 0.0},
+    "PE": {"custo": 33.73, "pct_as": 0.0}, "PI": {"custo": 33.68, "pct_as": 0.0}, "PR": {"custo": 46.39, "pct_as": 0.0},
+    "RJ": {"custo": 45.44, "pct_as": 0.0}, "RN": {"custo": 34.83, "pct_as": 0.0}, "RO": {"custo": 37.24, "pct_as": 0.0},
+    "RR": {"custo": 38.96, "pct_as": 0.0}, "RS": {"custo": 36.5, "pct_as": 0.0}, "SC": {"custo": 41.61, "pct_as": 0.0},
+    "SE": {"custo": 32.29, "pct_as": 0.0}, "SP": {"custo": 42.07, "pct_as": 0.0}, "TO": {"custo": 37.65, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 95306,
+   "descricao": "TEXTURA ACRÍLICA, APLICAÇÃO MANUAL EM TETO, UMA DEMÃO. AF_04/2023",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 20.16, "pct_as": 0.0}, "AL": {"custo": 16.77, "pct_as": 0.0}, "AM": {"custo": 17.62, "pct_as": 0.0},
+    "AP": {"custo": 16.72, "pct_as": 0.0}, "BA": {"custo": 17.95, "pct_as": 0.0}, "CE": {"custo": 17.77, "pct_as": 0.0},
+    "DF": {"custo": 18.84, "pct_as": 0.0}, "ES": {"custo": 19.74, "pct_as": 0.0}, "GO": {"custo": 18.98, "pct_as": 0.0},
+    "MA": {"custo": 19.17, "pct_as": 0.0}, "MG": {"custo": 18.04, "pct_as": 0.0}, "MS": {"custo": 16.36, "pct_as": 0.0},
+    "MT": {"custo": 17.28, "pct_as": 0.0}, "PA": {"custo": 19.31, "pct_as": 0.0}, "PB": {"custo": 16.81, "pct_as": 0.0},
+    "PE": {"custo": 17.31, "pct_as": 0.0}, "PI": {"custo": 17.46, "pct_as": 0.0}, "PR": {"custo": 19.89, "pct_as": 0.0},
+    "RJ": {"custo": 19.49, "pct_as": 0.0}, "RN": {"custo": 17.59, "pct_as": 0.0}, "RO": {"custo": 18.37, "pct_as": 0.0},
+    "RR": {"custo": 21.29, "pct_as": 0.0}, "RS": {"custo": 17.74, "pct_as": 0.0}, "SC": {"custo": 18.91, "pct_as": 0.0},
+    "SE": {"custo": 15.85, "pct_as": 0.0}, "SP": {"custo": 19.06, "pct_as": 0.0}, "TO": {"custo": 18.52, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 99806,
+   "descricao": "LIMPEZA DE REVESTIMENTO CERÂMICO EM PAREDE COM PANO ÚMIDO. AF_10/2025_PS",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 3.22, "pct_as": 0.0}, "AL": {"custo": 3.04, "pct_as": 0.0}, "AM": {"custo": 3.37, "pct_as": 0.0},
+    "AP": {"custo": 2.68, "pct_as": 0.0}, "BA": {"custo": 3.25, "pct_as": 0.0}, "CE": {"custo": 3.25, "pct_as": 0.0},
+    "DF": {"custo": 3.19, "pct_as": 0.0}, "ES": {"custo": 3.65, "pct_as": 0.0}, "GO": {"custo": 3.02, "pct_as": 0.0},
+    "MA": {"custo": 2.9, "pct_as": 0.0}, "MG": {"custo": 3.32, "pct_as": 0.0}, "MS": {"custo": 2.9, "pct_as": 0.0},
+    "MT": {"custo": 3.18, "pct_as": 0.0}, "PA": {"custo": 3.33, "pct_as": 0.0}, "PB": {"custo": 2.95, "pct_as": 0.0},
+    "PE": {"custo": 3.42, "pct_as": 0.0}, "PI": {"custo": 3.34, "pct_as": 0.0}, "PR": {"custo": 3.91, "pct_as": 0.0},
+    "RJ": {"custo": 3.92, "pct_as": 0.0}, "RN": {"custo": 3.31, "pct_as": 0.0}, "RO": {"custo": 3.35, "pct_as": 0.0},
+    "RR": {"custo": 3.2, "pct_as": 0.0}, "RS": {"custo": 3.2, "pct_as": 0.0}, "SC": {"custo": 3.56, "pct_as": 0.0},
+    "SE": {"custo": 2.97, "pct_as": 0.0}, "SP": {"custo": 3.95, "pct_as": 0.0}, "TO": {"custo": 2.92, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 107887,
+   "descricao": "REPINTURA COM TINTA ALQUÍDICA DE ACABAMENTO (ESMALTE SINTÉTICO ACETINADO) APLICADA A ROLO OU PINCEL SOBRE SUPERFÍCIES METÁLICAS (EXCETO PERFIL) EXECUTADO EM OBRA (02 DEMÃOS). AF_11/2026",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 69.87, "pct_as": 0.0}, "AL": {"custo": 64.64, "pct_as": 0.0}, "AM": {"custo": 70.43, "pct_as": 0.0},
+    "AP": {"custo": 59.48, "pct_as": 0.0}, "BA": {"custo": 77.49, "pct_as": 0.0}, "CE": {"custo": 71.59, "pct_as": 0.0},
+    "DF": {"custo": 74.62, "pct_as": 0.0}, "ES": {"custo": 85.29, "pct_as": 0.0}, "GO": {"custo": 71.06, "pct_as": 0.0},
+    "MA": {"custo": 64.18, "pct_as": 0.0}, "MG": {"custo": 76.71, "pct_as": 0.0}, "MS": {"custo": 65.7, "pct_as": 0.0},
+    "MT": {"custo": 70.33, "pct_as": 0.0}, "PA": {"custo": 71.32, "pct_as": 0.0}, "PB": {"custo": 63.8, "pct_as": 0.0},
+    "PE": {"custo": 70.61, "pct_as": 0.0}, "PI": {"custo": 65.2, "pct_as": 0.0}, "PR": {"custo": 87.66, "pct_as": 0.0},
+    "RJ": {"custo": 85.94, "pct_as": 0.0}, "RN": {"custo": 70.12, "pct_as": 0.0}, "RO": {"custo": 71.41, "pct_as": 0.0},
+    "RR": {"custo": 73.71, "pct_as": 0.0}, "RS": {"custo": 68.75, "pct_as": 0.0}, "SC": {"custo": 77.88, "pct_as": 0.0},
+    "SE": {"custo": 64.56, "pct_as": 0.0}, "SP": {"custo": 79.01, "pct_as": 0.0}, "TO": {"custo": 69.39, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 107871,
+   "descricao": "REPINTURA COM TINTA ALQUÍDICA DE FUNDO APLICADA A ROLO OU PINCEL SOBRE SUPERFÍCIES METÁLICAS (EXCETO PERFIL) EXECUTADO EM OBRA (POR DEMÃO). AF_11/2026",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 34.68, "pct_as": 0.0}, "AL": {"custo": 32.02, "pct_as": 0.0}, "AM": {"custo": 34.98, "pct_as": 0.0},
+    "AP": {"custo": 29.52, "pct_as": 0.0}, "BA": {"custo": 38.44, "pct_as": 0.0}, "CE": {"custo": 35.5, "pct_as": 0.0},
+    "DF": {"custo": 37.0, "pct_as": 0.0}, "ES": {"custo": 42.33, "pct_as": 0.0}, "GO": {"custo": 35.27, "pct_as": 0.0},
+    "MA": {"custo": 31.83, "pct_as": 0.0}, "MG": {"custo": 38.0, "pct_as": 0.0}, "MS": {"custo": 32.59, "pct_as": 0.0},
+    "MT": {"custo": 34.88, "pct_as": 0.0}, "PA": {"custo": 35.42, "pct_as": 0.0}, "PB": {"custo": 31.67, "pct_as": 0.0},
+    "PE": {"custo": 34.97, "pct_as": 0.0}, "PI": {"custo": 32.34, "pct_as": 0.0}, "PR": {"custo": 43.53, "pct_as": 0.0},
+    "RJ": {"custo": 42.67, "pct_as": 0.0}, "RN": {"custo": 34.79, "pct_as": 0.0}, "RO": {"custo": 35.4, "pct_as": 0.0},
+    "RR": {"custo": 36.61, "pct_as": 0.0}, "RS": {"custo": 34.09, "pct_as": 0.0}, "SC": {"custo": 38.66, "pct_as": 0.0},
+    "SE": {"custo": 32.0, "pct_as": 0.0}, "SP": {"custo": 39.22, "pct_as": 0.0}, "TO": {"custo": 34.45, "pct_as": 0.0}
+   },
+   "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
+   "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
+   "data_consulta": "2026-12-28",
+   "confirmado": true
+  },
+  {
+   "sinapi_codigo": 99802,
+   "descricao": "LIMPEZA DE PISO CERÂMICO OU PORCELANATO COM VASSOURA A SECO. AF_10/2025",
+   "unidade": "M2",
+   "uso": "custo direto por m2 (sem BDI); serve para conferir a ordem de grandeza",
+   "custo_por_uf": {
+    "AC": {"custo": 0.57, "pct_as": 0.0}, "AL": {"custo": 0.53, "pct_as": 0.0}, "AM": {"custo": 0.65, "pct_as": 0.0},
+    "AP": {"custo": 0.49, "pct_as": 0.0}, "BA": {"custo": 0.6, "pct_as": 0.0}, "CE": {"custo": 0.58, "pct_as": 0.0},
+    "DF": {"custo": 0.6, "pct_as": 0.0}, "ES": {"custo": 0.7, "pct_as": 0.0}, "GO": {"custo": 0.54, "pct_as": 0.0},
+    "MA": {"custo": 0.52, "pct_as": 0.0}, "MG": {"custo": 0.57, "pct_as": 0.0}, "MS": {"custo": 0.54, "pct_as": 0.0},
+    "MT": {"custo": 0.59, "pct_as": 0.0}, "PA": {"custo": 0.64, "pct_as": 0.0}, "PB": {"custo": 0.55, "pct_as": 0.0},
+    "PE": {"custo": 0.57, "pct_as": 0.0}, "PI": {"custo": 0.54, "pct_as": 0.0}, "PR": {"custo": 0.76, "pct_as": 0.0},
+    "RJ": {"custo": 0.77, "pct_as": 0.0}, "RN": {"custo": 0.6, "pct_as": 0.0}, "RO": {"custo": 0.64, "pct_as": 0.0},
+    "RR": {"custo": 0.59, "pct_as": 0.0}, "RS": {"custo": 0.59, "pct_as": 0.0}, "SC": {"custo": 0.66, "pct_as": 0.0},
+    "SE": {"custo": 0.53, "pct_as": 0.0}, "SP": {"custo": 0.74, "pct_as": 0.0}, "TO": {"custo": 0.54, "pct_as": 0.0}
    },
    "fonte": "SINAPI 11/2026 (Caixa/IBGE), arquivo SINAPI_Referência_2026_11.xlsx, emitido em 11/12/2026, aba CSD (sem desoneração)",
    "url": "https://www.caixa.gov.br/Downloads/sinapi-relatorios-mensais/SINAPI-2026-11-formato-xlsx.zip",
