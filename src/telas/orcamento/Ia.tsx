@@ -10,13 +10,18 @@ import {
   NOME_PROVEDOR,
   dinheiro,
   dominio,
+  focar,
   hojeIso,
+  marcarPedidoIa,
   mensagemDeErro,
   numero,
   semFonte,
   useOnline,
 } from '../comum';
 import { compararSugestao } from './comparar';
+
+/** A resposta vale para a região em que foi pedida. */
+type Resposta = RespostaIA & { provedor: Provedor; cidade: string; uf: string };
 
 export function Ia({
   o,
@@ -34,14 +39,29 @@ export function Ia({
   const provedor = comChave.find((p) => p === escolha) ?? comChave[0];
   const [descricao, setDescricao] = useState('');
   const [segundos, setSegundos] = useState<number | null>(null);
-  const [resposta, setResposta] = useState<(RespostaIA & { provedor: Provedor }) | null>(null);
+  const [resposta, setResposta] = useState<Resposta | null>(null);
   const [aviso, setAviso] = useState('');
   const pedido = useRef<AbortController | null>(null);
 
-  useEffect(() => () => pedido.current?.abort(), []);
+  useEffect(
+    () => () => {
+      pedido.current?.abort();
+      marcarPedidoIa(false);
+    },
+    [],
+  );
 
-  const enviar = async (e: FormEvent) => {
-    e.preventDefault();
+  const mudouRegiao =
+    resposta !== null &&
+    (resposta.cidade !== o.regiao?.cidade || resposta.uf !== o.regiao?.uf);
+
+  const fechar = (texto: string) => {
+    setResposta(null);
+    setAviso(texto);
+    focar('titulo-ia');
+  };
+
+  const enviar = async () => {
     const chave = provedor ? lerChave(provedor) : null;
     if (!provedor || !chave) return;
     if (!o.regiao || o.ambientes.length === 0 || !descricao.trim()) {
@@ -53,6 +73,8 @@ export function Ia({
     setResposta(null);
     setAviso('');
     setSegundos(0);
+    marcarPedidoIa(true);
+    const { cidade, uf } = o.regiao;
     const relogio = setInterval(() => setSegundos((s) => (s ?? 0) + 1), 1000);
     try {
       const volta = await pedirSugestao({
@@ -62,13 +84,14 @@ export function Ia({
         pedido: montarPedido(o, lojas, descricao.trim()),
         sinal: controle.signal,
       });
-      setResposta({ ...volta, provedor });
+      setResposta({ ...volta, provedor, cidade, uf });
       setAviso('Sugestão pronta. Confira antes de aplicar.');
     } catch (erro) {
       setAviso(mensagemDeErro(erro, 'Não foi possível consultar a IA.'));
     } finally {
       clearInterval(relogio);
       setSegundos(null);
+      marcarPedidoIa(false);
     }
   };
 
@@ -76,14 +99,20 @@ export function Ia({
 
   return (
     <section className="bloco" aria-labelledby="titulo-ia">
-      <h2 id="titulo-ia">Ajuda da IA (opcional)</h2>
+      <h2 id="titulo-ia" tabIndex={-1}>Ajuda da IA (opcional)</h2>
       {!provedor ? (
         <p>
           Para a IA sugerir serviços e procurar preços, informe sua chave em{' '}
           <a href="#/config">Configurações</a>. O orçamento funciona sem ela.
         </p>
       ) : (
-        <form onSubmit={(e) => void enviar(e)} aria-label="Pedir sugestão à IA">
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            void enviar();
+          }}
+          aria-label="Pedir sugestão à IA"
+        >
           {!online ? <p className="aviso">Sem internet: a IA precisa de conexão.</p> : null}
           <CampoArea rotulo="Descrição do serviço para a IA" valor={descricao} aoMudar={setDescricao} />
           <CampoEscolha rotulo="Provedor de IA" valor={provedor} aoMudar={(v) => setEscolha(v as Provedor)}>
@@ -99,7 +128,15 @@ export function Ia({
             <>
               <progress aria-label="Consultando a IA" />
               <p>Pesquisando há {segundos} s. Pode levar alguns minutos.</p>
-              <button type="button" onClick={() => pedido.current?.abort()}>Cancelar pedido</button>
+              <button
+                type="button"
+                onClick={() => {
+                  pedido.current?.abort();
+                  focar('titulo-ia');
+                }}
+              >
+                Cancelar pedido
+              </button>
             </>
           ) : (
             <button type="submit" className="principal" disabled={!online}>
@@ -110,7 +147,30 @@ export function Ia({
       )}
       <p role="status" className={aviso ? 'aviso' : 'nota'}>{aviso}</p>
 
-      {resposta ? (
+      {resposta && mudouRegiao ? (
+        <div className="cartao" role="group" aria-label="Sugestão de outra região">
+          <p className="alerta">
+            Esta sugestão foi pedida para {resposta.cidade} - {resposta.uf} e a região do
+            orçamento mudou. Os preços podem não valer, então ela não pode ser aplicada.
+          </p>
+          <div className="acoes">
+            <button
+              type="button"
+              className="principal"
+              disabled={!online || ocupado}
+              onClick={() => {
+                focar('titulo-ia');
+                void enviar();
+              }}
+            >
+              Pedir de novo
+            </button>
+            <button type="button" onClick={() => fechar('Sugestão descartada.')}>
+              Descartar sugestão
+            </button>
+          </div>
+        </div>
+      ) : resposta ? (
         <Previa
           o={o}
           sugestao={resposta.sugestao}
@@ -118,13 +178,9 @@ export function Ia({
           consumo={`${resposta.buscas} buscas, ${numero(resposta.tokensEntrada)} tokens de entrada e ${numero(resposta.tokensSaida)} de saída.`}
           aoAplicar={() => {
             mudar((atual) => aplicarSugestao(atual, resposta.sugestao, resposta.provedor, hojeIso()));
-            setResposta(null);
-            setAviso('Sugestão aplicada.');
+            fechar('Sugestão aplicada.');
           }}
-          aoDescartar={() => {
-            setResposta(null);
-            setAviso('Sugestão descartada.');
-          }}
+          aoDescartar={() => fechar('Sugestão descartada.')}
         />
       ) : null}
     </section>

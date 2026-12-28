@@ -31,13 +31,32 @@ export function numero(valor: number, casas = 2): string {
   return valor.toLocaleString('pt-BR', { maximumFractionDigits: casas });
 }
 
-/** Aceita "3,5", "3.5" e "1.234,56". Devolve `null` se vazio ou inválido. */
+/**
+ * "1.500" é mil e quinhentos; "2.5", "2.50" e "0.500" são decimais; vírgula é sempre o
+ * decimal. Vazio, inválido ou ambíguo devolve `null`.
+ */
 export function lerNumero(texto: string): number | null {
-  let limpo = texto.replace(/\s/g, '');
-  if (limpo.includes(',')) limpo = limpo.replace(/\./g, '').replace(',', '.');
-  if (!/^(\d+\.?\d*|\.\d+)$/.test(limpo)) return null;
-  const valor = Number(limpo);
+  const limpo = texto.replace(/\s/g, '');
+  let decimal: string;
+  if (/^((\d+|[1-9]\d{0,2}(\.\d{3})+),\d*|,\d+)$/.test(limpo)) {
+    decimal = limpo.replace(/\./g, '').replace(',', '.');
+  } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(limpo)) {
+    decimal = limpo.replace(/\./g, '');
+  } else if (/^(\d+(\.\d{0,2})?|0\.\d+|\.\d+)$/.test(limpo)) {
+    decimal = limpo;
+  } else {
+    return null;
+  }
+  const valor = Number(decimal);
   return Number.isFinite(valor) ? valor : null;
+}
+
+/** Como o número aparece no campo. Dinheiro com centavos mostra as duas casas. */
+export function paraCampo(valor: number, casas: number, dinheiroComCentavos = false): string {
+  return valor.toLocaleString('pt-BR', {
+    minimumFractionDigits: dinheiroComCentavos && !Number.isInteger(valor) ? 2 : 0,
+    maximumFractionDigits: casas,
+  });
 }
 
 /** Data local em AAAA-MM-DD. */
@@ -46,14 +65,18 @@ export function hojeIso(agora = new Date()): string {
   return `${agora.getFullYear()}-${doisDigitos(agora.getMonth() + 1)}-${doisDigitos(agora.getDate())}`;
 }
 
-/** Data e hora locais, para ordenar os orçamentos salvos. */
-export function agoraIso(agora = new Date()): string {
-  return `${hojeIso(agora)}T${agora.toTimeString().slice(0, 8)}`;
-}
-
 export function dataBr(iso: string): string {
   return iso.slice(0, 10).split('-').reverse().join('/');
 }
+
+/** Dia local de uma data (AAAA-MM-DD) ou de data e hora ISO. */
+export function dataDe(iso: string): string {
+  return dataBr(iso.includes('T') ? hojeIso(new Date(iso)) : iso);
+}
+
+export const AVISO_IOS =
+  'No iPhone sem o app instalado, o Safari pode apagar os dados após 7 dias sem uso. ' +
+  'Adicione o app à Tela de Início ou exporte os orçamentos em Configurações.';
 
 export function descreverOrigem(origem: Origem | null): string {
   if (!origem) return 'Sem preço';
@@ -97,6 +120,54 @@ export function navegar(caminho: string): void {
 /** Troca o endereço sem remontar a tela. */
 export function trocarEndereco(caminho: string): void {
   window.history.replaceState(null, '', `#${caminho}`);
+}
+
+// --- Anúncios e foco (leitor de tela e teclado) -------------------------------------------
+
+let ouvinte: ((texto: string) => void) | null = null;
+
+/** Diz o que aconteceu a quem usa leitor de tela. */
+export function anunciar(texto: string): void {
+  ouvinte?.(texto);
+}
+
+export function ouvirAnuncios(novo: (texto: string) => void): () => void {
+  ouvinte = novo;
+  return () => {
+    ouvinte = null;
+  };
+}
+
+/** Depois de a tela se atualizar, leva o foco ao elemento ou ao primeiro campo dentro dele. */
+export function focar(idElemento: string): void {
+  setTimeout(() => {
+    const alvo = document.getElementById(idElemento);
+    const focavel = alvo?.matches('input, select, textarea, button, [tabindex]')
+      ? alvo
+      : alvo?.querySelector<HTMLElement>('input, select, textarea, button');
+    focavel?.focus();
+  }, 0);
+}
+
+// --- Pedido à IA em andamento -------------------------------------------------------------
+
+let pedidoIa = false;
+const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
+
+export function marcarPedidoIa(ativo: boolean): void {
+  pedidoIa = ativo;
+  if (ativo) window.addEventListener('beforeunload', segurarSaida);
+  else window.removeEventListener('beforeunload', segurarSaida);
+}
+
+/** Antes de sair da tela ou recarregar: confirma se há pedido à IA pela metade. */
+export function podeInterromperIa(): boolean {
+  if (!pedidoIa) return true;
+  const sair = window.confirm(
+    'Há um pedido à IA em andamento. Se sair agora, a resposta é perdida e o provedor pode cobrar mesmo assim. Sair?',
+  );
+  if (sair) marcarPedidoIa(false);
+  return sair;
 }
 
 function assinarRede(avisar: () => void): () => void {

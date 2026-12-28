@@ -1,29 +1,40 @@
 import { useEffect, useState } from 'react';
 import { REFERENCIA } from './padroes';
 import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
-import { useOnline } from './telas/comum';
+import { ouvirAnuncios, podeInterromperIa, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
 import { Lista } from './telas/Lista';
 import { TelaOrcamento } from './telas/Orcamento';
 
 function Tela() {
   // Lido só no `hashchange`: trocar o endereço ao salvar não remonta a tela.
-  const [endereco, setEndereco] = useState(() => window.location.hash);
+  const [rota, setRota] = useState(() => ({ endereco: window.location.hash, vez: 0 }));
   useEffect(() => {
-    const ler = () => {
-      setEndereco(window.location.hash);
+    const ler = (evento: HashChangeEvent) => {
+      if (!podeInterromperIa()) {
+        window.history.replaceState(null, '', evento.oldURL);
+        return;
+      }
+      setRota(({ vez }) => ({ endereco: window.location.hash, vez: vez + 1 }));
       window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', ler);
     return () => window.removeEventListener('hashchange', ler);
   }, []);
-  if (endereco === '#/config') return <TelaConfig />;
+
+  // Ao trocar de tela, o foco vai para o título.
+  useEffect(() => {
+    if (rota.vez > 0) document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+  }, [rota.vez]);
+
+  const { endereco, vez } = rota;
+  if (endereco === '#/config') return <TelaConfig key={vez} />;
   const achado = /^#\/orcamento\/([^/]+)$/.exec(endereco);
   if (achado?.[1]) {
     const id = achado[1] === 'novo' ? null : achado[1];
-    return <TelaOrcamento key={achado[1]} id={id} />;
+    return <TelaOrcamento key={vez} id={id} />;
   }
-  return <Lista />;
+  return <Lista key={vez} />;
 }
 
 /** Mantém o campo em foco acima da barra fixa, inclusive quando o teclado abre. */
@@ -70,8 +81,10 @@ function Instalar() {
 export function App() {
   const online = useOnline();
   const [atualizar, setAtualizar] = useState<(() => void) | null>(null);
+  const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
   useEffect(() => registrarPwa((f) => setAtualizar(() => f)), []);
+  useEffect(() => ouvirAnuncios(setAnuncio), []);
 
   return (
     <>
@@ -87,7 +100,9 @@ export function App() {
         {atualizar ? (
           <div className="faixa" role="status">
             <p>Há uma versão nova. O rascunho é mantido.</p>
-            <button type="button" onClick={atualizar}>Atualizar agora</button>
+            <button type="button" onClick={() => (podeInterromperIa() ? atualizar() : undefined)}>
+              Atualizar agora
+            </button>
           </div>
         ) : null}
         {!online ? (
@@ -98,6 +113,7 @@ export function App() {
         ) : null}
         <Instalar />
         <Tela />
+        <div className="so-leitor" aria-live="polite">{anuncio}</div>
       </main>
 
       <footer>

@@ -2,7 +2,15 @@
 import { useId, useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import type { Preco } from '../tipos';
-import { descreverOrigem, dominio, hojeIso, lerNumero, linkSeguro, semFonte } from './comum';
+import {
+  descreverOrigem,
+  dominio,
+  hojeIso,
+  lerNumero,
+  linkSeguro,
+  paraCampo,
+  semFonte,
+} from './comum';
 
 type AtributosTexto = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'id'>;
 
@@ -61,13 +69,9 @@ export function CampoEscolha({
   );
 }
 
-const paraEntrada = (valor: number | null, casas: number) =>
-  valor === null
-    ? ''
-    : valor.toLocaleString('pt-BR', { maximumFractionDigits: casas, useGrouping: false });
-
 /**
- * Número com vírgula e teclado decimal. Vazio ou inválido vira `null`.
+ * Número com vírgula e teclado decimal. Vazio ou não entendido vira `null`; ao sair do
+ * campo o valor é reescrito como foi entendido.
  * Com `zeroVazio`, o zero recebido aparece como campo em branco.
  */
 export function CampoNumero({
@@ -76,6 +80,7 @@ export function CampoNumero({
   aoMudar,
   casas = 4,
   zeroVazio = false,
+  reais = false,
   descricao,
 }: {
   rotulo: string;
@@ -83,20 +88,27 @@ export function CampoNumero({
   aoMudar: (valor: number | null) => void;
   casas?: number;
   zeroVazio?: boolean;
+  reais?: boolean;
   descricao?: ReactNode;
 }) {
   const id = useId();
   // Número salvo sem valor volta como NaN: aparece em branco.
   const normal = (v: number | null) =>
     v === null || Number.isNaN(v) || (zeroVazio && v === 0) ? null : v;
-  const [texto, setTexto] = useState(() => paraEntrada(normal(valor), casas));
+  const escrever = (v: number | null) => {
+    const n = normal(v);
+    return n === null ? '' : paraCampo(n, casas, reais);
+  };
+  const [texto, setTexto] = useState(() => escrever(valor));
   const [anterior, setAnterior] = useState(valor);
 
   // O valor mudou por fora (preço de referência, IA): atualiza o texto.
   if (!Object.is(valor, anterior)) {
     setAnterior(valor);
-    if (normal(lerNumero(texto)) !== normal(valor)) setTexto(paraEntrada(normal(valor), casas));
+    if (normal(lerNumero(texto)) !== normal(valor)) setTexto(escrever(valor));
   }
+  const recusado = texto.trim() !== '' && lerNumero(texto) === null;
+  const notas = [recusado ? `${id}-erro` : '', descricao ? `${id}-nota` : ''].join(' ').trim();
 
   return (
     <div className="campo">
@@ -107,13 +119,21 @@ export function CampoNumero({
         inputMode="decimal"
         autoComplete="off"
         value={texto}
-        aria-invalid={texto.trim() !== '' && lerNumero(texto) === null}
-        aria-describedby={descricao ? `${id}-nota` : undefined}
+        aria-invalid={recusado}
+        aria-describedby={notas || undefined}
+        onBlur={() => {
+          if (!recusado) setTexto(escrever(valor));
+        }}
         onChange={(e) => {
           setTexto(e.target.value);
           aoMudar(lerNumero(e.target.value));
         }}
       />
+      {recusado ? (
+        <p className="alerta" id={`${id}-erro`}>
+          Número não entendido. Escreva como 1.500,50.
+        </p>
+      ) : null}
       {descricao ? (
         <p className="nota" id={`${id}-nota`}>
           {descricao}
@@ -142,12 +162,13 @@ export function CampoPreco({
       rotulo={rotulo}
       valor={preco.centavos === null ? null : preco.centavos / 100}
       casas={2}
-      aoMudar={(reais) =>
+      reais
+      aoMudar={(valor) =>
         aoMudar(
-          reais === null
+          valor === null
             ? { centavos: null, origem: null }
             : {
-                centavos: Math.round(reais * 100),
+                centavos: Math.round(valor * 100),
                 origem: { tipo: 'digitado', data: hojeIso() },
               },
         )

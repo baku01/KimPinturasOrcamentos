@@ -1,76 +1,91 @@
 import { useState } from 'react';
 import {
+  apagarRascunho,
   excluir,
-  gravarRascunho,
   itensIgnorados,
-  lerRascunho,
+  lerConfig,
   listar,
+  listarRascunhos,
   obter,
 } from '../armazenamento';
 import { calcular } from '../calculo';
+import { novoOrcamento } from '../padroes';
+import { ehIosNaoInstalado } from '../pwa';
 import type { Orcamento } from '../tipos';
-import { dataBr, navegar, textoDoTotal } from './comum';
-
-/** Rascunho com alterações que se perderiam ao abrir outro orçamento. */
-function rascunhoPendente(): Orcamento | null {
-  const r = lerRascunho();
-  if (!r) return null;
-  const temConteudo =
-    r.ambientes.length > 0 || r.extras.length > 0 || r.regiao !== null || r.cliente.nome !== '';
-  return obter(r.id) || temConteudo ? r : null;
-}
+import { AVISO_IOS, anunciar, dataDe, focar, navegar, textoDoTotal } from './comum';
+import { rascunhoTemConteudo } from './orcamento/regras';
 
 const nomeDe = (o: Orcamento) => o.cliente.nome.trim() || 'Cliente sem nome';
 
+/** Rascunhos em aberto: os de orçamento salvo e os novos com algo preenchido. */
+function emAberto(): { o: Orcamento; salvo: boolean }[] {
+  const branco = novoOrcamento('', lerConfig().prestador);
+  return listarRascunhos()
+    .map((o) => ({ o, salvo: obter(o.id) !== null }))
+    .filter(({ o, salvo }) => salvo || rascunhoTemConteudo(o, branco));
+}
+
 export function Lista() {
   const [lista, setLista] = useState(() => listar());
-  const [rascunho, setRascunho] = useState(rascunhoPendente);
+  const [rascunhos, setRascunhos] = useState(emAberto);
   const [ignorados] = useState(itensIgnorados);
 
-  /** Pede confirmação antes de perder alterações de outro orçamento. */
-  const trocar = (destino: string, id: string | null) => {
-    if (rascunho && rascunho.id !== id) {
-      const pergunta = `Há alterações não salvas no orçamento de ${nomeDe(rascunho)}. Descartar e continuar?`;
-      if (!window.confirm(pergunta)) return;
-    }
-    if (!rascunho || rascunho.id !== id) gravarRascunho(null);
-    navegar(destino);
+  const recarregar = (oQueHouve: string) => {
+    setLista(listar());
+    setRascunhos(emAberto());
+    anunciar(oQueHouve);
+    focar('titulo-lista');
   };
 
   const apagar = (o: Orcamento) => {
     if (!window.confirm(`Excluir o orçamento de ${nomeDe(o)}? Não dá para desfazer.`)) return;
     excluir(o.id);
-    if (rascunho?.id === o.id) {
-      gravarRascunho(null);
-      setRascunho(null);
-    }
-    setLista(listar());
+    apagarRascunho(o.id);
+    recarregar(`Orçamento de ${nomeDe(o)} excluído.`);
+  };
+
+  const descartar = (o: Orcamento) => {
+    if (!window.confirm(`Descartar o rascunho de ${nomeDe(o)}? Não dá para desfazer.`)) return;
+    apagarRascunho(o.id);
+    recarregar(`Rascunho de ${nomeDe(o)} descartado.`);
   };
 
   return (
     <>
-      <h1>Orçamentos</h1>
-      <button type="button" className="principal largo" onClick={() => trocar('/orcamento/novo', null)}>
+      <h1 id="titulo-lista" tabIndex={-1}>Orçamentos</h1>
+      <button type="button" className="principal largo" onClick={() => navegar('/orcamento/novo')}>
         Novo orçamento
       </button>
 
-      {rascunho ? (
-        <div className="aviso">
-          <p>Há alterações não salvas no orçamento de {nomeDe(rascunho)}.</p>
-          <button
-            type="button"
-            onClick={() => navegar(obter(rascunho.id) ? `/orcamento/${rascunho.id}` : '/orcamento/novo')}
-          >
-            Continuar rascunho
-          </button>
-        </div>
-      ) : null}
+      {ehIosNaoInstalado() ? <p className="aviso">{AVISO_IOS}</p> : null}
 
       {ignorados > 0 ? (
         <p className="aviso" role="alert">
           {ignorados} orçamento(s) com dados danificados não puderam ser abertos. Eles continuam
           guardados no aparelho.
         </p>
+      ) : null}
+
+      {rascunhos.length > 0 ? (
+        <section aria-labelledby="titulo-rascunhos">
+          <h2 id="titulo-rascunhos">Rascunhos não salvos</h2>
+          <ul className="orcamentos">
+            {rascunhos.map(({ o, salvo }) => (
+              <li key={o.id} className="cartao">
+                <h3>{nomeDe(o)}</h3>
+                <p>{salvo ? 'Alterações não salvas em um orçamento salvo.' : 'Orçamento ainda não salvo.'}</p>
+                <div className="acoes">
+                  <button type="button" aria-label={`Retomar rascunho de ${nomeDe(o)}`} onClick={() => navegar(`/orcamento/${o.id}`)}>
+                    Retomar
+                  </button>
+                  <button type="button" className="perigo" aria-label={`Descartar rascunho de ${nomeDe(o)}`} onClick={() => descartar(o)}>
+                    Descartar
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       {lista.length === 0 ? <p>Nenhum orçamento salvo ainda.</p> : null}
@@ -82,7 +97,7 @@ export function Lista() {
               <h2>{nomeDe(o)}</h2>
               <p>
                 {o.regiao ? `${o.regiao.cidade} - ${o.regiao.uf}, ` : ''}
-                atualizado em {dataBr(o.atualizadoEm)}
+                atualizado em {dataDe(o.atualizadoEm)}
               </p>
               <p>
                 <strong>
@@ -90,7 +105,7 @@ export function Lista() {
                 </strong>
               </p>
               <div className="acoes">
-                <button type="button" aria-label={`Abrir orçamento de ${nomeDe(o)}`} onClick={() => trocar(`/orcamento/${o.id}`, o.id)}>
+                <button type="button" aria-label={`Abrir orçamento de ${nomeDe(o)}`} onClick={() => navegar(`/orcamento/${o.id}`)}>
                   Abrir
                 </button>
                 <button type="button" className="perigo" aria-label={`Excluir orçamento de ${nomeDe(o)}`} onClick={() => apagar(o)}>

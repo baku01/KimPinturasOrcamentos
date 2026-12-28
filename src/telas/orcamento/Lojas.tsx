@@ -2,17 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import { buscarLojas, linkBuscaPreco } from '../../lojas';
 import type { Loja, Orcamento } from '../../tipos';
 import { CampoEscolha } from '../campos';
-import { dominio, mensagemDeErro, numero, useOnline } from '../comum';
+import { dominio, focar, mensagemDeErro, numero, useOnline } from '../comum';
+import type { OrigemDaPosicao } from './ClienteRegiao';
 
 const RAIOS_KM = [5, 10, 20];
+
+const DE_ONDE = {
+  gps: 'a partir da sua localização',
+  cidade: 'a partir do centro da cidade',
+  cep: 'a partir do CEP; se o CEP não tiver posição, do centro da cidade',
+  desconhecida: 'a partir do GPS ou do CEP; sem eles, do centro da cidade',
+};
 
 export function Lojas({
   o,
   lojas,
+  origem,
   aoAchar,
 }: {
   o: Orcamento;
   lojas: Loja[] | null;
+  origem: OrigemDaPosicao | null;
   aoAchar: (lojas: Loja[]) => void;
 }) {
   const online = useOnline();
@@ -56,7 +66,7 @@ export function Lojas({
 
   return (
     <section className="bloco" aria-labelledby="titulo-lojas">
-      <h2 id="titulo-lojas">Lojas próximas</h2>
+      <h2 id="titulo-lojas" tabIndex={-1}>Lojas próximas</h2>
       {!online ? (
         <p className="aviso">Sem internet: a busca de lojas precisa de conexão.</p>
       ) : !coords ? (
@@ -70,7 +80,15 @@ export function Lojas({
           ))}
         </CampoEscolha>
         {buscando ? (
-          <button type="button" onClick={() => pedido.current?.abort()}>Cancelar busca</button>
+          <button
+            type="button"
+            onClick={() => {
+              pedido.current?.abort();
+              focar('titulo-lojas');
+            }}
+          >
+            Cancelar busca
+          </button>
         ) : (
           <button type="button" onClick={() => void buscar()} disabled={!online || !coords}>
             Buscar lojas
@@ -88,7 +106,7 @@ export function Lojas({
               ))}
             </CampoEscolha>
           ) : null}
-          <p className="nota">Distâncias em linha reta.</p>
+          <p className="nota">Distâncias em linha reta, {DE_ONDE[origem ?? 'desconhecida']}.</p>
           <ul className="lojas">
             {lojas.slice(0, limite).map((loja) => {
               const nome = loja.nome ?? 'Loja sem nome no mapa';

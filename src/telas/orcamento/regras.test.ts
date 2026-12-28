@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import { calcular } from '../../calculo';
+import { PRESETS, aplicarRegiao, novoOrcamento } from '../../padroes';
+import type { Ambiente, Orcamento, Preco } from '../../tipos';
+import {
+  TODOS,
+  aplicarPlano,
+  definirEmbalagem,
+  gruposPendentes,
+  mensagemDoPlano,
+  nomeNovoAmbiente,
+  pareceLataNoCampoPorUnidade,
+  planejarServicos,
+  precisaEscolherSuperficie,
+  precosPerdidos,
+  rascunhoTemConteudo,
+  referenciaPorUnidade,
+  removerAmbiente,
+  trocarMedida,
+} from './regras';
+
+// Ambientes, medidas e preços digitados são fictícios.
+const comodo: Ambiente = {
+  id: 'sala',
+  nome: 'Sala',
+  medidas: { tipo: 'comodo', comprimentoM: 4, larguraM: 3, peDireitoM: 2.5 },
+  vaos: [],
+};
+const fachada: Ambiente = {
+  id: 'fachada',
+  nome: 'Fachada',
+  medidas: { tipo: 'area', areaM2: 40 },
+  vaos: [],
+};
+
+const com = (...ambientes: Ambiente[]): Orcamento => ({
+  ...novoOrcamento('2000-01-01'),
+  ambientes,
+});
+
+const incluir = (o: Orcamento, alvo: string, ids: string[], onde: 'paredes' | 'teto' = 'paredes') =>
+  aplicarPlano(o, planejarServicos(o, alvo, ids, onde).itens);
+
+const lugares = (o: Orcamento) =>
+  o.servicos.map((s) => `${s.catalogoId}@${s.ambienteId}:${s.superficie}`);
+
+const preset = (id: string) => PRESETS.find((p) => p.id === id)?.servicos ?? [];
+
+const digitado: Preco = { centavos: 12345, origem: { tipo: 'digitado', data: '2000-01-01' } };
+
+describe('trocar o jeito de medir', () => {
+  it('cômodo, área, cômodo não move nem funde superfícies', () => {
+    let o = incluir(com(comodo), 'sala', ['pintura-parede-interna']);
+    o = incluir(o, 'sala', ['pintura-teto']);
+    expect(o.servicos).toHaveLength(2);
+
+    const emArea = trocarMedida(o, 'sala', 'area');
+    expect(emArea.servicos).toEqual([]);
+    expect(emArea.insumos).toEqual([]);
+    expect(emArea.ambientes[0]?.medidas).toEqual({ tipo: 'area', areaM2: 0 });
+
+    const deVolta = trocarMedida(emArea, 'sala', 'comodo');
+    expect(deVolta.servicos).toEqual([]);
+    expect(deVolta.ambientes[0]?.medidas.tipo).toBe('comodo');
+  });
+
+  it('não toca nos serviços de outro ambiente', () => {
+    let o = incluir(com(comodo, fachada), 'sala', ['pintura-parede-interna']);
+    o = incluir(o, 'fachada', ['pintura-parede-externa']);
+    expect(lugares(trocarMedida(o, 'sala', 'area'))).toEqual(['pintura-parede-externa@fachada:area']);
+  });
+});
+
+describe('planejarServicos', () => {
+  it('conjunto interno em todos os ambientes entra só no cômodo', () => {
+    const o = com(comodo, fachada);
+    const plano = planejarServicos(o, TODOS, preset('parede-nova-interna'), 'paredes');
+    expect(plano.itens.map((i) => i.ambienteId)).toEqual(['sala', 'sala', 'sala']);
+    expect(plano.confirmar).toEqual([]);
+    expect(plano.ignorados).toHaveLength(3);
+    expect(mensagemDoPlano(plano)).toMatch(/Adicionado: .*Sala \(paredes\).*Ignorado: .*Fachada/);
+  });
+
+  it('conjunto externo em todos os ambientes entra só na fachada', () => {
+    const plano = planejarServicos(com(comodo, fachada), TODOS, preset('parede-nova-externa'), 'paredes');
+    expect(plano.itens.map((i) => `${i.ambienteId}:${i.superficie}`)).toEqual([
+      'fachada:area',
+      'fachada:area',
+      'fachada:area',
+    ]);
+    expect(plano.ignorados.join()).toContain('área externa');
+  });
+
+  it('parede não vai no teto', () => {
+    const ids = preset('parede-nova-interna');
+    expect(precisaEscolherSuperficie(ids)).toBe(true);
+    const plano = planejarServicos(com(comodo), 'sala', ids, 'teto');
+    expect(plano.itens.map((i) => `${i.catalogoId}:${i.superficie}`)).toEqual([
+      'selador-interno:teto',
+      'massa-corrida:teto',
+    ]);
+    expect(plano.ignorados.join()).toContain('é de parede, não vai no teto');
+  });
+
+  it('serviço de um lugar só ignora a escolha que sobrou na tela', () => {
+    expect(precisaEscolherSuperficie(['pintura-teto'])).toBe(false);
+    expect(lugares(incluir(com(comodo), 'sala', ['pintura-teto'], 'paredes'))).toEqual([
+      'pintura-teto@sala:teto',
+    ]);
+    expect(lugares(incluir(com(comodo), 'sala', ['pintura-parede-interna'], 'teto'))).toEqual([
+      'pintura-parede-interna@sala:paredes',
+    ]);
+  });
+
+  it('pede confirmação para externo em cômodo, interno em área e segundo acabamento', () => {
+    const externo = planejarServicos(com(comodo), 'sala', ['pintura-parede-externa'], 'paredes');
+    expect(externo.confirmar).toHaveLength(1);
+    expect(externo.itens[0]?.superficie).toBe('paredes');
+
+    const interno = planejarServicos(com(fachada), 'fachada', ['pintura-parede-interna'], 'paredes');
+    expect(interno.confirmar).toHaveLength(1);
+
+    const pintada = incluir(com(comodo), 'sala', ['pintura-parede-interna']);
+    const segundo = planejarServicos(pintada, 'sala', ['textura-interna'], 'paredes');
+    expect(segundo.confirmar.join()).toContain('outro acabamento');
+  });
+
+  it('não põe teto nem peça de área onde não cabem, e não repete', () => {
+    expect(planejarServicos(com(fachada), 'fachada', ['pintura-teto'], 'teto').itens).toEqual([]);
+    expect(planejarServicos(com(comodo), 'sala', ['esmalte-metal'], 'paredes').itens).toEqual([]);
+
+    const pintada = incluir(com(comodo), 'sala', ['pintura-teto']);
+    const repetido = planejarServicos(pintada, 'sala', ['pintura-teto'], 'teto');
+    expect(mensagemDoPlano(repetido)).toContain('já está no orçamento');
+  });
+});
+
+describe('o que se perde ao remover', () => {
+  it('lista os preços informados pelo usuário', () => {
+    const o = incluir(com(comodo), 'sala', ['pintura-parede-interna']);
+    const comPreco: Orcamento = {
+      ...o,
+      insumos: o.insumos.map((i) => definirEmbalagem(i, 18, digitado)),
+      funcoes: o.funcoes.map((f) => ({ ...f, precoHora: digitado })),
+    };
+    const perdas = precosPerdidos(comPreco, removerAmbiente(comPreco, 'sala'));
+    expect(perdas.join()).toContain('18 L');
+    expect(perdas.join()).toContain('valor por hora');
+    expect(precosPerdidos(o, removerAmbiente(o, 'sala'))).toEqual([]);
+  });
+});
+
+describe('preço por unidade', () => {
+  it('desconfia de preço de lata no campo por litro', () => {
+    const o = aplicarRegiao(incluir(com(comodo), 'sala', ['pintura-parede-interna']), {
+      cidade: 'Cidade Fictícia',
+      uf: 'SP',
+      coords: null,
+    });
+    const insumo = o.insumos[0];
+    const referencia = referenciaPorUnidade(o, insumo?.id ?? '');
+    expect(referencia).toBeGreaterThan(0);
+    const preco = (centavos: number): Preco => ({ ...digitado, centavos });
+    expect(pareceLataNoCampoPorUnidade(preco((referencia ?? 0) * 4 + 1), referencia)).toBe(true);
+    expect(pareceLataNoCampoPorUnidade(preco((referencia ?? 0) * 4), referencia)).toBe(false);
+    expect(referenciaPorUnidade(com(comodo), 'qualquer')).toBeNull();
+  });
+
+  it('troca o preço do mesmo tamanho sem duplicar', () => {
+    const insumo = { id: 'i', nome: 'Tinta fictícia', unidade: 'L' as const, perdaPct: 0, embalagens: [] };
+    const duas = definirEmbalagem(definirEmbalagem(insumo, 18, digitado), 18, { ...digitado, centavos: 1 });
+    expect(duas.embalagens).toHaveLength(1);
+    expect(duas.embalagens[0]?.preco.centavos).toBe(1);
+  });
+});
+
+describe('resumo, nomes e rascunho', () => {
+  it('serviço sem medidas deixa materiais e mão de obra pendentes', () => {
+    const semMedidas: Ambiente = {
+      ...comodo,
+      id: 'quarto',
+      medidas: { tipo: 'comodo', comprimentoM: 0, larguraM: 0, peDireitoM: 0 },
+    };
+    let o = incluir(com(comodo, semMedidas), 'sala', ['pintura-parede-interna']);
+    o = incluir(o, 'quarto', ['pintura-parede-interna']);
+    expect(gruposPendentes(o, calcular(o))).toMatchObject({ materiais: true, maoDeObra: true });
+  });
+
+  it('não repete o nome padrão', () => {
+    expect(nomeNovoAmbiente([])).toBe('Ambiente 1');
+    expect(nomeNovoAmbiente([{ ...comodo, nome: 'Ambiente 2' }])).toBe('Ambiente 3');
+  });
+
+  it('qualquer campo preenchido protege o rascunho', () => {
+    const branco = novoOrcamento('2000-01-01');
+    const outro = novoOrcamento('2000-02-02');
+    expect(rascunhoTemConteudo(outro, branco)).toBe(false);
+    expect(rascunhoTemConteudo({ ...outro, observacoes: 'x' }, branco)).toBe(true);
+    expect(
+      rascunhoTemConteudo({ ...outro, cliente: { ...outro.cliente, contato: '1' } }, branco),
+    ).toBe(true);
+  });
+});

@@ -3,6 +3,7 @@ import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar } from '../../p
 import type { Orcamento, Resultado } from '../../tipos';
 import { CampoArea, CampoNumero, CampoTexto } from '../campos';
 import { dinheiro, hojeIso, irPara, mensagemDeErro, semFonte, textoDoTotal } from '../comum';
+import { gruposPendentes } from './regras';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
@@ -29,15 +30,11 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
   const prestador = (campo: keyof Orcamento['prestador']) => (valor: string) =>
     mudar((a) => ({ ...a, prestador: { ...a.prestador, [campo]: valor } }));
 
-  // Serviço sem área calculada não gera linha: o grupo também fica pendente.
-  const semArea = o.servicos.some((s) => !r.areas.some((a) => a.servicoId === s.id));
-  const grupo = (itens: { subtotal: number | null }[], soma: number, incompleto = false) =>
-    incompleto || itens.some((i) => i.subtotal === null) ? null : soma;
-
+  const pendente = gruposPendentes(o, r);
   const linhas: [string, number | null][] = [
-    ['Materiais', grupo(r.materiais, r.subtotalMateriais, semArea)],
-    ['Mão de obra', grupo(r.maoDeObra, r.subtotalMaoDeObra, semArea)],
-    ['Extras', grupo(r.extras, r.subtotalExtras)],
+    ['Materiais', pendente.materiais ? null : r.subtotalMateriais],
+    ['Mão de obra', pendente.maoDeObra ? null : r.subtotalMaoDeObra],
+    ['Extras', pendente.extras ? null : r.subtotalExtras],
     ['Custo direto', r.custoDireto],
     ['Despesas', r.despesas],
     ['Lucro', r.lucro],
@@ -129,20 +126,23 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
 
 // Gera primeiro e oferece Compartilhar depois: o compartilhamento exige um toque recente.
 function Pdf({ o, bloqueado }: { o: Orcamento; bloqueado: boolean }) {
-  const [pronto, setPronto] = useState<{ arquivo: File; de: Orcamento } | null>(null);
+  const [pronto, setPronto] = useState<{ arquivo: File; de: string } | null>(null);
   const [gerando, setGerando] = useState(false);
-  const [aviso, setAviso] = useState('');
-  // Depois de qualquer edição o arquivo gerado deixa de valer.
-  const arquivo = pronto?.de === o && !bloqueado ? pronto.arquivo : null;
+  const [aviso, setAviso] = useState({ texto: '', de: '' });
+  // Depois de qualquer edição o arquivo gerado deixa de valer; salvar não é edição.
+  const conteudo = JSON.stringify({ ...o, atualizadoEm: '' });
+  const arquivo = pronto?.de === conteudo && !bloqueado ? pronto.arquivo : null;
+  const avisar = (texto: string) => setAviso({ texto, de: conteudo });
 
   const gerar = async () => {
     setGerando(true);
-    setAviso('');
+    avisar('');
     try {
-      setPronto({ arquivo: await gerarPdf(o, hojeIso()), de: o });
-      setAviso('PDF pronto.');
+      setPronto({ arquivo: await gerarPdf(o, hojeIso()), de: conteudo });
+      avisar('PDF pronto.');
     } catch (erro) {
-      setAviso(mensagemDeErro(erro, 'Não foi possível gerar o PDF.'));
+      // As mensagens de pdf.ts já vêm em português.
+      avisar(mensagemDeErro(erro, 'Não foi possível gerar o PDF.'));
     } finally {
       setGerando(false);
     }
@@ -162,7 +162,7 @@ function Pdf({ o, bloqueado }: { o: Orcamento; bloqueado: boolean }) {
               type="button"
               onClick={() =>
                 void compartilhar(arquivo).catch(() =>
-                  setAviso('Não foi possível compartilhar. Use Baixar PDF.'),
+                  avisar('Não foi possível compartilhar. Use Baixar PDF.'),
                 )
               }
             >
@@ -172,7 +172,7 @@ function Pdf({ o, bloqueado }: { o: Orcamento; bloqueado: boolean }) {
           <button type="button" onClick={() => baixarArquivo(arquivo)}>Baixar PDF</button>
         </div>
       ) : null}
-      <p role="status" className="nota">{arquivo || !pronto ? aviso : ''}</p>
+      <p role="status" className="nota">{aviso.de === conteudo ? aviso.texto : ''}</p>
     </div>
   );
 }

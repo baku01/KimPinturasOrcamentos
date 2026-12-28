@@ -1,68 +1,77 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { CATALOGO, PRESETS, adicionarServico, removerServico } from '../../padroes';
-import type { Orcamento, Resultado, Servico, Superficie } from '../../tipos';
+import { CATALOGO, PRESETS, removerServico } from '../../padroes';
+import type { Orcamento, Resultado, Servico } from '../../tipos';
 import { CampoEscolha, CampoNumero, CampoPreco } from '../campos';
-import { NOME_SUPERFICIE, numero } from '../comum';
+import { NOME_SUPERFICIE, anunciar, focar, numero } from '../comum';
+import {
+  TODOS,
+  aplicarPlano,
+  mensagemDoPlano,
+  planejarServicos,
+  precisaEscolherSuperficie,
+  precosPerdidos,
+} from './regras';
+import type { Onde } from './regras';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
-const TODOS = 'todos';
-
 export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
-  const [onde, setOnde] = useState(TODOS);
+  const [ambienteEscolhido, setAmbiente] = useState('');
   const [escolha, setEscolha] = useState('');
-  const [superficie, setSuperficie] = useState<'paredes' | 'teto'>('paredes');
+  const [superficie, setSuperficie] = useState<Onde>('paredes');
   const [aviso, setAviso] = useState('');
 
-  // O ambiente escolhido pode ter sido removido.
-  const alvo = o.ambientes.some((a) => a.id === onde) ? onde : TODOS;
-  const alvos = o.ambientes.filter((a) => alvo === TODOS || a.id === alvo);
-  const temComodo = alvos.some((a) => a.medidas.tipo === 'comodo');
+  // Com um ambiente só, ele já vem escolhido; com mais, nada vem marcado.
+  const unico = o.ambientes.length === 1 ? o.ambientes[0]?.id : undefined;
+  const existe =
+    ambienteEscolhido === TODOS || o.ambientes.some((a) => a.id === ambienteEscolhido);
+  const alvo = unico ?? (existe ? ambienteEscolhido : '');
+
+  const preset = PRESETS.find((p) => `preset:${p.id}` === escolha);
+  const ids = preset ? preset.servicos : CATALOGO.filter((c) => c.id === escolha).map((c) => c.id);
+  const temComodo = o.ambientes.some(
+    (a) => (alvo === TODOS || a.id === alvo) && a.medidas.tipo === 'comodo',
+  );
+  const perguntarOnde = temComodo && precisaEscolherSuperficie(ids);
 
   const adicionar = (e: FormEvent) => {
     e.preventDefault();
-    const preset = PRESETS.find((p) => `preset:${p.id}` === escolha);
-    const ids = preset ? preset.servicos : CATALOGO.filter((c) => c.id === escolha).map((c) => c.id);
-    if (ids.length === 0 || alvos.length === 0) {
-      setAviso('Escolha um serviço e tenha pelo menos um ambiente.');
+    if (!alvo || ids.length === 0) {
+      setAviso('Escolha o ambiente e o serviço.');
       return;
     }
-    mudar((atual) => {
-      let novo = atual;
-      for (const ambiente of alvos) {
-        for (const catalogoId of ids) {
-          const local: Superficie =
-            ambiente.medidas.tipo === 'area'
-              ? 'area'
-              : catalogoId === 'pintura-teto'
-                ? 'teto'
-                : superficie;
-          const repetido = novo.servicos.some(
-            (s) =>
-              s.catalogoId === catalogoId &&
-              s.ambienteId === ambiente.id &&
-              s.superficie === local,
-          );
-          if (!repetido) novo = adicionarServico(novo, catalogoId, ambiente.id, local);
-        }
+    const plano = planejarServicos(o, alvo, ids, superficie);
+    if (plano.confirmar.length > 0) {
+      const pergunta = `Confirme antes de adicionar:\n\n- ${plano.confirmar.join('\n- ')}\n\nAdicionar mesmo assim?`;
+      if (!window.confirm(pergunta)) {
+        setAviso('Nada foi adicionado.');
+        return;
       }
-      return novo;
-    });
-    setAviso('Serviço adicionado.');
-    setEscolha('');
+    }
+    if (plano.itens.length > 0) {
+      mudar((atual) => aplicarPlano(atual, plano.itens));
+      setEscolha('');
+      setAmbiente('');
+    }
+    setAviso(mensagemDoPlano(plano));
   };
 
   return (
     <section id="sec-servicos" className="bloco" tabIndex={-1} aria-labelledby="titulo-servicos">
-      <h2 id="titulo-servicos">Serviços</h2>
+      <h2 id="titulo-servicos" tabIndex={-1}>Serviços</h2>
 
       {o.ambientes.length === 0 ? (
         <p>Adicione um ambiente antes de escolher os serviços.</p>
       ) : (
         <form className="cartao" onSubmit={adicionar} aria-label="Adicionar serviço">
-          <CampoEscolha rotulo="Ambiente" valor={alvo} aoMudar={setOnde}>
-            <option value={TODOS}>Todos os ambientes</option>
+          <CampoEscolha rotulo="Ambiente" valor={alvo} aoMudar={setAmbiente}>
+            {unico === undefined ? (
+              <>
+                <option value="">Escolha</option>
+                <option value={TODOS}>Todos os ambientes</option>
+              </>
+            ) : null}
             {o.ambientes.map((a) => (
               <option key={a.id} value={a.id}>{a.nome || 'Ambiente sem nome'}</option>
             ))}
@@ -82,8 +91,8 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
               </optgroup>
             ))}
           </CampoEscolha>
-          {temComodo ? (
-            <CampoEscolha rotulo="Onde no cômodo" valor={superficie} aoMudar={(v) => setSuperficie(v as 'paredes' | 'teto')}>
+          {perguntarOnde ? (
+            <CampoEscolha rotulo="Onde no cômodo" valor={superficie} aoMudar={(v) => setSuperficie(v as Onde)}>
               <option value="paredes">Paredes</option>
               <option value="teto">Teto</option>
             </CampoEscolha>
@@ -96,6 +105,7 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
       {o.servicos.map((s) => (
         <CartaoServico
           key={s.id}
+          o={o}
           servico={s}
           ambiente={o.ambientes.find((a) => a.id === s.ambienteId)?.nome ?? 'ambiente removido'}
           area={r.areas.find((a) => a.servicoId === s.id)?.areaM2}
@@ -107,11 +117,13 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
 }
 
 function CartaoServico({
+  o,
   servico,
   ambiente,
   area,
   mudar,
 }: {
+  o: Orcamento;
   servico: Servico;
   ambiente: string;
   area: number | undefined;
@@ -123,6 +135,15 @@ function CartaoServico({
       servicos: o.servicos.map((s) => (s.id === servico.id ? { ...s, ...parte } : s)),
     }));
   const titulo = `${servico.nome}: ${ambiente}, ${NOME_SUPERFICIE[servico.superficie]}`;
+
+  const remover = () => {
+    const perdas = precosPerdidos(o, removerServico(o, servico.id));
+    const pergunta = `Remover "${titulo}"?\n\nVocê vai perder: ${perdas.join('; ')}.`;
+    if (perdas.length > 0 && !window.confirm(pergunta)) return;
+    mudar((atual) => removerServico(atual, servico.id));
+    anunciar(`Serviço removido: ${titulo}.`);
+    focar('titulo-servicos');
+  };
 
   return (
     <fieldset className="cartao" id={`item-${servico.id}`}>
@@ -152,7 +173,7 @@ function CartaoServico({
           <p className="nota">O seu preço por m² já deve incluir encargos e equipamentos de proteção.</p>
         </>
       ) : null}
-      <button type="button" className="discreto" onClick={() => mudar((o) => removerServico(o, servico.id))}>
+      <button type="button" className="discreto" onClick={remover}>
         Remover serviço
       </button>
     </fieldset>

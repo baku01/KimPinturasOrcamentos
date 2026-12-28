@@ -1,6 +1,13 @@
-import { removerServico } from '../../padroes';
-import type { Ambiente, Medidas, Orcamento, Servico, Vao } from '../../tipos';
+import type { Ambiente, Medidas, Orcamento, Vao } from '../../tipos';
 import { CampoNumero, CampoTexto } from '../campos';
+import { NOME_SUPERFICIE, anunciar, focar } from '../comum';
+import {
+  nomeNovoAmbiente,
+  precosPerdidos,
+  removerAmbiente,
+  temMedidas,
+  trocarMedida,
+} from './regras';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
@@ -12,7 +19,7 @@ export function Ambientes({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
         ...atual.ambientes,
         {
           id: crypto.randomUUID(),
-          nome: `Ambiente ${atual.ambientes.length + 1}`,
+          nome: nomeNovoAmbiente(atual.ambientes),
           medidas: { tipo: 'comodo', comprimentoM: 0, larguraM: 0, peDireitoM: 0 },
           vaos: [],
         },
@@ -21,12 +28,12 @@ export function Ambientes({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
 
   return (
     <section id="sec-ambientes" className="bloco" tabIndex={-1} aria-labelledby="titulo-ambientes">
-      <h2 id="titulo-ambientes">Ambientes</h2>
+      <h2 id="titulo-ambientes" tabIndex={-1}>Ambientes</h2>
       {o.ambientes.length === 0 ? (
         <p>Adicione cada cômodo, fachada ou peça que vai ser pintada.</p>
       ) : null}
       {o.ambientes.map((ambiente) => (
-        <CartaoAmbiente key={ambiente.id} ambiente={ambiente} mudar={mudar} />
+        <CartaoAmbiente key={ambiente.id} o={o} ambiente={ambiente} mudar={mudar} />
       ))}
       <button type="button" className="largo" onClick={adicionar}>
         Adicionar ambiente
@@ -35,7 +42,15 @@ export function Ambientes({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
   );
 }
 
-function CartaoAmbiente({ ambiente, mudar }: { ambiente: Ambiente; mudar: Mudar }) {
+function CartaoAmbiente({
+  o,
+  ambiente,
+  mudar,
+}: {
+  o: Orcamento;
+  ambiente: Ambiente;
+  mudar: Mudar;
+}) {
   const { id, medidas } = ambiente;
 
   const alterar = (f: (a: Ambiente) => Ambiente) =>
@@ -52,40 +67,43 @@ function CartaoAmbiente({ ambiente, mudar }: { ambiente: Ambiente; mudar: Mudar 
       vaos: a.vaos.map((v) => (v.id === vaoId ? { ...v, ...parte } : v)),
     }));
 
-  // Trocar o jeito de medir também ajusta onde os serviços são aplicados.
-  const trocarTipo = (tipo: Medidas['tipo']) =>
-    mudar((o) => ({
-      ...o,
-      ambientes: o.ambientes.map((a): Ambiente =>
-        a.id !== id
-          ? a
-          : {
-              ...a,
-              medidas:
-                tipo === 'area'
-                  ? { tipo, areaM2: 0 }
-                  : { tipo, comprimentoM: 0, larguraM: 0, peDireitoM: 0 },
-            },
-      ),
-      servicos: o.servicos.map((s): Servico => {
-        if (s.ambienteId !== id) return s;
-        if (tipo === 'area') return { ...s, superficie: 'area' };
-        return { ...s, superficie: s.superficie === 'area' ? 'paredes' : s.superficie };
-      }),
-    }));
+  const avisoDePerdas = (depois: Orcamento) => {
+    const perdas = precosPerdidos(o, depois);
+    return perdas.length > 0 ? `\n\nVocê vai perder: ${perdas.join('; ')}.` : '';
+  };
+
+  const servicos = o.servicos
+    .filter((s) => s.ambienteId === id)
+    .map((s) => `${s.nome} (${NOME_SUPERFICIE[s.superficie]})`);
+
+  // Só troca sem perguntar quando não há nada a perder.
+  const trocarTipo = (tipo: Medidas['tipo']) => {
+    const perde = [
+      servicos.length > 0 ? `Serão removidos os serviços: ${servicos.join('; ')}.` : '',
+      temMedidas(ambiente) ? 'As medidas digitadas serão apagadas.' : '',
+    ].filter(Boolean);
+    if (perde.length > 0) {
+      const aviso = avisoDePerdas(trocarMedida(o, id, tipo));
+      const pergunta = `Trocar o jeito de medir "${ambiente.nome}"?\n\n${perde.join('\n')}${aviso}`;
+      if (!window.confirm(pergunta)) return;
+    }
+    mudar((atual) => trocarMedida(atual, id, tipo));
+    if (perde.length > 0) {
+      anunciar(`Jeito de medir "${ambiente.nome}" trocado. Informe as medidas.`);
+      focar(`item-${id}`);
+    }
+  };
 
   const remover = () => {
-    if (!window.confirm(`Remover "${ambiente.nome}" e os serviços dele?`)) return;
-    mudar((o) => {
-      const semServicos = o.servicos
-        .filter((s) => s.ambienteId === id)
-        .reduce((parcial, s) => removerServico(parcial, s.id), o);
-      return { ...semServicos, ambientes: semServicos.ambientes.filter((a) => a.id !== id) };
-    });
+    const aviso = avisoDePerdas(removerAmbiente(o, id));
+    if (!window.confirm(`Remover "${ambiente.nome}" e os serviços dele?${aviso}`)) return;
+    mudar((atual) => removerAmbiente(atual, id));
+    anunciar(`"${ambiente.nome}" removido.`);
+    focar('titulo-ambientes');
   };
 
   return (
-    <fieldset className="cartao" id={`item-${id}`}>
+    <fieldset className="cartao" id={`item-${id}`} tabIndex={-1}>
       <legend>{ambiente.nome || 'Ambiente sem nome'}</legend>
       <CampoTexto
         rotulo="Nome do ambiente"
@@ -125,7 +143,11 @@ function CartaoAmbiente({ ambiente, mudar }: { ambiente: Ambiente; mudar: Mudar 
           <button
             type="button"
             className="discreto"
-            onClick={() => alterar((a) => ({ ...a, vaos: a.vaos.filter((x) => x.id !== v.id) }))}
+            onClick={() => {
+              alterar((a) => ({ ...a, vaos: a.vaos.filter((x) => x.id !== v.id) }));
+              anunciar(`Vão ${i + 1} removido.`);
+              focar(`item-${id}`);
+            }}
           >
             Remover vão {i + 1}
           </button>

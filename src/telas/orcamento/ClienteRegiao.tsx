@@ -9,16 +9,21 @@ import {
   regiaoPorCidade,
   regiaoPorCoordenadas,
 } from '../../regiao';
-import type { Orcamento, Regiao } from '../../tipos';
+import type { Coordenadas, Orcamento, Regiao } from '../../tipos';
 import { CampoEscolha, CampoTexto } from '../campos';
 import { mensagemDeErro, useOnline } from '../comum';
+
+/** 'cep' pode ser o ponto do CEP ou, sem ele, o centro da cidade. */
+export type OrigemDaPosicao = 'gps' | 'cep' | 'cidade';
 
 export function ClienteRegiao({
   o,
   mudar,
+  aoLocalizar,
 }: {
   o: Orcamento;
   mudar: (f: (o: Orcamento) => Orcamento) => void;
+  aoLocalizar: (coords: Coordenadas | null, origem: OrigemDaPosicao) => void;
 }) {
   const online = useOnline();
   const [cep, setCep] = useState('');
@@ -30,8 +35,9 @@ export function ClienteRegiao({
 
   useEffect(() => () => pedido.current?.abort(), []);
 
-  const usar = (regiao: Regiao, nota = '') => {
+  const usar = (regiao: Regiao, origem: OrigemDaPosicao, nota = '') => {
     mudar((atual) => aplicarRegiao(atual, regiao));
+    aoLocalizar(regiao.coords, origem);
     setCidade(regiao.cidade);
     setUf(regiao.uf);
     setAviso(nota);
@@ -55,12 +61,12 @@ export function ClienteRegiao({
   const porGps = () =>
     buscar(async (sinal) => {
       const coords = await posicaoGps();
-      usar(await regiaoPorCoordenadas(coords, sinal));
+      usar(await regiaoPorCoordenadas(coords, sinal), 'gps');
     });
 
   const porCep = (e: FormEvent) => {
     e.preventDefault();
-    void buscar(async (sinal) => usar(await regiaoPorCep(cep, sinal)));
+    void buscar(async (sinal) => usar(await regiaoPorCep(cep, sinal), 'cep'));
   };
 
   // Sem rede ou sem resultado, a cidade e a UF digitadas bastam para os preços.
@@ -73,15 +79,15 @@ export function ClienteRegiao({
     }
     const semLojas = 'Região definida. Não localizamos a cidade no mapa, então a busca de lojas fica indisponível.';
     if (!online) {
-      usar(digitada, semLojas);
+      usar(digitada, 'cidade', semLojas);
       return;
     }
     void buscar(async (sinal) => {
       try {
-        usar(await regiaoPorCidade(digitada.cidade, digitada.uf, sinal));
+        usar(await regiaoPorCidade(digitada.cidade, digitada.uf, sinal), 'cidade');
       } catch (erro) {
         if (!(erro instanceof ErroRede)) throw erro;
-        usar(digitada, semLojas);
+        usar(digitada, 'cidade', semLojas);
       }
     });
   };

@@ -15,7 +15,7 @@ import { MODELOS } from '../ia';
 import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
 import { CampoEscolha, CampoTexto } from './campos';
-import { NOME_PROVEDOR, hojeIso, mensagemDeErro } from './comum';
+import { NOME_PROVEDOR, focar, hojeIso, mensagemDeErro } from './comum';
 
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 const NOME_CHAVE: Record<Provedor, string> = {
@@ -60,7 +60,7 @@ export function TelaConfig() {
     tentar(() => {
       guardarChave(provedor, chave, lembrar);
       setChave('');
-      return lembrar ? 'Chave guardada neste aparelho.' : 'Chave guardada só até fechar o navegador.';
+      return lembrar ? 'Chave guardada neste aparelho.' : 'Chave guardada até fechar esta aba.';
     });
   };
 
@@ -86,7 +86,7 @@ export function TelaConfig() {
 
   return (
     <>
-      <h1>Configurações</h1>
+      <h1 tabIndex={-1}>Configurações</h1>
       <p role="status" className={aviso ? 'aviso fixo' : 'nota'}>{aviso}</p>
 
       <section className="bloco" aria-labelledby="titulo-prestador">
@@ -100,7 +100,7 @@ export function TelaConfig() {
       </section>
 
       <section className="bloco" aria-labelledby="titulo-chave">
-        <h2 id="titulo-chave">IA (opcional)</h2>
+        <h2 id="titulo-chave" tabIndex={-1}>IA (opcional)</h2>
         <CampoEscolha
           rotulo="Provedor de IA"
           valor={provedor ?? ''}
@@ -133,10 +133,20 @@ export function TelaConfig() {
             </p>
             <form onSubmit={guardar} aria-label="Chave de API">
               <CampoTexto rotulo={NOME_CHAVE[provedor]} valor={chave} aoMudar={setChave} type="password" autoComplete="off" spellCheck={false} />
+              {provedor === 'anthropic' ? (
+                <p className="nota">
+                  Crie a chave ligada a um único workspace: chave da organização inteira não
+                  funciona neste aplicativo.
+                </p>
+              ) : null}
               <label className="marcar">
-                <input type="checkbox" checked={lembrar} onChange={(e) => setLembrar(e.target.checked)} />
+                <input type="checkbox" checked={lembrar} onChange={(e) => setLembrar(e.target.checked)} aria-describedby="nota-lembrar" />
                 Lembrar neste aparelho
               </label>
+              <p className="nota" id="nota-lembrar">
+                Outros sites publicados no mesmo endereço github.io conseguem ler a chave e os
+                orçamentos guardados neste aparelho.
+              </p>
               <button type="submit" className="principal">Guardar chave</button>
             </form>
           </>
@@ -145,7 +155,7 @@ export function TelaConfig() {
         {PROVEDORES.filter((p) => lerChave(p) !== null).map((p) => (
           <div key={p} className="guardada">
             <p>
-              {NOME_CHAVE[p]}: guardada {chaveLembrada(p) ? 'neste aparelho' : 'só nesta sessão'}.
+              {NOME_CHAVE[p]}: guardada {chaveLembrada(p) ? 'neste aparelho' : 'até fechar esta aba'}.
             </p>
             <button
               type="button"
@@ -153,6 +163,7 @@ export function TelaConfig() {
               onClick={() =>
                 tentar(() => {
                   apagarChave(p);
+                  focar('titulo-chave');
                   return `${NOME_CHAVE[p]} apagada.`;
                 })
               }

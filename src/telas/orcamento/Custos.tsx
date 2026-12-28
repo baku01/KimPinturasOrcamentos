@@ -1,23 +1,44 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Extra, Insumo, LinhaMaterial, Orcamento, Percentuais, Resultado } from '../../tipos';
+import { EXTRAS_SUGERIDOS, novoExtra } from '../../padroes';
+import type { Extra, Insumo, LinhaMaterial, Orcamento, Percentuais, Preco, Resultado } from '../../tipos';
 import { CampoNumero, CampoPreco, CampoTexto } from '../campos';
-import { dinheiro, hojeIso, lerNumero, linkSeguro, numero, semFonte } from '../comum';
+import { anunciar, dinheiro, focar, hojeIso, linkSeguro, numero, semFonte } from '../comum';
+import { definirEmbalagem, pareceLataNoCampoPorUnidade, referenciaPorUnidade } from './regras';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
+
+const TAMANHOS_DE_LATA_L = [18, 3.6, 0.9];
+
+const EXPLICACOES: Record<string, string> = {
+  'andaime-fachada-aluguel':
+    'm² x mês: a área do andaime vezes os meses de aluguel. Exemplo: 60 m² por 2 meses são 120.',
+  'andaime-torre-aluguel':
+    'm de altura x mês: a altura da torre vezes os meses de aluguel. Exemplo: 4 m por 2 meses são 8.',
+};
+
+// A montagem é oferecida junto do aluguel, não como botão solto.
+const BOTOES_DE_EXTRA = EXTRAS_SUGERIDOS.filter((e) => !e.id.endsWith('-montagem'));
 
 export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
   const extra = (id: string, parte: Partial<Extra>) =>
     mudar((a) => ({ ...a, extras: a.extras.map((x) => (x.id === id ? { ...x, ...parte } : x)) }));
 
-  const novoExtra = (descricao: string) =>
-    mudar((a) => ({
-      ...a,
-      extras: [
-        ...a.extras,
-        { id: crypto.randomUUID(), descricao, quantidade: 1, preco: { centavos: null, origem: null } },
-      ],
-    }));
+  const incluir = (novo: Extra, campo: string) => {
+    mudar((a) => ({ ...a, extras: [...a.extras, novo] }));
+    anunciar('Extra incluído.');
+    focar(campo);
+  };
+
+  const incluirSugerido = (extraId: string) => {
+    const novo = novoExtra(extraId, o.regiao?.uf ?? null);
+    incluir(novo, `qtd-${novo.id}`);
+  };
+
+  const incluirOutro = () => {
+    const id = crypto.randomUUID();
+    incluir({ id, descricao: '', quantidade: 1, preco: { centavos: null, origem: null } }, `item-${id}`);
+  };
 
   const percentual = (campo: keyof Percentuais) => (valor: number | null) =>
     mudar((a) => ({ ...a, percentuais: { ...a.percentuais, [campo]: valor ?? Number.NaN } }));
@@ -33,6 +54,7 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
           key={insumo.id}
           insumo={insumo}
           linha={r.materiais.find((m) => m.insumoId === insumo.id)}
+          referencia={referenciaPorUnidade(o, insumo.id)}
           mudar={mudar}
         />
       ))}
@@ -73,24 +95,57 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
         </ul>
       )}
 
-      <h3>Extras</h3>
-      {o.extras.map((x, i) => (
-        <fieldset key={x.id} className="cartao" id={`item-${x.id}`}>
-          <legend>Extra {i + 1}</legend>
-          <CampoTexto rotulo="Descrição do extra" valor={x.descricao} aoMudar={(descricao) => extra(x.id, { descricao })} />
-          <div className="grade-curta">
-            <CampoNumero rotulo="Quantidade do extra" valor={x.quantidade} zeroVazio aoMudar={(v) => extra(x.id, { quantidade: v ?? 0 })} />
-            <CampoPreco rotulo="Preço unitário do extra (R$)" preco={x.preco} aoMudar={(preco) => extra(x.id, { preco })} />
-          </div>
-          <button type="button" className="discreto" onClick={() => mudar((a) => ({ ...a, extras: a.extras.filter((e) => e.id !== x.id) }))}>
-            Remover extra {i + 1}
-          </button>
-        </fieldset>
-      ))}
+      <h3 id="titulo-extras" tabIndex={-1}>Extras</h3>
+      {o.extras.map((x, i) => {
+        const montagemId = x.catalogoId?.replace(/-aluguel$/, '-montagem');
+        const ofereceMontagem =
+          montagemId !== x.catalogoId &&
+          EXTRAS_SUGERIDOS.some((e) => e.id === montagemId) &&
+          !o.extras.some((outro) => outro.catalogoId === montagemId);
+        return (
+          <fieldset key={x.id} className="cartao" id={`item-${x.id}`}>
+            <legend>Extra {i + 1}</legend>
+            <CampoTexto rotulo="Descrição do extra" valor={x.descricao} aoMudar={(descricao) => extra(x.id, { descricao })} />
+            <div className="grade-curta">
+              <div id={`qtd-${x.id}`}>
+                <CampoNumero
+                  rotulo={x.unidade ? `Quantidade do extra (${x.unidade})` : 'Quantidade do extra'}
+                  valor={x.quantidade}
+                  zeroVazio
+                  aoMudar={(v) => extra(x.id, { quantidade: v ?? 0 })}
+                  descricao={EXPLICACOES[x.catalogoId ?? '']}
+                />
+              </div>
+              <CampoPreco rotulo="Preço unitário do extra (R$)" preco={x.preco} aoMudar={(preco) => extra(x.id, { preco })} />
+            </div>
+            <div className="acoes">
+              {ofereceMontagem && montagemId ? (
+                <button type="button" onClick={() => incluirSugerido(montagemId)}>
+                  Adicionar montagem e desmontagem
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="discreto"
+                onClick={() => {
+                  mudar((a) => ({ ...a, extras: a.extras.filter((e) => e.id !== x.id) }));
+                  anunciar(`Extra ${i + 1} removido.`);
+                  focar('titulo-extras');
+                }}
+              >
+                Remover extra {i + 1}
+              </button>
+            </div>
+          </fieldset>
+        );
+      })}
       <div className="acoes">
-        <button type="button" onClick={() => novoExtra('Andaime')}>Adicionar andaime</button>
-        <button type="button" onClick={() => novoExtra('Deslocamento')}>Adicionar deslocamento</button>
-        <button type="button" onClick={() => novoExtra('')}>Adicionar outro extra</button>
+        {BOTOES_DE_EXTRA.map((e) => (
+          <button key={e.id} type="button" onClick={() => incluirSugerido(e.id)}>
+            Adicionar {e.nome.charAt(0).toLowerCase() + e.nome.slice(1)}
+          </button>
+        ))}
+        <button type="button" onClick={incluirOutro}>Adicionar outro extra</button>
       </div>
 
       <h3>Despesas, lucro e imposto</h3>
@@ -118,27 +173,40 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
 function CartaoInsumo({
   insumo,
   linha,
+  referencia,
   mudar,
 }: {
   insumo: Insumo;
   linha: LinhaMaterial | undefined;
+  referencia: number | null; // centavos por L, kg ou unidade
   mudar: Mudar;
 }) {
   const alterar = (f: (i: Insumo) => Insumo) =>
     mudar((o) => ({ ...o, insumos: o.insumos.map((i) => (i.id === insumo.id ? f(i) : i)) }));
   const recipiente = insumo.unidade === 'L' ? 'lata' : 'embalagem';
+  const unidade = insumo.unidade === 'un' ? 'unidade' : insumo.unidade;
+
+  // Só em unidades avulsas: mostra o total, sem "12 × 1 L".
+  let compra = '';
+  if (linha) {
+    const avulso = linha.embalagens.every((e) => e.tamanho === 1);
+    if (linha.embalagens.length === 0) {
+      compra = `Precisa de ${numero(linha.consumo)} ${insumo.unidade}.`;
+    } else if (avulso) {
+      const total = linha.embalagens.reduce((soma, e) => soma + e.quantidade, 0);
+      compra = `Precisa comprar: ${numero(total)} ${insumo.unidade}.`;
+    } else {
+      const latas = linha.embalagens.map((e) => `${e.quantidade} × ${numero(e.tamanho)} ${insumo.unidade}`);
+      compra = `Precisa de ${numero(linha.consumo)} ${insumo.unidade}. Comprar: ${latas.join(' + ')}.`;
+    }
+  }
 
   return (
-    <fieldset className="cartao" id={`item-${insumo.id}`}>
+    <fieldset className="cartao" id={`item-${insumo.id}`} tabIndex={-1}>
       <legend>{insumo.nome}</legend>
       {linha ? (
         <p>
-          Precisa de {numero(linha.consumo)} {insumo.unidade}.{' '}
-          {linha.embalagens.length > 0
-            ? `Comprar: ${linha.embalagens
-                .map((e) => `${e.quantidade} × ${numero(e.tamanho)} ${insumo.unidade}`)
-                .join(' + ')}. `
-            : ''}
+          {compra}{' '}
           <strong>{linha.subtotal === null ? 'Preço pendente' : dinheiro(linha.subtotal)}</strong>
           {linha.estimativa ? <span className="selo">Estimativa</span> : null}
           {linha.embalagens.some((e) => semFonte(e.origem)) ? (
@@ -147,40 +215,52 @@ function CartaoInsumo({
         </p>
       ) : null}
 
+      <NovaEmbalagem insumo={insumo} recipiente={recipiente} alterar={alterar} />
+
       {insumo.embalagens.map((embalagem) => {
-        const tamanho = `${numero(embalagem.tamanho)} ${insumo.unidade}`;
+        const porUnidade = embalagem.tamanho === 1;
+        const nome = porUnidade
+          ? `preço por ${unidade}`
+          : `${recipiente} de ${numero(embalagem.tamanho)} ${insumo.unidade}`;
         return (
           <div key={embalagem.id} className="embalagem" id={`item-${embalagem.id}`}>
             <CampoPreco
-              rotulo={`Preço da ${recipiente} de ${tamanho} (R$)`}
+              rotulo={porUnidade ? `Preço por ${unidade} (R$)` : `Preço da ${nome} (R$)`}
               preco={embalagem.preco}
-              aoMudar={(preco) =>
+              aoMudar={(preco: Preco) =>
                 alterar((i) => ({
                   ...i,
                   embalagens: i.embalagens.map((e) => (e.id === embalagem.id ? { ...e, preco } : e)),
                 }))
               }
             />
+            {porUnidade && pareceLataNoCampoPorUnidade(embalagem.preco, referencia) ? (
+              <p className="alerta" role="alert">
+                Este campo é o preço por {unidade}, não o da {recipiente}. Para o preço da{' '}
+                {recipiente}, use “Informar preço da {recipiente}” acima.
+              </p>
+            ) : null}
             <button
               type="button"
               className="discreto"
-              onClick={() =>
-                alterar((i) => ({ ...i, embalagens: i.embalagens.filter((e) => e.id !== embalagem.id) }))
-              }
+              onClick={() => {
+                alterar((i) => ({ ...i, embalagens: i.embalagens.filter((e) => e.id !== embalagem.id) }));
+                anunciar(`Removido: ${nome} de ${insumo.nome}.`);
+                focar(`item-${insumo.id}`);
+              }}
             >
-              Remover {recipiente} de {tamanho}
+              Remover {nome}
             </button>
           </div>
         );
       })}
-
-      <NovaEmbalagem insumo={insumo} recipiente={recipiente} alterar={alterar} />
 
       <CampoNumero rotulo="Perda (%)" valor={insumo.perdaPct} aoMudar={(v) => alterar((i) => ({ ...i, perdaPct: v ?? Number.NaN }))} />
     </fieldset>
   );
 }
 
+/** Tamanho e preço juntos, sempre à vista. */
 function NovaEmbalagem({
   insumo,
   recipiente,
@@ -190,17 +270,15 @@ function NovaEmbalagem({
   recipiente: string;
   alterar: (f: (i: Insumo) => Insumo) => void;
 }) {
-  const [tamanho, setTamanho] = useState('');
-  const [preco, setPreco] = useState('');
+  const [tamanho, setTamanho] = useState<number | null>(null);
+  const [preco, setPreco] = useState<number | null>(null);
   const [loja, setLoja] = useState('');
   const [link, setLink] = useState('');
   const [aviso, setAviso] = useState('');
 
   const adicionar = (e: FormEvent) => {
     e.preventDefault();
-    const t = lerNumero(tamanho);
-    const p = lerNumero(preco);
-    if (t === null || t <= 0 || p === null) {
+    if (tamanho === null || tamanho <= 0 || preco === null) {
       setAviso('Preencha o tamanho e o preço.');
       return;
     }
@@ -213,35 +291,35 @@ function NovaEmbalagem({
     const origem = loja.trim()
       ? ({ tipo: 'loja', nome: loja.trim(), url, data } as const)
       : ({ tipo: 'digitado', data } as const);
-    alterar((i) => ({
-      ...i,
-      embalagens: [
-        ...i.embalagens,
-        { id: crypto.randomUUID(), tamanho: t, preco: { centavos: Math.round(p * 100), origem } },
-      ],
-    }));
-    setTamanho('');
-    setPreco('');
+    alterar((i) => definirEmbalagem(i, tamanho, { centavos: Math.round(preco * 100), origem }));
+    setTamanho(null);
+    setPreco(null);
     setLoja('');
     setLink('');
-    setAviso('');
+    setAviso(`Preço da ${recipiente} de ${numero(tamanho)} ${insumo.unidade} incluído.`);
   };
 
   return (
-    <details>
-      <summary>Adicionar {recipiente} com preço real</summary>
-      <form onSubmit={adicionar} aria-label={`Nova ${recipiente} de ${insumo.nome}`}>
-        <div className="grade-curta">
-          <CampoTexto rotulo={`Tamanho da ${recipiente} (${insumo.unidade})`} valor={tamanho} aoMudar={setTamanho} inputMode="decimal" autoComplete="off" />
-          <CampoTexto rotulo={`Preço da ${recipiente} (R$)`} valor={preco} aoMudar={setPreco} inputMode="decimal" autoComplete="off" />
-          <CampoTexto rotulo="Loja (opcional)" valor={loja} aoMudar={setLoja} />
-          {loja.trim() ? (
-            <CampoTexto rotulo="Link do preço (opcional)" valor={link} aoMudar={setLink} inputMode="url" />
-          ) : null}
+    <form className="embalagem" onSubmit={adicionar} aria-label={`Nova ${recipiente} de ${insumo.nome}`}>
+      {insumo.unidade === 'L' ? (
+        <div className="atalhos" role="group" aria-label="Tamanhos comuns de lata">
+          {TAMANHOS_DE_LATA_L.map((litros) => (
+            <button key={litros} type="button" aria-pressed={tamanho === litros} onClick={() => setTamanho(litros)}>
+              {numero(litros)} L
+            </button>
+          ))}
         </div>
-        <button type="submit">Adicionar {recipiente}</button>
-        <p role="status" className="nota">{aviso}</p>
-      </form>
-    </details>
+      ) : null}
+      <div className="grade-curta">
+        <CampoNumero rotulo={`Tamanho da ${recipiente} (${insumo.unidade})`} valor={tamanho} aoMudar={setTamanho} />
+        <CampoNumero rotulo={`Preço da ${recipiente} (R$)`} valor={preco} casas={2} reais aoMudar={setPreco} />
+        <CampoTexto rotulo="Loja (opcional)" valor={loja} aoMudar={setLoja} />
+        {loja.trim() ? (
+          <CampoTexto rotulo="Link do preço (opcional)" valor={link} aoMudar={setLink} inputMode="url" />
+        ) : null}
+      </div>
+      <button type="submit" className="principal">Informar preço da {recipiente}</button>
+      <p role="status" className="nota">{aviso}</p>
+    </form>
   );
 }
