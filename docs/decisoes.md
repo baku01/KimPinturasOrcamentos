@@ -1,0 +1,155 @@
+# Decisões e contrato entre módulos
+
+Prevalece sobre `arquitetura.md` e `pesquisa/composicao-custos.md` onde houver diferença.
+O resto daqueles documentos continua valendo.
+
+## Decisões
+
+1. **Preços iniciais:** ao definir a UF, insumos e mão de obra recebem o preço SINAPI
+   como origem `referencia`, rotulado "tabela de referência" (estimativa). Sem UF ou sem
+   preço publicado, ficam pendentes. O uso do recorte SINAPI foi aceito pelo usuário.
+2. **Dados:** `padroes.ts` importa `docs/pesquisa/dados-referencia.json`. Não copiar.
+3. **Embalagem de referência:** tamanho 1 (L, kg ou un) ao preço unitário SINAPI. Se o
+   insumo tiver alguma embalagem com preço de outra origem, as de referência são ignoradas.
+   Embalagens sem preço são ignoradas se houver outra com preço; se nenhuma tiver, pendência.
+4. **Mão de obra:** por serviço, por hora (padrão, SINAPI) ou por m² (digitada). Sem diária.
+5. **Percentuais:** seção 1.6 da pesquisa. Padrões 4%, 7,4% e 0%, com aviso para conferir.
+6. **Pendência:** `total` é `null` e `parcial` traz o valor com o que é conhecido, já com
+   percentuais. O PDF fica bloqueado. Pagamento e datas em branco só geram aviso.
+7. **PDF:** despesas, lucro e imposto aparecem numa linha só, "Despesas, impostos e
+   lucro" = total − custo direto. A tela mostra os três separados.
+8. **IA monta o orçamento:** a partir da descrição e dos ambientes, escolhe serviços do
+   catálogo e procura preços. Nada é aplicado sem o usuário aceitar.
+9. **Modelos:** Anthropic `claude-sonnet-5-6` (padrão) e `claude-opus-5-6`; OpenAI
+   `gpt-6.2-sol` (padrão) e `gpt-6-luna`. Sem `fallbacks`, para não cobrar outro modelo.
+   Rótulo: "OpenAI (mesma chave de API do Codex)".
+10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves.
+11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
+    `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
+
+## Tipos (`src/tipos.ts`)
+
+`Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`
+e `Loja` são os da seção 3 da arquitetura. `Material` e `MaoDeObra` de lá deixam de existir.
+
+```ts
+export type Unidade = 'L' | 'kg' | 'un';
+export type Superficie = 'paredes' | 'teto' | 'area';
+
+export interface Vao { id: string; larguraM: number; alturaM: number; quantidade: number }
+export type Medidas =
+  | { tipo: 'comodo'; comprimentoM: number; larguraM: number; peDireitoM: number }
+  | { tipo: 'area'; areaM2: number };                 // fachada, porta, piso, metal...
+export interface Ambiente { id: string; nome: string; medidas: Medidas; vaos: Vao[] }
+// comodo: superfícies 'paredes' (menos vãos) e 'teto'. area: só 'area' (menos vãos).
+
+export interface Consumo { insumoId: string; porDemaoM2: number }
+export interface HoraServico { funcaoId: string; horasPorM2: number }  // para demaosPadrao
+export interface Servico {
+  id: string; catalogoId: string | null; nome: string;
+  ambienteId: string; superficie: Superficie;
+  demaos: number; demaosPadrao: number;
+  consumos: Consumo[]; horas: HoraServico[];
+  maoDeObra: { modo: 'hora' } | { modo: 'm2'; preco: Preco };
+}
+export interface Embalagem { id: string; tamanho: number; preco: Preco }
+export interface Insumo {
+  id: string;                                         // 'sinapi:7356' ou uuid
+  nome: string; unidade: Unidade; perdaPct: number; embalagens: Embalagem[];
+}
+export interface Funcao { id: string; nome: string; precoHora: Preco }   // 'sinapi:88310'
+
+export interface EntradaCalculo {
+  ambientes: Ambiente[]; servicos: Servico[]; insumos: Insumo[]; funcoes: Funcao[];
+  extras: Extra[]; percentuais: Percentuais;
+}
+export interface Prestador { nome: string; documento: string; contato: string }
+export interface Orcamento extends EntradaCalculo {
+  versao: 1; id: string; criadoEm: string; atualizadoEm: string;
+  prestador: Prestador;
+  cliente: { nome: string; contato: string; enderecoObra: string };
+  regiao: Regiao | null;
+  validadeDias: number;                               // padrão 10
+  condicoesPagamento: string; inicioPrevisto: string; terminoPrevisto: string;
+  observacoes: string;
+}
+
+export interface Linha {
+  id: string; descricao: string; quantidade: number; unidade: string;
+  precoUnitario: Centavos | null; subtotal: Centavos | null;
+}
+export interface LinhaMaterial {
+  insumoId: string; descricao: string; unidade: Unidade; consumo: number;
+  embalagens: { tamanho: number; quantidade: number; precoUnitario: Centavos;
+    subtotal: Centavos; origem: Origem }[];
+  subtotal: Centavos | null; estimativa: boolean;     // true se usa preço de referência
+}
+export interface Resultado {
+  areas: { servicoId: string; areaM2: number }[];
+  materiais: LinhaMaterial[]; maoDeObra: Linha[]; extras: Linha[];
+  subtotalMateriais: Centavos; subtotalMaoDeObra: Centavos; subtotalExtras: Centavos;
+  custoDireto: Centavos; despesas: Centavos; lucro: Centavos; imposto: Centavos;
+  parcial: Centavos; total: Centavos | null;
+  pendencias: { itemId: string; descricao: string; motivo: 'preco' | 'dado' }[];
+}
+```
+
+`imposto` = `parcial` − (custo direto + despesas + lucro). Orçamento sem serviço nem
+extra gera pendência `dado`.
+
+## Funções públicas
+
+```ts
+// calculo.ts
+export function calcular(e: EntradaCalculo): Resultado;
+
+// padroes.ts (puras; ids por crypto.randomUUID)
+export interface ServicoCatalogo { id: string; nome: string; categoria: 'acabamento' | 'preparo'; demaosPadrao: number }
+export const CATALOGO: ServicoCatalogo[];
+export const PRESETS: { id: string; nome: string; servicos: string[] }[];
+export const REFERENCIA: { fonte: string; mes: string; url: string };
+export function novoOrcamento(hoje: string, prestador?: Prestador): Orcamento;
+export function adicionarServico(o: Orcamento, catalogoId: string, ambienteId: string, superficie: Superficie): Orcamento;
+export function removerServico(o: Orcamento, servicoId: string): Orcamento; // tira insumos e funções sem uso
+export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento;          // só troca preço nulo ou de referência
+
+// armazenamento.ts: seção 4.2 da arquitetura, com Config acrescida de `prestador: Prestador`, e
+export function exportarDados(): string;
+export function importarDados(json: string): { importados: number; ignorados: number };
+
+// regiao.ts, lojas.ts: seção 4.3 da arquitetura
+
+// pdf.ts
+export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions;
+export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;       // recusa se total for null
+
+// ia/index.ts: seção 4.4 da arquitetura, com estes formatos
+export interface PedidoIA {
+  cidade: string; uf: string; descricaoServico: string;
+  ambientes: { id: string; tipo: 'comodo' | 'area'; areasM2: Partial<Record<Superficie, number>> }[]; // sem nomes
+  catalogo: { id: string; nome: string }[];
+  servicosAtuais: { catalogoId: string | null; ambienteId: string; superficie: Superficie }[];
+  insumos: { id: string; nome: string; unidade: Unidade }[];
+  funcoes: { id: string; nome: string }[];
+  lojas: { nome: string; site: string | null }[];     // no máximo 15
+}
+export interface Sugestao {
+  servicos: { catalogoId: string; ambienteId: string; superficie: Superficie; demaos: number }[];
+  embalagens: { insumoId: string; tamanho: number; precoReais: number | null; loja: string | null; fonteUrl: string | null }[];
+  funcoes: { funcaoId: string; precoHoraReais: number | null; fonteUrl: string | null }[];
+  extras: { descricao: string; quantidade: number; precoReais: number | null; fonteUrl: string | null }[];
+  avisos: string[];
+}
+```
+
+`aplicarSugestao` usa `adicionarServico`, não duplica serviço já existente, ignora ids
+desconhecidos, preserva preços `digitado` e `loja` e só troca preço de referência ou nulo.
+
+## Divisão do trabalho
+
+| Frente | Arquivos exclusivos |
+|---|---|
+| Base | `package.json`, configurações, `index.html`, `.github/**`, `src/{tipos,rede,armazenamento}.ts` e testes; depois `playwright.config.ts` e `e2e/**` |
+| Custos | `src/{calculo,padroes}.ts` e testes; depois `src/pdf.ts` e teste |
+| Região e telas | `src/{regiao,lojas}.ts` e testes; depois `src/{main,App}.tsx`, `src/styles.css`, `src/telas/**` |
+| IA | `src/ia/**` |

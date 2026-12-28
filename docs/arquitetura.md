@@ -1,0 +1,404 @@
+# Arquitetura
+
+Base: `requisitos.md` (prioridade: simplicidade) e `pesquisa/viabilidade-tecnica.md`.
+React + TypeScript + Vite, sem backend. Sem roteador, gerenciador de estado,
+biblioteca de UI ou camadas para uso futuro.
+
+## 1. Dependências (versões exatas)
+
+Conferidas em `registry.npmjs.org` em 28/12/2026: versão mais recente publicada há pelo
+menos 7 dias, salvo as limitações indicadas.
+
+| Execução | Versão | Para quê |
+|---|---|---|
+| `react`, `react-dom` | 19.3.1 | telas |
+| `zod` | 4.6.7 | validar resposta da IA e dados salvos; gerar o JSON Schema |
+| `pdfmake` | 0.3.16 | PDF |
+| `@anthropic-ai/sdk` | 1.24.0 | Anthropic (streaming) |
+
+A OpenAI é chamada com `fetch` (um único POST sem streaming): não usar o pacote `openai`.
+O SDK da Anthropic e o `pdfmake` entram por `import()`, só quando usados.
+
+| Desenvolvimento | Versão |
+|---|---|
+| `typescript` | 6.0.3 (a 7.x está fora do intervalo aceito pelo `typescript-eslint`) |
+| `vite` | 8.4.5 |
+| `@vitejs/plugin-react` | 6.3.1 |
+| `vitest` | 5.1.2 |
+| `@playwright/test` | 1.66.1 |
+| `eslint` / `@eslint/js` | 10.17.0 / 10.0.1 |
+| `typescript-eslint` | 8.77.0 |
+| `eslint-plugin-react-hooks` | 7.1.1 |
+| `@types/react` / `@types/react-dom` | 19.3.4 / 19.3.0 |
+| `@types/node` | 24.19.5 |
+| `@types/pdfmake` | 0.3.6 |
+
+Node **24.24.0** (LTS) no CI. Ficam de fora: `jsx-a11y` (não declara suporte ao ESLint
+10), jsdom, Testing Library, MSW e Prettier.
+
+## 2. Estrutura
+
+```
+index.html                 CSP
+package.json  package-lock.json (gerado no CI)
+vite.config.ts  tsconfig.json  eslint.config.js  playwright.config.ts
+.github/workflows/  ci.yml  lockfile.yml
+src/
+  main.tsx  App.tsx  styles.css
+  tipos.ts                 tipos do domínio
+  rede.ts                  única lista de destinos de rede
+  calculo.ts               função pura
+  padroes.ts               valores padrão com fonte
+  armazenamento.ts         localStorage / sessionStorage
+  pdf.ts
+  regiao.ts  lojas.ts
+  ia/  index.ts  esquema.ts  anthropic.ts  openai.ts
+  telas/  Lista.tsx  Orcamento.tsx  Config.tsx  orcamento/*.tsx
+e2e/
+```
+
+Testes unitários ficam ao lado do módulo (`*.test.ts`). `vite.config.ts` usa
+`base: './'` e limita o Vitest a `src/**/*.test.ts`. `tsconfig.json` com `strict` e `types` explícito (`vite/client`, `node`).
+
+## 3. Tipos do domínio (`tipos.ts`)
+
+```ts
+export type Centavos = number;            // inteiro >= 0
+export type Provedor = 'anthropic' | 'openai';
+
+export type Origem =                      // R6; `data` é ISO (AAAA-MM-DD)
+  | { tipo: 'digitado'; data: string }
+  | { tipo: 'referencia'; fonte: string; url: string | null; data: string }
+  | { tipo: 'loja'; nome: string; url: string | null; data: string }
+  | { tipo: 'ia'; provedor: Provedor; url: string | null; data: string };
+
+export interface Preco { centavos: Centavos | null; origem: Origem | null } // null = pendente
+
+export interface Ambiente { id: string; nome: string; areaM2: number; vaosM2: number }
+
+export interface Material {
+  id: string; nome: string;
+  unidade: 'L' | 'kg' | 'un';
+  tamanhoEmbalagem: number;               // um tamanho por material
+  rendimentoM2PorUnidade: number;         // por demão
+  demaos: number; perdaPct: number;
+  areaM2: number | null;                  // null = área total dos ambientes
+  preco: Preco;                           // por embalagem
+}
+export interface MaoDeObra { modo: 'm2' | 'diaria'; diarias: number; preco: Preco }
+export interface Extra { id: string; descricao: string; quantidade: number; preco: Preco }
+export interface Percentuais { despesasPct: number; impostoPct: number; lucroPct: number }
+
+export interface Coordenadas { lat: number; lon: number }
+export interface Regiao { cidade: string; uf: string; coords: Coordenadas | null }
+export interface Loja {
+  id: string;                             // "node/123"
+  nome: string | null; categoria: 'tinta' | 'material'; distanciaM: number;
+  site: string | null;                    // só http(s)
+  telefone: string | null; endereco: string | null; osmUrl: string;
+}
+
+export interface EntradaCalculo {
+  ambientes: Ambiente[]; materiais: Material[];
+  maoDeObra: MaoDeObra; extras: Extra[]; percentuais: Percentuais;
+}
+export interface Orcamento extends EntradaCalculo {
+  versao: 1; id: string; criadoEm: string; atualizadoEm: string;
+  cliente: { nome: string; contato: string };
+  regiao: Regiao | null;
+  validadeDias: number; condicoes: string;
+}
+```
+
+A lista de lojas não é salva no orçamento: é consultada de novo.
+
+## 4. Módulos
+
+### 4.1 Cálculo (`calculo.ts`)
+
+Só a interface; as fórmulas, o arredondamento e a composição dos três percentuais vêm da
+pesquisa de custos.
+
+```ts
+export interface Linha {
+  id: string; descricao: string; quantidade: number; unidade: string;
+  precoUnitario: Centavos | null; subtotal: Centavos | null;
+}
+export interface Resultado {
+  areaM2: number;
+  materiais: (Linha & { consumo: number })[];   // quantidade = embalagens inteiras
+  maoDeObra: Linha;
+  extras: Linha[];
+  subtotalMateriais: Centavos; subtotalMaoDeObra: Centavos; subtotalExtras: Centavos; // só o conhecido
+  despesas: Centavos | null; imposto: Centavos | null; lucro: Centavos | null;
+  total: Centavos | null;                       // null se houver pendência
+  pendencias: { itemId: string; motivo: 'preco' | 'dado' }[];
+}
+export function calcular(entrada: EntradaCalculo): Resultado;
+```
+
+Regras: pura (sem data, rede ou armazenamento); dinheiro em centavos inteiros; preço
+`null` gera pendência, nunca zero; entrada inválida (rendimento 0, negativo, `NaN`) vira
+pendência `dado`, sem exceção. **Totais nunca são salvos**: tela, PDF e orçamento
+reaberto chamam `calcular`. Consequência: mudar a fórmula muda o total de orçamentos
+antigos; se isso ocorrer, incrementar `versao` e avisar.
+
+`padroes.ts` exporta `novoOrcamento(hoje: string): Orcamento`. Valores técnicos padrão
+só com fonte; **preços nascem `null`**.
+
+### 4.2 Armazenamento (`armazenamento.ts`)
+
+```ts
+export function listar(): Orcamento[];
+export function obter(id: string): Orcamento | null;
+export function salvar(o: Orcamento): void;          // lança ErroArmazenamento se cheio
+export function excluir(id: string): void;
+export function lerRascunho(): Orcamento | null;     // sessionStorage
+export function gravarRascunho(o: Orcamento | null): void;
+
+export interface Config { provedor: Provedor | null; modelos: Record<Provedor, string> }
+export function lerConfig(): Config;
+export function salvarConfig(c: Config): void;
+
+export function lerChave(p: Provedor): string | null;
+export function guardarChave(p: Provedor, chave: string, lembrar: boolean): void;
+export function apagarChave(p: Provedor): void;      // apaga dos dois armazenamentos
+export function chaveLembrada(p: Provedor): boolean;
+```
+
+Chaves com prefixo `orc:v1:`. Leitura validada com zod; item corrompido é ignorado e
+avisado, não apagado. Chave em `sessionStorage`; `localStorage` só com "lembrar neste
+aparelho". A chave nunca faz parte de `Orcamento` nem de `Config`.
+
+### 4.3 Região e lojas
+
+```ts
+// regiao.ts
+export function posicaoGps(): Promise<Coordenadas>;
+export function regiaoPorCoordenadas(c: Coordenadas, sinal?: AbortSignal): Promise<Regiao>;
+export function regiaoPorCep(cep: string, sinal?: AbortSignal): Promise<Regiao>;
+export function regiaoPorCidade(cidade: string, uf: string, sinal?: AbortSignal): Promise<Regiao>;
+
+// lojas.ts
+export function buscarLojas(centro: Coordenadas, raioM: number, sinal?: AbortSignal): Promise<Loja[]>;
+export function linkBuscaPreco(loja: Loja, termo: string, cidade: string): string;
+```
+
+- CEP: BrasilAPI; sem coordenadas, geocodifica a cidade no Nominatim.
+- Nominatim só por ação explícita do usuário (sem autocompletar), 1 req/s, com cache em memória.
+- Lojas: `overpass.private.coffee`; em erro de rede, 429 ou 5xx, **uma** tentativa em
+  `ovp.dresel.systems/api-sa`. Ordenar por distância em linha reta (informar isso na tela).
+- Coordenadas com 3 casas decimais. Raio inicial de 5 km, ampliável.
+- Erros em `ErroRede { codigo: 'sem_rede' | 'limite' | 'indisponivel' | 'nao_encontrado' | 'gps_negado' }`.
+
+### 4.4 IA (`ia/`)
+
+```ts
+export interface PedidoIA {
+  cidade: string; uf: string; descricaoServico: string; areaTotalM2: number;
+  lojas: { nome: string; site: string | null }[];       // no máximo 15
+  materiais: { id: string; nome: string; unidade: string; tamanhoEmbalagem: number }[];
+  modoMaoDeObra: 'm2' | 'diaria';
+  extras: { id: string; descricao: string }[];
+}
+export interface Sugestao {                              // JSON devolvido pelo modelo
+  materiais: { id: string | null; nome: string; unidade: 'L' | 'kg' | 'un';
+    tamanhoEmbalagem: number; rendimentoM2PorUnidade: number; demaos: number;
+    precoReais: number | null; fonteUrl: string | null }[];
+  maoDeObra: { precoReais: number | null; fonteUrl: string | null };
+  extras: { id: string | null; descricao: string; quantidade: number;
+    precoReais: number | null; fonteUrl: string | null }[];
+  avisos: string[];
+}
+export interface RespostaIA { sugestao: Sugestao; buscas: number; tokensEntrada: number; tokensSaida: number }
+
+export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: string): PedidoIA;
+export function pedirSugestao(a: { provedor: Provedor; chave: string; modelo: string;
+  pedido: PedidoIA; sinal: AbortSignal }): Promise<RespostaIA>;
+export function aplicarSugestao(o: Orcamento, s: Sugestao, p: Provedor, hoje: string): Orcamento; // pura
+export class ErroIA extends Error { codigo: 'chave' | 'permissao' | 'saldo' | 'limite' |
+  'indisponivel' | 'rede' | 'recusa' | 'resposta_invalida' | 'cancelado' }
+export const MODELOS: Record<Provedor, string[]>;       // primeiro = padrão
+```
+
+- `montarPedido` **não** inclui nome ou contato do cliente nem nomes de ambientes.
+- `aplicarSugestao` preserva preços `digitado` e `loja`; itens sem preço continuam
+  pendentes; a sugestão não altera os percentuais. Material novo recebe a perda padrão
+  de `padroes.ts` e `areaM2: null`.
+- A tela mostra a sugestão e o usuário escolhe **Aplicar** ou **Descartar**.
+- Esquema: um só objeto zod → `z.toJSONSchema`, sem `$schema`, sem `.int()`, `.url()`,
+  mínimos ou máximos (não aceitos pelos provedores). Os limites são conferidos depois:
+  números finitos e positivos com teto, textos curtos, listas com no máximo 30 itens.
+- `fonteUrl` só é mantida se for `https` e estiver entre as URLs que a busca devolveu;
+  senão vira `null` e a tela mostra "preço da IA sem fonte verificada".
+- `z.config({ jitless: true })` para o zod não usar `Function` sob a CSP.
+
+**Anthropic** (`anthropic.ts`):
+
+```ts
+new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 })
+client.beta.messages.stream({
+  model, max_tokens: 16000,
+  betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+  output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+  tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 6,
+    allowed_callers: ['direct'],
+    user_location: { type: 'approximate', city, region, country: 'BR' } }],
+  system, messages,
+}, { signal })
+```
+
+Passar o esquema cru (não `zodOutputFormat`/`parse()`). Depois de `finalMessage()`:
+`pause_turn` → reenviar (no máximo 2 vezes); `refusal`, `max_tokens`,
+`schema_enforcement_failed` → erro, sem usar o conteúdo; `end_turn` → último bloco
+`text`. URLs vêm de `web_search_tool_result`. Modelos: `claude-opus-5-6`,
+`claude-sonnet-5-6`. O `fallbacks` pode cobrar o preço de outro modelo; retirar se o
+usuário não quiser.
+
+**OpenAI** (`openai.ts`): `POST https://api.openai.com/v1/responses` com
+`Authorization: Bearer`, limite de 5 min:
+
+```json
+{ "model": "gpt-6.2-sol", "store": false, "max_output_tokens": 16000, "max_tool_calls": 6,
+  "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
+  "include": ["web_search_call.action.sources"],
+  "text": { "format": { "type": "json_schema", "name": "orcamento", "strict": true, "schema": {} } },
+  "instructions": "…", "input": "…" }
+```
+
+`status: "incomplete"` ou parte `refusal` → erro. Modelos: `gpt-6.2-sol`, `gpt-6-luna`.
+Nenhum modelo Codex.
+
+Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
+
+### 4.5 PDF (`pdf.ts`)
+
+```ts
+export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions; // pura
+export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;  // chama calcular()
+```
+
+Conteúdo: cliente, região, data e validade, ambientes e áreas, materiais (embalagens,
+preço unitário, subtotal), mão de obra, extras, despesas, imposto, lucro, total,
+condições e origem e data de cada preço. Com pendência, o botão de PDF fica desativado
+e a tela lista o que falta.
+
+## 5. Telas e fluxo
+
+Três telas, rotas por fragmento (um `hashchange` em `App.tsx`):
+
+| Rota | Tela | Conteúdo |
+|---|---|---|
+| `#/` | Lista | orçamentos salvos; novo; abrir; excluir com confirmação |
+| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | uma página em 4 blocos |
+| `#/config` | Configurações | provedor, modelo, chave, lembrar, apagar, aviso de risco, privacidade, créditos |
+
+Blocos do orçamento:
+
+1. **Cliente e região:** GPS ou CEP/cidade; negar o GPS mostra os campos.
+2. **Ambientes:** nome, área, vãos.
+3. **Custos:** materiais, mão de obra, extras, percentuais; lojas próximas (distância,
+   site ou "não informado", busca de preço); botão de IA, só com chave.
+4. **Resumo:** total ou "pendente", PDF, Salvar, Descartar (ou Excluir).
+
+Rascunho em `sessionStorage`, para recarregar sem perder. Carregamento, cancelamento e
+erros visíveis (`aria-live`); controles HTML nativos; a partir de 360 px, itens empilhados.
+
+Rodapé/privacidade: informar que localização vai para os serviços de mapa e CEP, e que,
+com IA, cidade, descrição do serviço, itens e lojas vão para o provedor escolhido.
+
+## 6. Modelo de ameaças
+
+| Ameaça | Mitigação | Risco que sobra |
+|---|---|---|
+| Script injetado lê a chave | sem `dangerouslySetInnerHTML`/`innerHTML`; CSP sem `unsafe-inline` e `unsafe-eval`; poucas dependências; chave só na sessão por padrão | script que rodar na origem lê a chave |
+| Dependência maliciosa | versões exatas, lockfile, `npm ci --ignore-scripts`, CSP `connect-src` | a CSP não impede fuga por navegação |
+| Outro site na mesma origem `usuario.github.io` | domínio próprio ou conta sem outros sites; avisar | `sessionStorage` também é legível se a mesma aba navegar para outra página da origem |
+| Aparelho compartilhado ou extensão | padrão de sessão, botão apagar, aviso | extensões não são controláveis |
+| Chave vazando em log, erro, PDF ou URL | chave fora dos tipos; sem `console` com objetos de requisição; SDK sem `logLevel: 'debug'`; só no cabeçalho | ferramentas do navegador a mostram |
+| Página pesquisada manda instruções à IA | o prompt diz que resultados são dados; a chave não está no prompt; a única ferramenta é busca; sem dados do cliente | a busca pode vazar o que está no pedido (cidade, itens) e devolver preço falso |
+| Resposta maliciosa ou absurda | esquema + limites; texto renderizado como texto; só URL `https` consultada; link com `rel="noopener noreferrer"` e domínio visível; nada é buscado automaticamente; revisão antes de aplicar; totais recalculados; percentuais fora da IA | preço plausível porém errado: o usuário confere a fonte |
+| Dados do OpenStreetMap editados por terceiros | mesmo tratamento de texto e URL | site falso pode ser listado |
+| Custo inesperado | só por clique; limites de buscas e tokens; sem repetição; cancelar; recomendar chave exclusiva com teto de gasto e validade | cancelar pode não evitar a cobrança |
+| Clickjacking | nenhuma possível via `<meta>` | aceito |
+
+Aviso na tela: a Anthropic e a OpenAI desaconselham usar chave no navegador; use uma
+chave exclusiva, com limite de gasto, e apague-a se suspeitar de vazamento.
+
+## 7. CSP e rede
+
+`index.html`:
+
+```html
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'none'; script-src 'self'; style-src 'self';
+  img-src 'self' data:; font-src 'self';
+  connect-src 'self'
+    https://nominatim.openstreetmap.org
+    https://overpass.private.coffee
+    https://ovp.dresel.systems
+    https://brasilapi.com.br
+    https://api.anthropic.com
+    https://api.openai.com;
+  object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+```
+
+Sem fontes, scripts, imagens ou analytics externos. Links que o usuário clica (site da
+loja, busca, OpenStreetMap) são navegação, não `connect-src`. `rede.ts` exporta as seis
+origens; `regiao`, `lojas` e `ia` montam URLs a partir dele (no SDK, `baseURL`).
+
+## 8. Testes
+
+Nenhuma chamada externa real, nenhuma chave real.
+
+| Nível | Cobre |
+|---|---|
+| Vitest (Node) | `calcular` com valores conferidos à mão; determinismo; pendências; `armazenamento` com Storage falso; `regiao`, `lojas` e `ia` com `fetch` simulado (sucesso, 401, 429, 5xx, recusa, truncado, JSON inválido, URL não consultada, injeção); `montarPedido` sem dados do cliente; `montarDocumento` com os mesmos totais e acentos; `connect-src` igual a `rede.ts` |
+| Playwright (Chromium, sobre o build) | `context.route('**/*')` responde as seis origens com dados fictícios e **falha** em qualquer outra; chave só no provedor certo; salvar, reabrir, excluir; GPS negado; 360 px; teclado; recarregar cada rota sob subcaminho; baixar o PDF; nenhum `securitypolicyviolation` |
+
+O PDF gerado vai como artefato do CI para conferência visual dos acentos.
+
+## 9. CI, publicação e lockfile
+
+`ci.yml` (`push` e `pull_request`):
+
+1. `verificar`: checkout v7, setup-node v7 (24.24.0, cache npm),
+   `npm ci --ignore-scripts`, `lint`, `typecheck`, `test`, `build`.
+2. `e2e`: `npx playwright install --with-deps chromium`, `npm run e2e` contra
+   `vite preview` sob um subcaminho; `upload-artifact` v7 (relatório e PDF).
+3. `publicar` (só `main`, depende dos dois): refaz o build,
+   `upload-pages-artifact` v5, `deploy-pages` v5; `pages: write`, `id-token: write`,
+   ambiente `github-pages`, `concurrency: pages`.
+
+Permissão padrão `contents: read`. Scripts: `build` (`tsc --noEmit && vite build`),
+`lint`, `typecheck`, `test` (`vitest run`), `e2e`.
+
+`lockfile.yml` (`workflow_dispatch`): `npm install --package-lock-only --ignore-scripts
+--no-audit --no-fund` e envia `package-lock.json` como artefato. O Maestro baixa e faz o
+commit; o workflow não altera o repositório. O disparo manual exige o arquivo na branch
+padrão. Repetir quando `package.json` mudar.
+
+Configuração manual única no GitHub: Settings → Pages → Source = GitHub Actions.
+
+## 10. Tarefas
+
+| # | Tarefa | Arquivos (exclusivos) | Depende de | Requisitos |
+|---|---|---|---|---|
+| T1 | Base, domínio, cálculo, armazenamento e PDF | `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `eslint.config.js`, `index.html`, `.github/workflows/*`, `src/{tipos,rede,calculo,padroes,armazenamento,pdf}.ts`, `src/{calculo,armazenamento,pdf,rede}.test.ts` | pesquisa de custos (só `calculo` e `padroes`) | R1–R3, R6, R8–R10 |
+| T2 | Região e lojas | `src/{regiao,lojas}.ts` e testes | T1: `tipos`, `rede`, `package.json` | R4, R5 |
+| T3 | IA | `src/ia/**` | T1: `tipos`, `rede`, `package.json` | R6–R8 |
+| T4 | Telas e ponta a ponta | `src/main.tsx`, `src/App.tsx`, `src/styles.css`, `src/telas/**`, `playwright.config.ts`, `e2e/**` | T1, T2, T3 | R1, R2, R4–R11 |
+
+Ordem: T1 (primeiro `tipos`, `rede`, configurações e workflows, depois o lockfile) →
+T2 e T3 em paralelo → T4. O `build` e o `e2e` só passam depois que T4 entregar
+`main.tsx`; até lá, valem `lint`, `typecheck` e `test`.
+
+## 11. A confirmar no primeiro CI ou com chave real
+
+- `npm ci --ignore-scripts` basta para o build (não confirmado).
+- `vite preview --base /subcaminho/` com `base: './'` (não confirmado).
+- Busca na web + saída estruturada em cada provedor, com `user_location` em `BR`.
+- CORS nas respostas de sucesso das duas APIs.
+- Tempo de uma resposta da OpenAI sem streaming.
+- Tamanho final dos pedaços carregados sob demanda.
