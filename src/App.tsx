@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { REFERENCIA } from './padroes';
 import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
-import { ouvirAnuncios, podeInterromperIa, useOnline } from './telas/comum';
+import { ouvirAnuncios, podeSair, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
 import { Lista } from './telas/Lista';
 import { TelaOrcamento } from './telas/Orcamento';
@@ -11,7 +11,7 @@ function Tela() {
   const [rota, setRota] = useState(() => ({ endereco: window.location.hash, vez: 0 }));
   useEffect(() => {
     const ler = (evento: HashChangeEvent) => {
-      if (!podeInterromperIa()) {
+      if (!podeSair()) {
         window.history.replaceState(null, '', evento.oldURL);
         return;
       }
@@ -101,7 +101,7 @@ export function App() {
         {atualizar ? (
           <div className="faixa" role="status">
             <p>Há uma versão nova. O rascunho é mantido.</p>
-            <button type="button" onClick={() => (podeInterromperIa() ? atualizar() : undefined)}>
+            <button type="button" onClick={() => (podeSair() ? atualizar() : undefined)}>
               Atualizar agora
             </button>
           </div>

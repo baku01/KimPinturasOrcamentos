@@ -27,6 +27,23 @@ describe('lerNumero', () => {
   });
 });
 
+describe('texto colado', () => {
+  it('ignora R$ e a unidade', () => {
+    expect(lerNumero('R$ 1.500,00')).toBe(1500);
+    expect(lerNumero('R$\u00a031,90')).toBe(31.9);
+    expect(lerNumero('7,4%')).toBe(7.4);
+    expect(lerNumero('12 m')).toBe(12);
+    expect(lerNumero('20 m²')).toBe(20);
+    expect(lerNumero('20 m2')).toBe(20);
+  });
+
+  it('não confunde outra unidade nem aceita só o símbolo', () => {
+    for (const texto of ['12 cm', '12 mm', 'R$', 'm', '%']) {
+      expect(lerNumero(texto), texto).toBeNull();
+    }
+  });
+});
+
 describe('ponto de milhar', () => {
   it('lê grupos de três dígitos como milhar', () => {
     expect(lerNumero('1.500')).toBe(1500);

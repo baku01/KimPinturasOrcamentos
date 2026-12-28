@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { CATALOGO, PRESETS, removerServico } from '../../padroes';
 import type { Orcamento, Resultado, Servico } from '../../tipos';
 import { CampoEscolha, CampoNumero, CampoPreco } from '../campos';
-import { NOME_SUPERFICIE, anunciar, focar, numero } from '../comum';
+import { NOME_SUPERFICIE, anunciar, focar, numero, useAviso } from '../comum';
 import {
   TODOS,
   aplicarPlano,
@@ -11,6 +11,7 @@ import {
   planejarServicos,
   precisaEscolherSuperficie,
   precosPerdidos,
+  usaHorasDeParede,
 } from './regras';
 import type { Onde } from './regras';
 
@@ -20,7 +21,7 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
   const [ambienteEscolhido, setAmbiente] = useState('');
   const [escolha, setEscolha] = useState('');
   const [superficie, setSuperficie] = useState<Onde>('paredes');
-  const [aviso, setAviso] = useState('');
+  const [aviso, avisar] = useAviso();
 
   // Com um ambiente só, ele já vem escolhido; com mais, nada vem marcado.
   const unico = o.ambientes.length === 1 ? o.ambientes[0]?.id : undefined;
@@ -38,14 +39,17 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
   const adicionar = (e: FormEvent) => {
     e.preventDefault();
     if (!alvo || ids.length === 0) {
-      setAviso('Escolha o ambiente e o serviço.');
+      avisar('Escolha o ambiente e o serviço.');
       return;
     }
-    const plano = planejarServicos(o, alvo, ids, superficie);
+    let plano = planejarServicos(o, alvo, ids, superficie);
+    if (plano.oferta && window.confirm(`${plano.oferta}\n\nOK inclui; Cancelar segue sem ela.`)) {
+      plano = planejarServicos(o, alvo, ids, superficie, true);
+    }
     if (plano.confirmar.length > 0) {
       const pergunta = `Confirme antes de adicionar:\n\n- ${plano.confirmar.join('\n- ')}\n\nAdicionar mesmo assim?`;
       if (!window.confirm(pergunta)) {
-        setAviso('Nada foi adicionado.');
+        avisar('Nada foi adicionado.');
         return;
       }
     }
@@ -54,7 +58,7 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
       setEscolha('');
       setAmbiente('');
     }
-    setAviso(mensagemDoPlano(plano));
+    avisar(mensagemDoPlano(plano));
   };
 
   return (
@@ -167,6 +171,32 @@ function CartaoServico({
           <option value="m2">Por m²</option>
         </CampoEscolha>
       </div>
+      {usaHorasDeParede(servico) ? (
+        <>
+          <p className="nota">
+            No teto costuma demorar mais, e a tabela só traz a produtividade de parede.{' '}
+            {servico.maoDeObra.modo === 'hora' ? 'Revise as horas.' : 'Considere isso no preço por m².'}
+          </p>
+          {servico.maoDeObra.modo === 'hora' ? (
+            <div className="grade-curta">
+              {servico.horas.map((h) => (
+                <CampoNumero
+                  key={h.funcaoId}
+                  rotulo={`Horas de ${o.funcoes.find((f) => f.id === h.funcaoId)?.nome ?? 'trabalho'} por m² (${servico.demaosPadrao} ${servico.demaosPadrao === 1 ? 'demão' : 'demãos'})`}
+                  valor={h.horasPorM2}
+                  aoMudar={(v) =>
+                    alterar({
+                      horas: servico.horas.map((x) =>
+                        x.funcaoId === h.funcaoId ? { ...x, horasPorM2: v ?? Number.NaN } : x,
+                      ),
+                    })
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : null}
       {servico.maoDeObra.modo === 'm2' ? (
         <>
           <CampoPreco rotulo="Preço da mão de obra por m² (R$)" preco={servico.maoDeObra.preco} aoMudar={(preco) => alterar({ maoDeObra: { modo: 'm2', preco } })} />

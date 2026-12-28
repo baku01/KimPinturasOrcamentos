@@ -18,7 +18,7 @@ import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
 import { Localizar } from './Localizar';
 import { CampoEscolha, CampoNumero, CampoTexto } from './campos';
-import { NOME_PROVEDOR, anunciar, focar, hojeIso, mensagemDeErro } from './comum';
+import { NOME_PROVEDOR, anunciar, focar, hojeIso, mensagemDeErro, useAviso } from './comum';
 
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 const NOME_CHAVE: Record<Provedor, string> = {
@@ -38,15 +38,15 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
   const [temVolta] = useState(() => voltar !== null && (lerRascunho(voltar) ?? obter(voltar)) !== null);
   const [chave, setChave] = useState('');
   const [lembrar, setLembrar] = useState(false);
-  const [aviso, setAviso] = useState('');
+  const [aviso, avisar] = useAviso();
   const idArquivo = useId();
   const provedor = config.provedor;
 
   const tentar = (acao: () => string) => {
     try {
-      setAviso(acao());
+      avisar(acao());
     } catch (erro) {
-      setAviso(mensagemDeErro(erro, 'Não foi possível concluir.'));
+      avisar(mensagemDeErro(erro, 'Não foi possível concluir.'));
     }
   };
 
@@ -82,7 +82,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
   const guardar = (e: FormEvent) => {
     e.preventDefault();
     if (!provedor || !chave.trim()) {
-      setAviso('Cole a chave antes de guardar.');
+      avisar('Cole a chave antes de guardar.');
       return;
     }
     tentar(() => {
@@ -105,9 +105,9 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
     if (!arquivo) return;
     try {
       const { importados, ignorados } = importarDados(await arquivo.text());
-      setAviso(`Importados: ${importados}. Ignorados (repetidos ou inválidos): ${ignorados}.`);
+      avisar(`Importados: ${importados}. Ignorados (repetidos ou inválidos): ${ignorados}.`);
     } catch (erro) {
-      setAviso(mensagemDeErro(erro, 'Não foi possível importar.'));
+      avisar(mensagemDeErro(erro, 'Não foi possível importar.'));
     }
     campo.value = '';
   };

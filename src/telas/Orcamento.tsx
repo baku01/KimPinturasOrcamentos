@@ -17,11 +17,13 @@ import {
   anunciar,
   hojeIso,
   irAte,
+  marcarSemRascunho,
   mensagemDeErro,
   navegar,
   podeInterromperIa,
   textoDoTotal,
   trocarEndereco,
+  useAviso,
 } from './comum';
 import type { OrigemDaPosicao } from './Localizar';
 import { Ambientes } from './orcamento/Ambientes';
@@ -76,8 +78,10 @@ function Editor({ inicial }: { inicial: Inicial }) {
   const [o, setO] = useState(inicial.o);
   const [salvo, setSalvo] = useState(inicial.salvo);
   const [alterado, setAlterado] = useState(inicial.alterado);
-  const [aviso, setAviso] = useState('');
+  const [aviso, avisar] = useAviso();
   const [semRascunho, setSemRascunho] = useState(false);
+  // Aberto já com alterações de um orçamento salvo: avisa até salvar ou descartar.
+  const [vindoDoRascunho, setVindoDoRascunho] = useState(inicial.salvo && inicial.alterado);
   const [achadas, setAchadas] = useState<{ de: Coordenadas | null; lojas: Loja[] } | null>(null);
   const [posicao, setPosicao] = useState<{ de: Coordenadas | null; origem: OrigemDaPosicao } | null>(null);
   const r = calcular(o);
@@ -87,15 +91,19 @@ function Editor({ inicial }: { inicial: Inicial }) {
     const gravou = gravarRascunho(o);
     // Com rascunho, o endereço passa a ser o dele: recarregar ou voltar reabre este.
     if (gravou) trocarEndereco(`/orcamento/${o.id}`);
+    // Enquanto não grava, sair da tela ou fechar pede confirmação.
+    marcarSemRascunho(!gravou);
     // O aviso é um estado só: continua na tela sem se repetir a cada tecla.
     const depois = setTimeout(() => setSemRascunho(!gravou), 0);
     return () => clearTimeout(depois);
   }, [o, alterado]);
 
+  useEffect(() => () => marcarSemRascunho(false), []);
+
   const mudar = (f: (atual: Orcamento) => Orcamento) => {
     setO(f);
     setAlterado(true);
-    setAviso('');
+    avisar('');
   };
 
   // Lojas buscadas para outra posição não valem mais.
@@ -130,17 +138,20 @@ function Editor({ inicial }: { inicial: Inicial }) {
       setSalvo(true);
       setAlterado(false);
       setSemRascunho(false);
+      marcarSemRascunho(false);
+      setVindoDoRascunho(false);
       trocarEndereco(`/orcamento/${o.id}`);
       // Pede ao navegador para não descartar os dados quando faltar espaço.
       if (!salvo) void navigator.storage?.persist?.().catch(() => undefined);
-      setAviso('Orçamento salvo neste aparelho.');
+      avisar('Orçamento salvo neste aparelho.');
     } catch (erro) {
-      setAviso(mensagemDeErro(erro, 'Não foi possível salvar.'));
+      avisar(mensagemDeErro(erro, 'Não foi possível salvar.'));
     }
   };
 
   const sair = (oQueHouve: string) => {
     apagarRascunho(o.id);
+    marcarSemRascunho(false); // a saída já foi confirmada
     anunciar(oQueHouve);
     navegar('/');
   };
@@ -163,6 +174,19 @@ function Editor({ inicial }: { inicial: Inicial }) {
   return (
     <>
       <h1 tabIndex={-1}>{salvo ? 'Orçamento' : 'Novo orçamento'}</h1>
+      {vindoDoRascunho ? (
+        <div className="faixa fixo">
+          <p>Você está vendo alterações não salvas.</p>
+          <button type="button" onClick={descartar}>Descartar alterações</button>
+        </div>
+      ) : null}
+      {semRascunho ? (
+        <p className="aviso">
+          O rascunho não está sendo guardado neste aparelho (sem espaço ou bloqueado): sair desta
+          tela, atualizar ou fechar perde as alterações. Salve o orçamento; se não der, gere o PDF
+          no Resumo antes de sair. O PDF só sai com o orçamento completo.
+        </p>
+      ) : null}
       <nav className="etapas" aria-label="Etapas">
         {ETAPAS.map(([secao, nome]) => (
           <button key={secao} type="button" onClick={() => irAte(secao)}>{nome}</button>
@@ -172,7 +196,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
       <ClienteRegiao o={o} mudar={mudar} aoLocalizar={(de, origem) => setPosicao({ de, origem })} />
       <Ambientes o={o} mudar={mudar} />
       <Servicos o={o} r={r} mudar={mudar} />
-      <Custos o={o} r={r} mudar={mudar} semRascunho={semRascunho} />
+      <Custos o={o} r={r} mudar={mudar} />
       <Lojas o={o} lojas={lojas} origem={origemDaPosicao} aoAchar={(novas) => setAchadas({ de: coords, lojas: novas })} />
       <Ia o={o} lojas={lojas ?? []} mudar={mudar} />
       <Resumo o={o} r={r} mudar={mudar} />
@@ -193,9 +217,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
       <div className="barra" role="region" aria-label="Total do orçamento">
         {/* As mensagens ficam na barra: sempre à vista. */}
         <p role="status" className="barra-aviso">
-          {semRascunho
-            ? 'O rascunho não está sendo guardado neste aparelho. Antes de sair, salve o orçamento; para ter uma cópia fora do aparelho, exporte em Configurações.'
-            : ''}
+          {semRascunho ? 'Rascunho não guardado. Gere o PDF antes de sair.' : ''}
         </p>
         <p role="status" className="barra-aviso">{aviso}</p>
         <p className="barra-total" aria-live="polite">

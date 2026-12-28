@@ -17,6 +17,7 @@ import {
   numero,
   semFonte,
   useOnline,
+  useAviso,
 } from '../comum';
 import { compararSugestao } from './comparar';
 
@@ -40,7 +41,7 @@ export function Ia({
   const [descricao, setDescricao] = useState('');
   const [segundos, setSegundos] = useState<number | null>(null);
   const [resposta, setResposta] = useState<Resposta | null>(null);
-  const [aviso, setAviso] = useState('');
+  const [aviso, avisar] = useAviso();
   const pedido = useRef<AbortController | null>(null);
 
   useEffect(
@@ -57,7 +58,7 @@ export function Ia({
 
   const fechar = (texto: string) => {
     setResposta(null);
-    setAviso(texto);
+    avisar(texto);
     focar('titulo-ia');
   };
 
@@ -65,13 +66,13 @@ export function Ia({
     const chave = provedor ? lerChave(provedor) : null;
     if (!provedor || !chave) return;
     if (!o.regiao || o.ambientes.length === 0 || !descricao.trim()) {
-      setAviso('Informe a região, pelo menos um ambiente e a descrição do serviço.');
+      avisar('Informe a região, pelo menos um ambiente e a descrição do serviço.');
       return;
     }
     const controle = new AbortController();
     pedido.current = controle;
     setResposta(null);
-    setAviso('');
+    avisar('');
     setSegundos(0);
     marcarPedidoIa(true);
     const { cidade, uf } = o.regiao;
@@ -85,9 +86,9 @@ export function Ia({
         sinal: controle.signal,
       });
       setResposta({ ...volta, provedor, cidade, uf });
-      setAviso('Sugestão pronta. Confira antes de aplicar.');
+      avisar('Sugestão pronta. Confira antes de aplicar.');
     } catch (erro) {
-      setAviso(mensagemDeErro(erro, 'Não foi possível consultar a IA.'));
+      avisar(mensagemDeErro(erro, 'Não foi possível consultar a IA.'));
     } finally {
       clearInterval(relogio);
       setSegundos(null);

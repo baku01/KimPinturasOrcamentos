@@ -18,12 +18,10 @@ export function Deslocamento({
   o,
   r,
   mudar,
-  semRascunho,
 }: {
   o: Orcamento;
   r: Resultado;
   mudar: (f: (o: Orcamento) => Orcamento) => void;
-  semRascunho: boolean;
 }) {
   const config = lerConfig();
   const hoje = hojeIso();
@@ -73,13 +71,6 @@ export function Deslocamento({
     focar('km-deslocamento');
   };
 
-  const configurar = () => {
-    const pergunta =
-      'O rascunho não está sendo guardado neste aparelho: ao sair desta tela, as alterações se perdem. Sair mesmo assim?';
-    if (semRascunho && !window.confirm(pergunta)) return;
-    navegar(`/config/${o.id}`);
-  };
-
   const remover = () => {
     const digitou = custoDigitado(x) || (!dados.kmEstimado && dados.kmIdaVolta > 0);
     if (digitou && !window.confirm('Remover o deslocamento? Os valores que você digitou serão perdidos.')) return;
@@ -108,7 +99,7 @@ export function Deslocamento({
               {jaCalculado ? 'Recalcular' : 'Usar minhas configurações'}
             </button>
           ) : null}
-          <button type="button" onClick={configurar}>Configurar deslocamento</button>
+          <button type="button" onClick={() => navegar(`/config/${o.id}`)}>Configurar deslocamento</button>
         </div>
 
         <div className="grade-curta">
@@ -133,9 +124,11 @@ export function Deslocamento({
             zeroVazio
             aoMudar={(v) => editar({ dias: v ?? 0 })}
             descricao={
-              sugerido === null
-                ? 'Sem horas nos serviços: informe os dias.'
-                : `Sugestão: ${numero(sugerido)} (função com mais horas, em dias de 8 horas).`
+              sugerido !== null
+                ? `Sugestão: ${numero(sugerido)} (função com mais horas, em dias de 8 horas).`
+                : r.maoDeObra.some((l) => l.unidade === 'm²')
+                  ? 'Sem sugestão: há mão de obra por m², de prazo desconhecido. Informe os dias.'
+                  : 'Sem horas nos serviços: informe os dias.'
             }
           />
           <CampoNumero

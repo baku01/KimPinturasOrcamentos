@@ -1,5 +1,5 @@
 // Formatação, navegação e pequenos utilitários das telas.
-import { useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { Origem, Provedor, Resultado, Superficie } from '../tipos';
 
 export const NOME_PROVEDOR: Record<Provedor, string> = {
@@ -33,10 +33,11 @@ export function numero(valor: number, casas = 2): string {
 
 /**
  * "1.500" é mil e quinhentos; "2.5", "2.50" e "0.500" são decimais; vírgula é sempre o
- * decimal. Vazio, inválido ou ambíguo devolve `null`.
+ * decimal. "R$" na frente e %, m ou m² no fim, que vêm junto ao colar, são ignorados.
+ * Vazio, inválido ou ambíguo devolve `null`.
  */
 export function lerNumero(texto: string): number | null {
-  const limpo = texto.replace(/\s/g, '');
+  const limpo = texto.replace(/\s/g, '').replace(/^R\$/i, '').replace(/(%|m²|m2|m)$/i, '');
   let decimal: string;
   if (/^((\d+|[1-9]\d{0,2}(\.\d{3})+),\d*|,\d+)$/.test(limpo)) {
     decimal = limpo.replace(/\./g, '').replace(',', '.');
@@ -126,9 +127,25 @@ export function trocarEndereco(caminho: string): void {
 
 let ouvinte: ((texto: string) => void) | null = null;
 
-/** Diz o que aconteceu a quem usa leitor de tela. */
+let anuncioPendente: ReturnType<typeof setTimeout> | undefined;
+
+/** Diz o que aconteceu a quem usa leitor de tela. Limpa antes, para ler também o repetido. */
 export function anunciar(texto: string): void {
-  ouvinte?.(texto);
+  clearTimeout(anuncioPendente);
+  ouvinte?.('');
+  anuncioPendente = setTimeout(() => ouvinte?.(texto), 100);
+}
+
+/** Mensagem de status de uma tela, com a mesma limpeza antes de escrever. */
+export function useAviso(): [string, (texto: string) => void] {
+  const [aviso, setAviso] = useState('');
+  const depois = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const avisar = useCallback((texto: string) => {
+    clearTimeout(depois.current);
+    setAviso('');
+    if (texto) depois.current = setTimeout(() => setAviso(texto), 100);
+  }, []);
+  return [aviso, avisar];
 }
 
 export function ouvirAnuncios(novo: (texto: string) => void): () => void {
@@ -149,18 +166,27 @@ export function focar(idElemento: string): void {
   }, 0);
 }
 
-// --- Pedido à IA em andamento -------------------------------------------------------------
+// --- O que se perderia ao sair da tela -----------------------------------------------------
 
 let pedidoIa = false;
+let semRascunho = false;
 const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
 
-export function marcarPedidoIa(ativo: boolean): void {
-  pedidoIa = ativo;
-  if (ativo) window.addEventListener('beforeunload', segurarSaida);
+function vigiarFechamento(): void {
+  if (pedidoIa || semRascunho) window.addEventListener('beforeunload', segurarSaida);
   else window.removeEventListener('beforeunload', segurarSaida);
 }
 
-/** Antes de sair da tela ou recarregar: confirma se há pedido à IA pela metade. */
+export function marcarPedidoIa(ativo: boolean): void {
+  pedidoIa = ativo;
+  vigiarFechamento();
+}
+
+export function marcarSemRascunho(ativo: boolean): void {
+  semRascunho = ativo;
+  vigiarFechamento();
+}
+
 export function podeInterromperIa(): boolean {
   if (!pedidoIa) return true;
   const sair = window.confirm(
@@ -168,6 +194,16 @@ export function podeInterromperIa(): boolean {
   );
   if (sair) marcarPedidoIa(false);
   return sair;
+}
+
+/** Antes de trocar de tela ou atualizar a versão. */
+export function podeSair(): boolean {
+  const pergunta =
+    'O rascunho não está sendo guardado neste aparelho: se sair agora, as alterações se perdem. Gere o PDF antes. Sair mesmo assim?';
+  if (semRascunho && !window.confirm(pergunta)) return false;
+  if (!podeInterromperIa()) return false;
+  marcarSemRascunho(false);
+  return true;
 }
 
 function assinarRede(avisar: () => void): () => void {

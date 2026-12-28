@@ -70,8 +70,9 @@ export function CampoEscolha({
 }
 
 /**
- * Número com vírgula e teclado decimal. Vazio ou não entendido vira `null`; ao sair do
- * campo o valor é reescrito como foi entendido.
+ * Número com vírgula e teclado decimal. Vazio vira `null`. Texto não entendido não muda o
+ * valor, para não apagar o que já valia (com `vazioSeRecusado`, vira `null`: é para quem
+ * só usa o valor ao enviar). Ao sair do campo o valor é reescrito como foi entendido.
  * Com `zeroVazio`, o zero recebido aparece como campo em branco.
  */
 export function CampoNumero({
@@ -81,6 +82,7 @@ export function CampoNumero({
   casas = 4,
   zeroVazio = false,
   reais = false,
+  vazioSeRecusado = false,
   descricao,
 }: {
   rotulo: string;
@@ -89,6 +91,7 @@ export function CampoNumero({
   casas?: number;
   zeroVazio?: boolean;
   reais?: boolean;
+  vazioSeRecusado?: boolean;
   descricao?: ReactNode;
 }) {
   const id = useId();
@@ -125,13 +128,16 @@ export function CampoNumero({
           if (!recusado) setTexto(escrever(valor));
         }}
         onChange={(e) => {
-          setTexto(e.target.value);
-          aoMudar(lerNumero(e.target.value));
+          const digitado = e.target.value;
+          setTexto(digitado);
+          const lido = lerNumero(digitado);
+          if (lido !== null || digitado.trim() === '' || vazioSeRecusado) aoMudar(lido);
         }}
       />
       {recusado ? (
         <p className="alerta" id={`${id}-erro`}>
           Número não entendido. Escreva como 1.500,50.
+          {escrever(valor) ? ` Continua valendo: ${escrever(valor)}.` : ''}
         </p>
       ) : null}
       {descricao ? (

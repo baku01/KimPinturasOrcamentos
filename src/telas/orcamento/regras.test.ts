@@ -9,6 +9,7 @@ import {
   calcularViagem,
   custoDigitado,
   definirEmbalagem,
+  detalheDoRascunho,
   editarDeslocamento,
   gruposPendentes,
   mensagemDoPlano,
@@ -21,6 +22,7 @@ import {
   rascunhoTemConteudo,
   referenciaPorUnidade,
   removerAmbiente,
+  rotuloDoRascunho,
   trocarMedida,
 } from './regras';
 
@@ -130,6 +132,28 @@ describe('planejarServicos', () => {
     expect(segundo.confirmar.join()).toContain('outro acabamento');
   });
 
+  it('confirma serviço de qualquer ambiente que entraria em mais de um', () => {
+    const porta: Ambiente = { ...fachada, id: 'porta', nome: 'Porta' };
+    const plano = planejarServicos(com(comodo, porta, fachada), TODOS, preset('madeira'), 'paredes');
+    expect(plano.confirmar).toHaveLength(1);
+    expect(plano.confirmar[0]).toContain('Porta, Fachada');
+    expect(planejarServicos(com(comodo, porta), TODOS, preset('madeira'), 'paredes').confirmar).toEqual([]);
+  });
+
+  it('no teto, oferece a pintura de teto no lugar da de parede', () => {
+    const ids = preset('parede-nova-interna');
+    expect(planejarServicos(com(comodo), 'sala', ids, 'teto').oferta).toContain('não vai no teto');
+    const aceito = planejarServicos(com(comodo), 'sala', ids, 'teto', true);
+    expect(aceito.itens.map((i) => i.catalogoId)).toEqual([
+      'selador-interno',
+      'massa-corrida',
+      'pintura-teto',
+    ]);
+    expect(planejarServicos(com(comodo), 'sala', ids, 'paredes').oferta).toBeNull();
+    const comTeto = incluir(com(comodo), 'sala', ['pintura-teto']);
+    expect(planejarServicos(comTeto, 'sala', ids, 'teto').oferta).toBeNull();
+  });
+
   it('não põe teto nem peça de área onde não cabem, e não repete', () => {
     expect(planejarServicos(com(fachada), 'fachada', ['pintura-teto'], 'teto').itens).toEqual([]);
     expect(planejarServicos(com(comodo), 'sala', ['esmalte-metal'], 'paredes').itens).toEqual([]);
@@ -153,6 +177,16 @@ describe('o que se perde ao remover', () => {
     expect(perdas.join()).toContain('valor por hora');
     expect(precosPerdidos(o, removerAmbiente(o, 'sala'))).toEqual([]);
   });
+
+  it('conta o preço vindo da IA', () => {
+    const o = incluir(com(comodo), 'sala', ['pintura-parede-interna']);
+    const daIa: Preco = {
+      centavos: 100,
+      origem: { tipo: 'ia', provedor: 'anthropic', url: null, data: '2000-01-01' },
+    };
+    const comIa = { ...o, funcoes: o.funcoes.map((f) => ({ ...f, precoHora: daIa })) };
+    expect(precosPerdidos(comIa, removerAmbiente(comIa, 'sala')).join()).toContain('valor por hora');
+  });
 });
 
 describe('preço por unidade', () => {
@@ -166,8 +200,8 @@ describe('preço por unidade', () => {
     const referencia = referenciaPorUnidade(o, insumo?.id ?? '');
     expect(referencia).toBeGreaterThan(0);
     const preco = (centavos: number): Preco => ({ ...digitado, centavos });
-    expect(pareceLataNoCampoPorUnidade(preco((referencia ?? 0) * 4 + 1), referencia)).toBe(true);
-    expect(pareceLataNoCampoPorUnidade(preco((referencia ?? 0) * 4), referencia)).toBe(false);
+    expect(pareceLataNoCampoPorUnidade(preco((referencia ?? 0) * 2), referencia)).toBe(true);
+    expect(pareceLataNoCampoPorUnidade(preco((referencia ?? 0) * 2 - 1), referencia)).toBe(false);
     expect(referenciaPorUnidade(com(comodo), 'qualquer')).toBeNull();
   });
 
@@ -194,6 +228,15 @@ describe('resumo, nomes e rascunho', () => {
   it('não repete o nome padrão', () => {
     expect(nomeNovoAmbiente([])).toBe('Ambiente 1');
     expect(nomeNovoAmbiente([{ ...comodo, nome: 'Ambiente 2' }])).toBe('Ambiente 3');
+  });
+
+  it('distingue rascunhos sem nome ou de nome repetido', () => {
+    const um = com(comodo);
+    const nomeado = { ...um, cliente: { ...um.cliente, nome: 'Cliente Fictício' } };
+    expect(detalheDoRascunho(um)).toBe('criado em 01/01/2000, sem cidade, 1 ambiente');
+    expect(rotuloDoRascunho(um, [um])).toBe('Cliente sem nome, criado em 01/01/2000, sem cidade, 1 ambiente');
+    expect(rotuloDoRascunho(nomeado, [nomeado])).toBe('Cliente Fictício');
+    expect(rotuloDoRascunho(nomeado, [nomeado, { ...nomeado, id: 'outro' }])).toContain('sem cidade');
   });
 
   it('qualquer campo preenchido protege o rascunho', () => {

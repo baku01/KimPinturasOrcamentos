@@ -1,21 +1,26 @@
 import { useState } from 'react';
 import {
   apagarRascunho,
+  apagarRascunhosIlegiveis,
   excluir,
   itensIgnorados,
   lerConfig,
   listar,
   listarRascunhos,
   obter,
+  rascunhosIlegiveis,
 } from '../armazenamento';
 import { calcular } from '../calculo';
 import { novoOrcamento } from '../padroes';
 import { ehIosNaoInstalado } from '../pwa';
 import type { Orcamento } from '../tipos';
 import { AVISO_IOS, anunciar, dataDe, focar, navegar, textoDoTotal } from './comum';
-import { rascunhoTemConteudo } from './orcamento/regras';
-
-const nomeDe = (o: Orcamento) => o.cliente.nome.trim() || 'Cliente sem nome';
+import {
+  detalheDoRascunho,
+  nomeDoCliente as nomeDe,
+  rascunhoTemConteudo,
+  rotuloDoRascunho,
+} from './orcamento/regras';
 
 /** Rascunhos em aberto: os de orçamento salvo e os novos com algo preenchido. */
 function emAberto(): { o: Orcamento; salvo: boolean }[] {
@@ -29,6 +34,8 @@ export function Lista() {
   const [lista, setLista] = useState(() => listar());
   const [rascunhos, setRascunhos] = useState(emAberto);
   const [ignorados] = useState(itensIgnorados);
+  const [ilegiveis, setIlegiveis] = useState(rascunhosIlegiveis);
+  const abertos = rascunhos.map((x) => x.o);
 
   const recarregar = (oQueHouve: string) => {
     setLista(listar());
@@ -45,9 +52,17 @@ export function Lista() {
   };
 
   const descartar = (o: Orcamento) => {
-    if (!window.confirm(`Descartar o rascunho de ${nomeDe(o)}? Não dá para desfazer.`)) return;
+    const rotulo = rotuloDoRascunho(o, abertos);
+    if (!window.confirm(`Descartar o rascunho de ${rotulo}? Não dá para desfazer.`)) return;
     apagarRascunho(o.id);
-    recarregar(`Rascunho de ${nomeDe(o)} descartado.`);
+    recarregar(`Rascunho de ${rotulo} descartado.`);
+  };
+
+  const apagarIlegiveis = () => {
+    if (!window.confirm('Apagar os rascunhos que não abrem? Não dá para desfazer.')) return;
+    apagarRascunhosIlegiveis();
+    setIlegiveis(rascunhosIlegiveis());
+    recarregar('Rascunhos ilegíveis apagados.');
   };
 
   return (
@@ -66,6 +81,18 @@ export function Lista() {
         </p>
       ) : null}
 
+      {ilegiveis > 0 ? (
+        <div className="aviso">
+          <p>
+            {ilegiveis} rascunho(s) com dados danificados não abrem, mas continuam guardando dados
+            neste aparelho.
+          </p>
+          <button type="button" className="perigo" onClick={apagarIlegiveis}>
+            Apagar rascunhos ilegíveis
+          </button>
+        </div>
+      ) : null}
+
       {rascunhos.length > 0 ? (
         <section aria-labelledby="titulo-rascunhos">
           <h2 id="titulo-rascunhos">Rascunhos não salvos</h2>
@@ -74,11 +101,12 @@ export function Lista() {
               <li key={o.id} className="cartao">
                 <h3>{nomeDe(o)}</h3>
                 <p>{salvo ? 'Alterações não salvas em um orçamento salvo.' : 'Orçamento ainda não salvo.'}</p>
+                <p className="nota">{detalheDoRascunho(o)}</p>
                 <div className="acoes">
-                  <button type="button" aria-label={`Retomar rascunho de ${nomeDe(o)}`} onClick={() => navegar(`/orcamento/${o.id}`)}>
+                  <button type="button" aria-label={`Retomar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => navegar(`/orcamento/${o.id}`)}>
                     Retomar
                   </button>
-                  <button type="button" className="perigo" aria-label={`Descartar rascunho de ${nomeDe(o)}`} onClick={() => descartar(o)}>
+                  <button type="button" className="perigo" aria-label={`Descartar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => descartar(o)}>
                     Descartar
                   </button>
                 </div>

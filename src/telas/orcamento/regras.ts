@@ -24,7 +24,7 @@ import type {
   Resultado,
   Superficie,
 } from '../../tipos';
-import { NOME_SUPERFICIE, dinheiro, numero } from '../comum';
+import { NOME_SUPERFICIE, dataDe, dinheiro, numero } from '../comum';
 
 export const TODOS = 'todos';
 export type Onde = 'paredes' | 'teto';
@@ -73,25 +73,28 @@ export function trocarMedida(o: Orcamento, ambienteId: string, tipo: Medidas['ti
 const informado = (p: Preco) =>
   p.centavos !== null && (p.origem?.tipo === 'digitado' || p.origem?.tipo === 'loja');
 
-/** Preços informados pelo usuário que existem em `antes` e somem em `depois`. */
+// O de referência volta sozinho; digitado, de loja e da IA não.
+const seriaPerdido = (p: Preco) => p.centavos !== null && p.origem !== null && p.origem.tipo !== 'referencia';
+
+/** Preços informados pela pessoa ou pela IA que existem em `antes` e somem em `depois`. */
 export function precosPerdidos(antes: Orcamento, depois: Orcamento): string[] {
   const perdas: string[] = [];
   for (const insumo of antes.insumos) {
     if (depois.insumos.some((i) => i.id === insumo.id)) continue;
     for (const e of insumo.embalagens) {
-      if (informado(e.preco)) {
+      if (seriaPerdido(e.preco)) {
         perdas.push(`preço de ${insumo.nome} (${numero(e.tamanho)} ${insumo.unidade})`);
       }
     }
   }
   for (const funcao of antes.funcoes) {
-    if (!depois.funcoes.some((f) => f.id === funcao.id) && informado(funcao.precoHora)) {
+    if (!depois.funcoes.some((f) => f.id === funcao.id) && seriaPerdido(funcao.precoHora)) {
       perdas.push(`valor por hora de ${funcao.nome}`);
     }
   }
   for (const servico of antes.servicos) {
     if (depois.servicos.some((s) => s.id === servico.id)) continue;
-    if (servico.maoDeObra.modo === 'm2' && informado(servico.maoDeObra.preco)) {
+    if (servico.maoDeObra.modo === 'm2' && seriaPerdido(servico.maoDeObra.preco)) {
       perdas.push(`preço por m² de ${servico.nome}`);
     }
   }
@@ -122,21 +125,58 @@ export interface Plano {
   adicionados: string[]; // um texto por item
   confirmar: string[]; // dúvidas que o usuário precisa aceitar antes
   ignorados: string[]; // o que ficou de fora e por quê
+  oferta: string | null; // pergunta para pôr a pintura de teto no lugar da de parede
 }
 
 const catalogo = (id: string) => CATALOGO.find((c) => c.id === id);
+
+/** Madeira, metal, piso: não é certo que todo ambiente do lote seja desse material. */
+function emVariosAmbientes(o: Orcamento, itens: ItemPlanejado[]): string[] {
+  const porLugares = new Map<string, string[]>(); // ambientes -> serviços
+  for (const catalogoId of new Set(itens.map((i) => i.catalogoId))) {
+    if (superficiesDoServico(catalogoId).ambiente !== 'qualquer') continue;
+    const ids = new Set(itens.filter((i) => i.catalogoId === catalogoId).map((i) => i.ambienteId));
+    if (ids.size < 2) continue;
+    const lugares = o.ambientes
+      .filter((a) => ids.has(a.id))
+      .map((a) => a.nome || 'ambiente sem nome')
+      .join(', ');
+    porLugares.set(lugares, [...(porLugares.get(lugares) ?? []), catalogo(catalogoId)?.nome ?? catalogoId]);
+  }
+  return Array.from(
+    porLugares,
+    ([lugares, servicos]) =>
+      `${servicos.join(', ')}: vai entrar em ${lugares}. Para incluir em um só, cancele e escolha o ambiente.`,
+  );
+}
 
 export function planejarServicos(
   o: Orcamento,
   alvo: string, // id do ambiente ou TODOS
   catalogoIds: string[],
   onde: Onde,
+  pinturaDeTeto = false, // a oferta foi aceita
 ): Plano {
-  const plano: Plano = { itens: [], adicionados: [], confirmar: [], ignorados: [] };
+  const plano: Plano = { itens: [], adicionados: [], confirmar: [], ignorados: [], oferta: null };
   const escolheSuperficie = precisaEscolherSuperficie(catalogoIds);
 
   for (const ambiente of o.ambientes.filter((a) => alvo === TODOS || a.id === alvo)) {
-    for (const catalogoId of catalogoIds) {
+    for (const escolhido of catalogoIds) {
+      let catalogoId = escolhido;
+      const paredeNoTeto =
+        ambiente.medidas.tipo === 'comodo' &&
+        escolheSuperficie &&
+        onde === 'teto' &&
+        escolhido === 'pintura-parede-interna';
+      if (paredeNoTeto && pinturaDeTeto) catalogoId = 'pintura-teto';
+      else if (paredeNoTeto) {
+        const temPintura = o.servicos.some(
+          (s) => s.ambienteId === ambiente.id && s.catalogoId === 'pintura-teto',
+        );
+        if (!temPintura) {
+          plano.oferta = `"${catalogo(escolhido)?.nome ?? escolhido}" não vai no teto. Incluir "${catalogo('pintura-teto')?.nome ?? 'Pintura de teto'}" no lugar?`;
+        }
+      }
       const servico = catalogo(catalogoId);
       if (!servico) continue;
       const { superficies, ambiente: uso } = superficiesDoServico(catalogoId);
@@ -198,6 +238,7 @@ export function planejarServicos(
       plano.adicionados.push(rotulo);
     }
   }
+  if (alvo === TODOS) plano.confirmar.push(...emVariosAmbientes(o, plano.itens));
   return plano;
 }
 
@@ -213,6 +254,10 @@ export function mensagemDoPlano({ adicionados, ignorados }: Plano): string {
     adicionados.length > 0 ? `Adicionado: ${adicionados.join('; ')}.` : 'Nada foi adicionado.';
   return ignorados.length > 0 ? `${entrou} Ignorado: ${ignorados.join('; ')}.` : entrou;
 }
+
+/** Selador e massa no teto: a tabela só tem a produtividade de parede. */
+export const usaHorasDeParede = (s: { catalogoId: string | null; superficie: Superficie }): boolean =>
+  s.superficie === 'teto' && (s.catalogoId === 'massa-corrida' || s.catalogoId === 'selador-interno');
 
 // --- Materiais ----------------------------------------------------------------------------
 
@@ -230,9 +275,9 @@ export function referenciaPorUnidade(o: Orcamento, insumoId: string): number | n
   return insumo?.embalagens[0]?.preco.centavos ?? null;
 }
 
-/** Preço por unidade muito acima da referência: provavelmente é o preço da lata. */
+/** Preço por unidade a partir do dobro da referência: pode ser o preço da lata. */
 export function pareceLataNoCampoPorUnidade(preco: Preco, referencia: number | null): boolean {
-  return informado(preco) && referencia !== null && (preco.centavos ?? 0) > 4 * referencia;
+  return informado(preco) && referencia !== null && referencia > 0 && (preco.centavos ?? 0) >= 2 * referencia;
 }
 
 /** Um tamanho por vez: informar de novo o mesmo tamanho troca o preço. */
@@ -279,6 +324,22 @@ export function rascunhoTemConteudo(o: Orcamento, branco: Orcamento): boolean {
   return conteudo(o) !== conteudo(branco);
 }
 
+export const nomeDoCliente = (o: Orcamento) => o.cliente.nome.trim() || 'Cliente sem nome';
+
+/** O que distingue um rascunho: data, cidade e quantos ambientes. */
+export function detalheDoRascunho(o: Orcamento): string {
+  const cidade = o.regiao ? `${o.regiao.cidade} - ${o.regiao.uf}` : 'sem cidade';
+  const n = o.ambientes.length;
+  return `criado em ${dataDe(o.criadoEm)}, ${cidade}, ${n} ${n === 1 ? 'ambiente' : 'ambientes'}`;
+}
+
+/** Nome para botões e perguntas: sem nome de cliente, ou repetido, leva o detalhe junto. */
+export function rotuloDoRascunho(o: Orcamento, todos: Orcamento[]): string {
+  const nome = nomeDoCliente(o);
+  const unico = o.cliente.nome.trim() !== '' && todos.filter((x) => nomeDoCliente(x) === nome).length === 1;
+  return unico ? nome : `${nome}, ${detalheDoRascunho(o)}`;
+}
+
 // --- Deslocamento -------------------------------------------------------------------------
 
 type Viagem = Pick<Config, 'base' | 'veiculo'>;
@@ -291,8 +352,10 @@ const SEM_DADOS: Deslocamento = {
   outrosPorDia: Number.NaN,
 };
 
+/** O mesmo extra que `aplicarDeslocamento` substitui. */
 export const acharDeslocamento = (o: Orcamento): Extra | undefined =>
-  o.extras.find((x) => x.catalogoId === 'deslocamento' || x.deslocamento !== undefined);
+  o.extras.find((x) => x.deslocamento !== undefined) ??
+  o.extras.find((x) => x.catalogoId === 'deslocamento');
 
 export const dadosDaViagem = (x: Extra | undefined): Deslocamento => x?.deslocamento ?? SEM_DADOS;
 

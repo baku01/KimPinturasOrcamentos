@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { EXTRAS_SUGERIDOS, novoExtra } from '../../padroes';
 import type { Extra, Insumo, LinhaMaterial, Orcamento, Percentuais, Preco, Resultado } from '../../tipos';
 import { CampoNumero, CampoPreco, CampoTexto } from '../campos';
-import { anunciar, dinheiro, focar, hojeIso, linkSeguro, numero, semFonte } from '../comum';
+import { anunciar, dinheiro, focar, hojeIso, linkSeguro, numero, semFonte, useAviso } from '../comum';
 import { Deslocamento } from './Deslocamento';
 import {
   acharDeslocamento,
@@ -28,17 +28,7 @@ const BOTOES_DE_EXTRA = EXTRAS_SUGERIDOS.filter(
   (e) => !e.id.endsWith('-montagem') && e.id !== 'deslocamento',
 );
 
-export function Custos({
-  o,
-  r,
-  mudar,
-  semRascunho,
-}: {
-  o: Orcamento;
-  r: Resultado;
-  mudar: Mudar;
-  semRascunho: boolean;
-}) {
+export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
   // A linha do deslocamento aparece só no bloco dela.
   const viagem = acharDeslocamento(o);
   const outrosExtras = o.extras.filter((x) => x.id !== viagem?.id);
@@ -116,7 +106,7 @@ export function Custos({
         </ul>
       )}
 
-      <Deslocamento o={o} r={r} mudar={mudar} semRascunho={semRascunho} />
+      <Deslocamento o={o} r={r} mudar={mudar} />
 
       <h3 id="titulo-extras" tabIndex={-1}>Extras</h3>
       {outrosExtras.map((x, i) => {
@@ -259,8 +249,8 @@ function CartaoInsumo({
             />
             {porUnidade && pareceLataNoCampoPorUnidade(embalagem.preco, referencia) ? (
               <p className="alerta" role="alert">
-                Este campo é o preço por {unidade}, não o da {recipiente}. Para o preço da{' '}
-                {recipiente}, use “Informar preço da {recipiente}” acima.
+                Confira se este é o preço de 1 {unidade}, e não da {recipiente} inteira. O preço
+                da {recipiente} vai em “Informar preço da {recipiente}”, acima.
               </p>
             ) : null}
             <button
@@ -297,17 +287,17 @@ function NovaEmbalagem({
   const [preco, setPreco] = useState<number | null>(null);
   const [loja, setLoja] = useState('');
   const [link, setLink] = useState('');
-  const [aviso, setAviso] = useState('');
+  const [aviso, avisar] = useAviso();
 
   const adicionar = (e: FormEvent) => {
     e.preventDefault();
     if (tamanho === null || tamanho <= 0 || preco === null) {
-      setAviso('Preencha o tamanho e o preço.');
+      avisar('Preencha o tamanho e o preço.');
       return;
     }
     const url = link.trim() ? linkSeguro(link) : null;
     if (link.trim() && !url) {
-      setAviso('O link precisa começar com http:// ou https://.');
+      avisar('O link precisa começar com http:// ou https://.');
       return;
     }
     const data = hojeIso();
@@ -319,7 +309,7 @@ function NovaEmbalagem({
     setPreco(null);
     setLoja('');
     setLink('');
-    setAviso(`Preço da ${recipiente} de ${numero(tamanho)} ${insumo.unidade} incluído.`);
+    avisar(`Preço da ${recipiente} de ${numero(tamanho)} ${insumo.unidade} incluído.`);
   };
 
   return (
@@ -334,8 +324,8 @@ function NovaEmbalagem({
         </div>
       ) : null}
       <div className="grade-curta">
-        <CampoNumero rotulo={`Tamanho da ${recipiente} (${insumo.unidade})`} valor={tamanho} aoMudar={setTamanho} />
-        <CampoNumero rotulo={`Preço da ${recipiente} (R$)`} valor={preco} casas={2} reais aoMudar={setPreco} />
+        <CampoNumero rotulo={`Tamanho da ${recipiente} (${insumo.unidade})`} valor={tamanho} vazioSeRecusado aoMudar={setTamanho} />
+        <CampoNumero rotulo={`Preço da ${recipiente} (R$)`} valor={preco} casas={2} reais vazioSeRecusado aoMudar={setPreco} />
         <CampoTexto rotulo="Loja (opcional)" valor={loja} aoMudar={setLoja} />
         {loja.trim() ? (
           <CampoTexto rotulo="Link do preço (opcional)" valor={link} aoMudar={setLink} inputMode="url" />
