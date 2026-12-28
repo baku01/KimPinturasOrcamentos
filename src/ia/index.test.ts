@@ -345,6 +345,11 @@ describe('aplicarSugestao', () => {
     'Combustível',
     'Gasolina',
     'Deslocamento até a obra com material',
+    'Ida e volta à obra',
+    'Transporte da equipe e material',
+    'Transporte dos pintores e material',
+    'Deslocamento de pessoas e material',
+    'Transporte de material e do pessoal',
   ])('não cria extra de ida do prestador: %s', (descricao) => {
     const base = orcamento();
     expect(comExtras(base, descricao)).toEqual(base);
@@ -357,7 +362,10 @@ describe('aplicarSugestao', () => {
     'Transporte de material',
     'Transporte de tintas e materiais',
     'Retirada e transporte do entulho',
-  ])('cria o extra de carga: %s', (descricao) => {
+    'Frete',
+    'Frete de material',
+    'Entrega de material',
+  ])('cria o extra de carga ou de custo do material: %s', (descricao) => {
     expect(comExtras(orcamento(), descricao).extras).toMatchObject([{ descricao }]);
   });
 

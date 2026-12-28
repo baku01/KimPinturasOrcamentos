@@ -128,15 +128,17 @@ function semServicosQueNaoCabem(s: Sugestao, pedido: PedidoIA): Sugestao {
 const chaveDe = (descricao: string) => descricao.trim().toLocaleLowerCase('pt-BR');
 
 // Ida do prestador à obra, que o app calcula: a IA não cria nem muda. Levar móveis,
-// material ou entulho é outro serviço. Os dois padrões valem sobre o texto sem acentos.
+// material ou entulho é outro serviço, a não ser que a descrição cite também quem vai.
+// Os três padrões valem sobre o texto sem acentos.
 const IDA_A_OBRA =
-  /\b(desloca\w*|transport\w*|viage(m|ns)|pedagios?|estacionamentos?|combustive(l|is)|gasolina)\b/;
+  /\b(desloca\w*|transport\w*|idas? e voltas?|viage(m|ns)|pedagios?|estacionamentos?|combustive(l|is)|gasolina)\b/;
+const PESSOAS = /\b(equipes?|pintor(es|as?)?|pessoas?|pessoal|ajudantes?)\b/;
 const CARGA =
   /\b(de|do|da|dos|das|transportar|deslocar)\s+((os|as|o|todos?|todas?|[a-z]+ e)\s+)*(movel|moveis|mobilia|material|materiais|entulhos?)\b/;
 
 function ehDeslocamento(descricao: string): boolean {
   const texto = semAcento(descricao);
-  return IDA_A_OBRA.test(texto) && !CARGA.test(texto);
+  return IDA_A_OBRA.test(texto) && (PESSOAS.test(texto) || !CARGA.test(texto));
 }
 
 const ehAndaime = (descricao: string) => /\bandaimes?\b/.test(semAcento(descricao));
