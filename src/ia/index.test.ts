@@ -123,6 +123,26 @@ describe('montarPedido', () => {
     expect(pedido.descricaoServico).toBe('falar em [removido]');
   });
 
+  it('remove o logradouro e o telefone escrito com outra formatação', () => {
+    const o: Orcamento = {
+      ...orcamento(),
+      cliente: {
+        nome: '',
+        contato: '(00) 90000-1234',
+        enderecoObra: 'Rua das Flores Inventadas, 10, Bairro Fictício',
+      },
+    };
+    const descrever = (texto: string) => montarPedido(o, [], texto).descricaoServico;
+    expect(descrever('obra na rua das flores inventadas, portão azul')).toBe(
+      'obra na [removido], portão azul',
+    );
+    for (const telefone of ['00900001234', '00 9 0000 1234', '(00) 90000.1234']) {
+      expect(descrever(`ligar ${telefone} cedo`)).toBe('ligar [removido] cedo');
+    }
+    // Outro número, com um dígito a mais, fica.
+    expect(descrever('nota 009000012345')).toBe('nota 009000012345');
+  });
+
   it('não corta os nomes do catálogo que coincidem com o nome do cliente', () => {
     const o: Orcamento = {
       ...orcamento(),

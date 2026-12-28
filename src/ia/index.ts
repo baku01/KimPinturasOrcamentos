@@ -55,11 +55,27 @@ const PREPOSICOES = ['das', 'dos', 'del', 'der', 'van', 'von']; // as de 2 letra
 const semAcento = (s: string) =>
   s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 
+const ENTRE_DIGITOS = '[\\s().–-]*';
+const NUMERO = new RegExp(`\\d(?:${ENTRE_DIGITOS}\\d)*`, 'gu');
+
+/** Tira os telefones do contato escritos com outra pontuação (8 dígitos ou mais). */
+function semTelefones(texto: string, contato: string): string {
+  return (contato.match(NUMERO) ?? [])
+    .map((numero) => numero.replace(/\D/g, ''))
+    .filter((digitos) => digitos.length >= 8)
+    .reduce((limpo, digitos) => {
+      const padrao = digitos.split('').join(ENTRE_DIGITOS);
+      return limpo.replace(new RegExp(`(?<!\\d)[+(]*${padrao}(?!\\d)`, 'gu'), '[removido]');
+    }, texto);
+}
+
 /** Tira do texto livre o nome, o contato e o endereço do cliente, se foram repetidos nele. */
 function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string {
   let limpo = texto;
-  // Contato e endereço antes do nome, que pode fazer parte deles.
-  for (const dado of [cliente.contato, cliente.enderecoObra, cliente.nome]) {
+  // Contato e endereço antes do nome, que pode fazer parte deles. Do endereço sai também
+  // só o logradouro (antes da primeira vírgula).
+  const [logradouro = ''] = cliente.enderecoObra.split(',');
+  for (const dado of [cliente.contato, cliente.enderecoObra, logradouro, cliente.nome]) {
     const trecho = dado.trim();
     if (trecho.length < 3) continue;
     const literal = trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -68,6 +84,7 @@ function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string
       '[removido]',
     );
   }
+  limpo = semTelefones(limpo, cliente.contato);
   // Depois cada parte do nome ("dona Ana" para "Ana Souza"), só como palavra inteira.
   const partes = new Set(
     semAcento(cliente.nome)

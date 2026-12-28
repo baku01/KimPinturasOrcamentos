@@ -13,7 +13,7 @@ import {
   type Chamada,
 } from './esquema';
 
-const LIMITE_MS = 5 * 60 * 1000;
+const LIMITE_MS = 10 * 60 * 1000;
 
 // Só o que se usa; o resto da resposta é ignorado.
 const link = z.object({ url: z.string().nullish() });

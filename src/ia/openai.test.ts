@@ -182,14 +182,14 @@ describe('OpenAI', () => {
     expect(sinalEnviado()?.aborted).toBe(true);
   });
 
-  it('desiste depois de 5 minutos', async () => {
+  it('desiste depois de 10 minutos', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     pendurar();
     const espera = expect(pedir()).rejects.toMatchObject({
       codigo: 'indisponivel',
       message: 'A IA demorou demais para responder.',
     });
-    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1);
     expect(sinalEnviado()?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await espera;
