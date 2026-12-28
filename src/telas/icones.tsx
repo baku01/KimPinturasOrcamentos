@@ -1,7 +1,13 @@
 // Ícones da conversa. Os de preenchimento vêm do Apps SDK UI (MIT, Copyright 2025 OpenAI:
 // ver public/licencas-de-terceiros.txt); os de traço são do próprio aplicativo.
 import { useId } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+
+const traco = (desenho: ReactNode) => (
+  <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    {desenho}
+  </g>
+);
 
 const ICONES = {
   menu: (
@@ -45,11 +51,47 @@ const ICONES = {
       <path fill="currentColor" d="M12 9.25C10.8954 9.25 10 10.1454 10 11.25C10 12.3546 10.8954 13.25 12 13.25C13.1046 13.25 14 12.3546 14 11.25C14 10.1454 13.1046 9.25 12 9.25ZM8 11.25C8 9.04086 9.79086 7.25 12 7.25C14.2091 7.25 16 9.04086 16 11.25C16 13.4591 14.2091 15.25 12 15.25C9.79086 15.25 8 13.4591 8 11.25Z"/><path fill="currentColor" d="M12.4258 22.6548C12.1561 22.7817 11.8432 22.7814 11.5736 22.6545C11.5355 22.6366 11.4978 22.618 11.4601 22.5993C11.3914 22.5652 11.2932 22.5156 11.1698 22.4508C10.9231 22.3212 10.5748 22.1306 10.1586 21.8817C9.32846 21.3852 8.21721 20.6503 7.10105 19.6983C4.9064 17.8264 2.5 14.9472 2.5 11.25C2.5 6.00329 6.75329 1.75 12 1.75C17.2467 1.75 21.5 6.00329 21.5 11.25C21.5 14.9472 19.0936 17.8264 16.8989 19.6983C15.7828 20.6503 14.6715 21.3852 13.8414 21.8817C13.4252 22.1306 13.0769 22.3212 12.8302 22.4508C12.6965 22.521 12.5623 22.5903 12.4258 22.6548ZM4.5 11.25C4.5 14.0528 6.3436 16.4236 8.39895 18.1767C9.40779 19.0372 10.4215 19.7085 11.1851 20.1652C11.5113 20.3602 11.7897 20.5149 12 20.6273C12.2103 20.5149 12.4887 20.3602 12.8149 20.1652C13.5785 19.7085 14.5922 19.0372 15.6011 18.1767C17.6564 16.4236 19.5 14.0528 19.5 11.25C19.5 7.10786 16.1421 3.75 12 3.75C7.85786 3.75 4.5 7.10786 4.5 11.25Z"/>
     </>
   ),
-  wall: (
+  // Parede de dentro: o canto de um cômodo, com o rodapé.
+  parede: traco(<path d="M3 4h13v14H3zM16 4l5 3v14l-5-3M3 15h13l5 3" />),
+  alvenaria: traco(<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 14.5h18M9 4v5.5M15 9.5v5M9 14.5V20"/></>),
+  muro: traco(<path d="M3 21V8h3v13M18 21V8h3v13M2.5 8h4M17.5 8h4M6 11h12M6 16h12M12 11v5M9 16v5M15 16v5M2 21h20" />),
+  azulejo: traco(<><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></>),
+  textura: traco(<><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M6 8.5q1.5-2 3 0t3 0t3 0t3 0M6 13q1.5-2 3 0t3 0t3 0t3 0M6 17.5q1.5-2 3 0t3 0t3 0t3 0"/></>),
+  fachada: traco(<path d="M3 21V10l9-7 9 7v11M2 21h20M7 11h3v3H7zM14 11h3v3h-3zM10 21v-4h4v4" />),
+  apartamento: traco(<path d="M5 21V3h14v18M3 21h18M8.5 7h2M13.5 7h2M8.5 11h2M13.5 11h2M8.5 15h2M13.5 15h2" />),
+  comercio: traco(<path d="M4 11v10h16V11M3 9l2-6h14l2 6M3 9q1.5 3 4.5 0q1.5 3 4.5 0q1.5 3 4.5 0q1.5 3 4.5 0M9 21v-6h6v6" />),
+  quarto: traco(<><path d="M3 5v15M3 16h18M21 20v-7a3 3 0 0 0-3-3h-7v6"/><circle cx="7" cy="12" r="1.75"/></>),
+  sala: traco(<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3M3 12a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v6H3zM6 18v2M18 18v2" />),
+  cozinha: traco(<path d="M5 12h14v5a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3zM3 12h18M9 3c-1.5 2 1.5 3 0 6M15 3c-1.5 2 1.5 3 0 6" />),
+  banheiro: traco(<path d="M3 12h18M4 12v3a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4v-3M6 12V6a2 2 0 0 1 4 0M8 19l-1 2M16 19l1 2" />),
+  corredor: traco(<path d="M3 3l6 6v6l-6 6M21 3l-6 6v6l6 6M9 9h6M9 15h6" />),
+  carro: traco(<><path d="M3 17v-5l2.5-5h13L21 12v5H3zM3 12h18M6 17v2M18 17v2"/><path d="M7 14.5v.01M17 14.5v.01"/></>),
+  area: traco(<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />),
+  moveis: traco(<path d="M4 4h16v15H4zM4 9h16M4 14h16M10.5 6.5h3M10.5 11.5h3M10.5 16.5h3M6 19v2M18 19v2" />),
+  piso: traco(<path d="M7 6h10l4 13H3zM12 6v13M5 13h14" />),
+  cliente: traco(<><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>),
+  olho: traco(<><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></>),
+  escada: traco(<path d="M8 3L5 21M16 3l3 18M7.5 7h9M6.7 11.5h10.6M6 16h12" />),
+  regua: traco(<path d="M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l2 2M13 6l2 2" />),
+  interrogacao: traco(<><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17v.01"/></>),
+  lisa: traco(<><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 13l6-6M11 17l6-6"/></>),
+  brilho: traco(<path d="M11 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2zM18 3v4M16 5h4" />),
+  buraco: traco(<path d="M9 4l4 2 4-1 1 5 3 3-4 2-1 5-5-2-5 2v-5l-3-3 4-3z" />),
+  descascando: traco(<path d="M4 3h16v10l-8 8H4zM12 21c1-4 0-6 8-8-5 1-8 3-8 8z" />),
+  mancha: traco(<path d="M8 4c3-1.500 4 2 7 1s6 2 4 5 2 5-1 8-5-1-8 2-7 0-6-4-2-3-1-7 2-4 5-5z" />),
+  mofo: traco(<><circle cx="8" cy="8" r="3.5"/><circle cx="16.5" cy="6" r="1.5"/><circle cx="15.5" cy="15.5" r="4"/><circle cx="6.5" cy="17" r="2"/></>),
+  'gota-alerta': traco(<path d="M12 3c4 5 6.5 8 6.5 11.5a6.5 6.5 0 0 1-13 0C5.5 11 8 8 12 3zM12 10v4.500M12 17.500v.01" />),
+  po: traco(<path d="M3 4h18M7 8v.01M12 9.500v.01M17 8v.01M9 13v.01M15 13.500v.01M12 16v.01M5 21q7-6 14 0z" />),
+  pontos: (
+    <path fill="currentColor" d="M4 7a2.200 2.200 0 1 0 4.400 0a2.200 2.200 0 1 0-4.400 0M14 11a2.200 2.200 0 1 0 4.400 0a2.200 2.200 0 1 0-4.400 0M7 18a2.200 2.200 0 1 0 4.400 0a2.200 2.200 0 1 0-4.400 0" />
+  ),
+  parte: (
     <>
-      <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 14.5h18M9 4v5.5M15 9.5v5M9 14.5V20"/></g>
+      {traco(<rect x="3" y="3" width="18" height="18" rx="2"/>)}
+      <path fill="currentColor" d="M4 12h8v8H4z" />
     </>
   ),
+  grade: traco(<path d="M3 8h18M3 18h18M6 4v17M10 4v17M14 4v17M18 4v17" />),
   ceil: (
     <>
       <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4h18M3 4l4 6h10l4-6M7 10v10M17 10v10"/></g>
@@ -91,26 +133,17 @@ export type NomeIcone = keyof typeof ICONES;
 
 const conhecido = (nome: string): nome is NomeIcone => Object.hasOwn(ICONES, nome);
 
-/** Nomes usados nas opções de src/guia/perguntas.ts que têm desenho aqui. */
+/** Nomes das opções de src/guia/perguntas.ts que são um desenho de cima com outro nome. */
 const DAS_OPCOES: Partial<Record<string, NomeIcone>> = {
-  alvenaria: 'wall',
-  apartamento: 'house',
-  azulejo: 'wall',
   balde: 'bucket',
   casa: 'house',
-  comercio: 'house',
-  fachada: 'house',
-  grade: 'gate',
   janela: 'window',
-  muro: 'wall',
   nao: 'x',
-  parede: 'wall',
   pintor: 'roller',
   porta: 'door',
   portao: 'gate',
   sim: 'check',
   teto: 'ceil',
-  textura: 'wall',
 };
 
 /** Só enfeite: o nome vem do texto ao lado. Nome sem desenho não desenha nada. */
@@ -125,16 +158,21 @@ export function Icone({ nome }: { nome: string }) {
 }
 
 /** Lata de tinta: enche conforme o orçamento se completa; o que falta continua escrito. */
-export function Lata({ cheia }: { cheia: number }) {
+export function Lata({ cheia, cor }: { cheia: number; cor?: string | undefined }) {
   const id = useId();
-  const traco = {
+  const contorno = {
     fill: 'none',
     stroke: 'currentColor',
     strokeLinecap: 'round',
     strokeLinejoin: 'round',
   } as const;
   return (
-    <svg className="lata" viewBox="0 0 24 24" aria-hidden="true">
+    <svg
+      className="lata"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      style={cor ? ({ '--cor': cor } as CSSProperties) : undefined}
+    >
       <clipPath id={id}>
         <path d="M3.5 9.5C3.5 11 7.3 12.25 12 12.25S20.5 11 20.5 9.5V18c0 1.5-3.8 2.75-8.5 2.75S3.5 19.5 3.5 18Z" />
       </clipPath>
@@ -145,9 +183,9 @@ export function Lata({ cheia }: { cheia: number }) {
           style={{ transform: `translateY(${(1 - cheia) * 10.5}px)` }}
         />
       </g>
-      <ellipse cx="12" cy="9.5" rx="8.5" ry="2.75" strokeWidth="1.6" {...traco} />
-      <path d="M3.5 9.5V18c0 1.5 3.8 2.75 8.5 2.75s8.5-1.25 8.5-2.75V9.5" strokeWidth="1.6" {...traco} />
-      <path d="M3.5 13C-1.5 1.5 25.5 1.5 20.5 13" strokeWidth="1.1" {...traco} />
+      <ellipse cx="12" cy="9.5" rx="8.5" ry="2.75" strokeWidth="1.6" {...contorno} />
+      <path d="M3.5 9.5V18c0 1.5 3.8 2.75 8.5 2.75s8.5-1.25 8.5-2.75V9.5" strokeWidth="1.6" {...contorno} />
+      <path d="M3.5 13C-1.5 1.5 25.5 1.5 20.5 13" strokeWidth="1.1" {...contorno} />
       <circle cx="3.5" cy="13" r="1.2" fill="currentColor" />
       <circle cx="20.5" cy="13" r="1.2" fill="currentColor" />
     </svg>

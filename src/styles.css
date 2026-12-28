@@ -25,7 +25,7 @@
   --sucesso: #00692a;
   --laranja: #fb7a04; /* só a ação principal e o que acabou de mudar */
   --sobre-laranja: #0d0d0d;
-  --tinta: #0e1f42; /* azul da marca */
+  --reboco: #c8c4b9; /* parede ainda sem cor; a tinta escolhida vem em --cor */
   --mudou: color-mix(in srgb, var(--laranja) 18%, transparent);
   --aviso: #fff3d6;
   --aviso-borda: #b57b00;
@@ -58,7 +58,7 @@
     --link: #66b5ff;
     --perigo: #ff8583;
     --sucesso: #40c977;
-    --tinta: #9db0dd;
+    --reboco: #8f8b81;
     --aviso: #3a3112;
     --aviso-borda: #d8bc5e;
     --sombra: 0 4px 16px -6px rgb(0 0 0 / 45%);
@@ -516,6 +516,14 @@ legend {
   grid-column: 1 / -1;
 }
 
+/* Rótulo não cola no texto nem no cartão de cima. */
+.nota + .grade,
+.nota + .campo,
+.medidas + .grade-curta,
+#campo-valor {
+  margin-top: 0.75rem;
+}
+
 .linha {
   display: flex;
   flex-wrap: wrap;
@@ -709,7 +717,7 @@ ul.linhas li,
 
 progress {
   width: 100%;
-  accent-color: var(--tinta);
+  accent-color: var(--laranja);
 }
 
 .totais {
@@ -859,16 +867,16 @@ progress {
   margin: 0;
 }
 
+/* O lápis fica sempre ao lado da bolha: em resposta longa, quem quebra é o texto. */
 .resposta {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
   gap: 0.25rem;
 }
 
 .resposta p {
-  max-width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 0.625rem 1rem;
   background: var(--toque);
@@ -877,7 +885,7 @@ progress {
 }
 
 .resposta button {
-  font-size: 0.875rem;
+  color: var(--suave);
 }
 
 .pergunta {
@@ -941,11 +949,15 @@ button[aria-disabled='true'] {
   fill: var(--cartao);
 }
 
-/* botões grandes das respostas */
+/* botões grandes das respostas: curtas em duas colunas, com explicação em uma */
 .escolhas {
   display: grid;
   gap: 0.5rem;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+}
+
+.escolhas.largas {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
 }
 
 .escolha {
@@ -975,6 +987,54 @@ button[aria-disabled='true'] {
 
 .escolha .marca-escolha {
   margin-left: auto;
+}
+
+/* A opção curta é um azulejo: desenho em cima, nome embaixo. */
+.escolhas:not(.largas) .escolha {
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.75rem;
+}
+
+.escolhas:not(.largas) .ic {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.escolhas:not(.largas) .marca-escolha {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+
+.escolhas:not(.largas) .marca-escolha .ic {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.mostra {
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 0.625rem;
+  box-shadow: inset 0 0 0 1px var(--borda);
+}
+
+.mostra.planta {
+  background: var(--toque);
+}
+
+.mostra.planta rect {
+  fill: var(--reboco);
+  stroke: var(--texto);
+  stroke-width: 1.5;
+}
+
+.mostra-parte {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 .contador {
@@ -1053,6 +1113,11 @@ button[aria-disabled='true'] {
   display: block;
 }
 
+/* Depois da primeira resposta, privacidade e fontes ficam em Configurações. */
+.coluna:has(.conversa.comecada) footer {
+  display: none;
+}
+
 .total-fixo strong {
   font-size: 1.125rem;
   font-variant-numeric: tabular-nums;
@@ -1065,12 +1130,136 @@ button[aria-disabled='true'] {
   margin-top: 0;
 }
 
+/* O preço é o que se quer saber primeiro: grande, no alto, sob uma passada de tinta. */
+.preco-alto .nota {
+  margin-top: 0;
+}
+
+.preco-alto .medidas {
+  margin-top: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
+}
+
+.preco-alto .medidas div {
+  padding: 0.5rem;
+}
+
 .resultado .valor {
   margin: 0;
-  font-size: 2rem;
+  /* Menor na tela estreita, para o número não quebrar no meio. */
+  font-size: clamp(2rem, 10vw, 2.5rem);
   font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
+}
+
+.passada {
+  position: relative;
+  height: 1.375rem;
+  margin-bottom: 0.5rem;
+  color: var(--texto);
+}
+
+.passada i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0.5rem;
+  height: 0.375rem;
+  border-radius: 3px;
+  background: var(--cor, var(--laranja));
+  animation: pinta 0.6s var(--move) both;
+}
+
+.passada .passa {
+  top: 0;
+}
+
+/* Régua do preço: do mínimo ao alto da faixa, com o valor escolhido. */
+.regua-preco {
+  position: relative;
+  height: 2rem;
+}
+
+.regua-preco span {
+  position: absolute;
+}
+
+.regua-trilho,
+.regua-faixa {
+  top: 0.75rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+}
+
+.regua-trilho {
+  left: 0;
+  right: 0;
+  background: var(--ativo);
+}
+
+.regua-faixa {
+  background: color-mix(in srgb, var(--laranja) 55%, var(--cartao));
+}
+
+.regua-minimo {
+  top: 0.375rem;
+  width: 2px;
+  height: 1.25rem;
+  margin-left: -1px;
+  background: var(--texto);
+}
+
+.regua-valor {
+  top: 0.375rem;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-left: -0.625rem;
+  border-radius: 9999px;
+  background: var(--laranja);
+  box-shadow: 0 0 0 2px var(--texto);
+}
+
+.regua-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.75rem;
+  color: var(--suave);
+  font-size: 0.8125rem;
+}
+
+.regua-legenda span::before {
+  content: '';
+  display: inline-block;
+  margin-right: 0.375rem;
+  vertical-align: -0.0625rem;
+}
+
+.regua-legenda .de-minimo::before {
+  width: 2px;
+  height: 0.75rem;
+  background: var(--texto);
+}
+
+.regua-legenda .de-faixa::before {
+  width: 1rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--laranja) 55%, var(--cartao));
+}
+
+.regua-legenda .de-valor::before {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 9999px;
+  background: var(--laranja);
+}
+
+.lugar ul {
+  margin: 0.5rem 0;
+  padding-left: 1.25rem;
+  font-size: 0.875rem;
 }
 
 .medidas {
@@ -1171,15 +1360,15 @@ ul.alertas .faltas {
   position: absolute;
   left: 0.5%;
   width: 99%;
-  background: color-mix(in srgb, var(--tinta, #c8c4b9) 75%, var(--cartao));
+  background: color-mix(in srgb, var(--cor, var(--reboco)) 75%, var(--cartao));
 }
 
 .desenho .cheia {
-  background: var(--tinta, #c8c4b9);
+  background: var(--cor, var(--reboco));
 }
 
 .desenho .rala {
-  background: color-mix(in srgb, var(--tinta, #c8c4b9) 45%, var(--cartao));
+  background: color-mix(in srgb, var(--cor, var(--reboco)) 45%, var(--cartao));
 }
 
 .paleta {
@@ -1237,23 +1426,26 @@ button.tom[aria-pressed='true'] {
   animation: pinta 0.6s var(--move) both;
 }
 
-.desenho.pintar .passa {
+/* O rolo tem só a própria largura e anda por `left`: nunca passa da borda da parede. */
+.passa {
+  position: absolute;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  line-height: 0;
+  opacity: 0;
+  pointer-events: none;
   animation: correr 0.6s var(--move) both;
 }
 
-.desenho .passa {
-  position: absolute;
-  top: 40px;
-  left: 0;
-  width: 100%;
-  opacity: 0;
-  color: var(--texto);
-  pointer-events: none;
-}
-
-.desenho .passa .ic {
+.passa .ic {
   width: 22px;
   height: 22px;
+}
+
+.desenho .passa {
+  top: 40px;
+  color: var(--texto);
 }
 
 @keyframes pinta {
@@ -1268,7 +1460,7 @@ button.tom[aria-pressed='true'] {
 
 @keyframes correr {
   0% {
-    transform: translateX(0);
+    left: 0;
     opacity: 0;
   }
 
@@ -1278,7 +1470,7 @@ button.tom[aria-pressed='true'] {
   }
 
   100% {
-    transform: translateX(calc(100% - 22px));
+    left: calc(100% - 22px);
     opacity: 0;
   }
 }
@@ -1299,7 +1491,7 @@ button.tom[aria-pressed='true'] {
   width: 48px;
   height: 5px;
   border-radius: 3px;
-  background: var(--tinta);
+  background: var(--laranja);
   animation: faixa 1.2s var(--move) infinite;
 }
 
@@ -1375,7 +1567,7 @@ button.tom[aria-pressed='true'] {
 }
 
 .lata .nivel {
-  fill: var(--tinta);
+  fill: var(--cor, var(--laranja));
   transition: transform 0.25s var(--entra);
 }
 
@@ -1401,6 +1593,7 @@ button.tom[aria-pressed='true'] {
   *::before,
   *::after {
     animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }

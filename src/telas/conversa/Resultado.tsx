@@ -1,6 +1,8 @@
-// O resultado da conversa: avisos, prazo, equipe, valores e proposta.
+// O resultado da conversa, na ordem do que o pintor quer saber: preço, dias e equipe; avisos;
+// quanto cobrar; equipe; cômodos; composição; e a proposta.
 import { useState } from 'react';
-import { lerConfig } from '../../armazenamento';
+import type { CSSProperties } from 'react';
+import { lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { verificar, type Alerta } from '../../guia/consistencia';
 import { corDoComodo } from '../../guia/diagnostico';
@@ -21,6 +23,7 @@ import {
   focar,
   hojeIso,
   irPara,
+  mensagemDeErro,
   navegar,
   numero,
   textoDoTotal,
@@ -44,6 +47,7 @@ type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 const PINTURAS = ['pintura-parede-interna', 'pintura-teto', 'pintura-parede-externa'];
 
 const emDias = (dias: number): string => `${numero(dias, 1)} ${dias === 1 ? 'dia' : 'dias'}`;
+const emDemaos = (n: number): string => `${String(n)} ${n === 1 ? 'demão' : 'demãos'}`;
 const emCentavos = (reais: number | null): number | null =>
   reais === null ? null : Math.round(reais * 100);
 
@@ -51,7 +55,9 @@ export function ResultadoDaConversa({
   o,
   r,
   perfil,
+  cor,
   mudar,
+  aoEscolherCor,
   abrirPergunta,
   aoSalvar,
   aviso,
@@ -59,18 +65,15 @@ export function ResultadoDaConversa({
   o: Orcamento;
   r: Resultado;
   perfil: PerfilProfissional;
+  cor: string | undefined; // a última tinta escolhida
   mudar: Mudar;
+  aoEscolherCor: (nome: string) => void;
   abrirPergunta: (id: string) => boolean; // false: a pergunta não faz parte desta conversa
   aoSalvar: () => void;
   aviso: string;
 }) {
   const temConta =
     o.servicos.length > 0 || o.extras.length > 0 || (o.horasFixas?.length ?? 0) > 0;
-  const preliminar =
-    r.incertezaPct > 0 ||
-    [o.guia?.paredes, ...(o.guia?.comodos ?? []).map((c) => c.diagnostico)]
-      .concat((o.guia?.externas ?? []).map((a) => a.diagnostico))
-      .some((d) => d?.condicoes.some((c) => c.condicao === 'nao-sei'));
 
   return (
     <section className="resultado" aria-labelledby="titulo-resultado">
@@ -78,49 +81,27 @@ export function ResultadoDaConversa({
         Resultado
       </h2>
 
-      <Alertas o={o} r={r} perfil={perfil} mudar={mudar} abrirPergunta={abrirPergunta} />
-
       {temConta ? (
-        <>
-          <Desenhos o={o} mudar={mudar} />
-
-          <p className="nota">{r.total === null ? 'Total parcial' : 'Total'}</p>
-          <p className="valor">{textoDoTotal(r)}</p>
-          {preliminar ? (
-            <p className="nota">Orçamento preliminar, sujeito à confirmação das medidas no local.</p>
-          ) : null}
-
-          {r.prazo ? (
-            <>
-              <h3>Prazo</h3>
-              <dl className="medidas">
-                <div>
-                  <dt>Trabalho</dt>
-                  <dd>{emDias(r.prazo.dias)}</dd>
-                </div>
-                <div>
-                  <dt>Dias de obra</dt>
-                  <dd>{emDias(r.prazo.visitas)}</dd>
-                </div>
-                <div>
-                  <dt>Pessoas</dt>
-                  <dd>{numero(r.prazo.pessoas, 0)}</dd>
-                </div>
-              </dl>
-              {r.prazo.visitas > Math.ceil(r.prazo.dias) ? (
-                <p className="nota">As demãos precisam secar, por isso a obra ocupa mais dias.</p>
-              ) : null}
-            </>
-          ) : null}
-
-          <Time o={o} perfil={perfil} mudar={mudar} />
-          <Valores o={o} r={r} mudar={mudar} />
-        </>
+        <Preco o={o} r={r} cor={cor} />
       ) : (
         <p className="aviso">Ainda não há serviço para somar. Mude uma resposta ou inclua um item.</p>
       )}
 
+      <Alertas o={o} r={r} perfil={perfil} mudar={mudar} abrirPergunta={abrirPergunta} />
+
+      {temConta ? (
+        <>
+          <QuantoCobrar o={o} r={r} mudar={mudar} />
+          <Time o={o} perfil={perfil} mudar={mudar} />
+        </>
+      ) : null}
+
+      <Lugares o={o} mudar={mudar} aoEscolherCor={aoEscolherCor} />
+
+      {temConta ? <Composicao o={o} r={r} /> : null}
+
       <h3>Proposta</h3>
+      <SeusDados o={o} mudar={mudar} />
       <div className="grade">
         <CampoTexto
           rotulo="Nome do cliente"
@@ -148,6 +129,55 @@ export function ResultadoDaConversa({
         {aviso}
       </p>
     </section>
+  );
+}
+
+function Preco({ o, r, cor }: { o: Orcamento; r: Resultado; cor: string | undefined }) {
+  const preliminar =
+    r.incertezaPct > 0 ||
+    [o.guia?.paredes, ...(o.guia?.comodos ?? []).map((c) => c.diagnostico)]
+      .concat((o.guia?.externas ?? []).map((a) => a.diagnostico))
+      .some((d) => d?.condicoes.some((c) => c.condicao === 'nao-sei'));
+
+  return (
+    <div className="cartao preco-alto">
+      <div
+        className="passada"
+        aria-hidden="true"
+        style={cor ? ({ '--cor': cor } as CSSProperties) : undefined}
+      >
+        <i />
+        <span className="passa">
+          <Icone nome="roller" />
+        </span>
+      </div>
+      <p className="nota">{r.total === null ? 'Total parcial' : 'Total'}</p>
+      <p className="valor">{textoDoTotal(r)}</p>
+      {preliminar ? (
+        <p className="nota">Orçamento preliminar, sujeito à confirmação das medidas no local.</p>
+      ) : null}
+      {r.prazo ? (
+        <>
+          <dl className="medidas">
+            <div>
+              <dt>Trabalho</dt>
+              <dd>{emDias(r.prazo.dias)}</dd>
+            </div>
+            <div>
+              <dt>Dias de obra</dt>
+              <dd>{emDias(r.prazo.visitas)}</dd>
+            </div>
+            <div>
+              <dt>Pessoas</dt>
+              <dd>{numero(r.prazo.pessoas, 0)}</dd>
+            </div>
+          </dl>
+          {r.prazo.visitas > Math.ceil(r.prazo.dias) ? (
+            <p className="nota">As demãos precisam secar, por isso a obra ocupa mais dias.</p>
+          ) : null}
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -356,78 +386,101 @@ function PrecoQueFalta({
   );
 }
 
-function Desenhos({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
-  const g = o.guia;
-  const comParedes = g?.elementos.includes('paredes-internas') ?? false;
-  const lugares = [
-    ...(g?.comodos ?? []).map((c) => ({
-      id: c.id,
-      nome: c.nome,
-      fachada: false,
-      portas: c.portas.quantidade,
-      janelas: c.janelas.quantidade,
-      corNova: g && corDoComodo(g, c),
-    })),
-    ...(g?.externas ?? []).map((a) => ({
-      id: a.id,
-      nome: a.nome,
-      fachada: true,
-      portas: 0,
-      janelas: 0,
-      corNova: a.diagnostico?.corNova,
-    })),
-  ];
-  const pintados = lugares
-    .map((lugar) => {
-      const demaos = (superficie: Superficie): number =>
-        Math.max(
-          0,
-          ...o.servicos
-            .filter(
-              (s) =>
-                s.ambienteId === lugar.id &&
-                s.superficie === superficie &&
-                PINTURAS.includes(s.catalogoId ?? ''),
-            )
-            .map((s) => s.demaos),
-        );
-      const parede = demaos(lugar.fachada ? 'area' : 'paredes');
-      return { ...lugar, parede, teto: lugar.fachada ? 0 : demaos('teto') };
-    })
-    .filter((lugar) => lugar.parede > 0 || lugar.teto > 0);
-  if (pintados.length === 0) return null;
+/** Do mínimo ao alto da faixa, com o valor escolhido. Só desenho: os números vêm abaixo. */
+function Regua({ r, valor }: { r: Resultado; valor: number }) {
+  const menor = Math.min(r.minimo, valor);
+  const maior = Math.max(r.faixa.ate, valor);
+  if (maior <= 0) return null;
+  // A folga dos lados mantém o marcador inteiro dentro da régua.
+  const folga = (maior - menor) * 0.08 || maior * 0.08;
+  const em = (v: number): number => ((v - menor + folga) / (maior - menor + 2 * folga)) * 100;
+  return (
+    <div aria-hidden="true">
+      <div className="regua-preco">
+        <span className="regua-trilho" />
+        <span
+          className="regua-faixa"
+          style={{ left: `${em(r.faixa.de)}%`, width: `${em(r.faixa.ate) - em(r.faixa.de)}%` }}
+        />
+        <span className="regua-minimo" style={{ left: `${em(r.minimo)}%` }} />
+        <span className="regua-valor" style={{ left: `${em(valor)}%` }} />
+      </div>
+      <p className="regua-legenda">
+        <span className="de-minimo">mínimo</span>
+        <span className="de-faixa">faixa</span>
+        <span className="de-valor">seu valor</span>
+      </p>
+    </div>
+  );
+}
+
+function QuantoCobrar({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
+  const final = o.valorFinal ?? null;
+  const valor = final ?? r.recomendado;
+  const efeito = efeitoDoValor(o, r, valor);
+  const { falta } = composicaoDoPreco(o, r);
 
   return (
-    <div className="grade">
-      {pintados.map(({ id, nome, parede, teto, corNova, ...lugar }) => (
-        <div key={id} className="cartao">
-          <Desenho parede={parede} teto={teto} cor={tintaDe(corNova)} {...lugar} />
-          <p>
-            <strong>{nome}</strong>
-          </p>
-          <p className="nota">
-            {[
-              parede > 0 ? `${lugar.fachada ? 'área' : 'paredes'}: ${String(parede)} demão(s)` : '',
-              teto > 0 ? `teto: ${String(teto)} demão(s)` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
-          {parede > 0 || !comParedes ? (
-            <details>
-              <summary>{`Cor de ${nome}: ${corNova || 'definir depois'}`}</summary>
-              <Amostras
-                nomes={[...NOMES_DAS_TINTAS, 'Definir depois']}
-                marcada={corNova || 'Definir depois'}
-                aoTocar={(cor) =>
-                  mudar((a) => definirCor(a, id, cor === 'Definir depois' ? '' : cor))
-                }
-              />
-            </details>
-          ) : null}
+    <>
+      <h3>Quanto cobrar</h3>
+      <Regua r={r} valor={valor} />
+      <dl className="medidas">
+        <div>
+          <dt>Mínimo</dt>
+          <dd>{dinheiro(r.minimo)}</dd>
         </div>
-      ))}
-    </div>
+        <div>
+          <dt>Faixa</dt>
+          <dd>
+            {dinheiro(r.faixa.de)} a {dinheiro(r.faixa.ate)}
+          </dd>
+        </div>
+        <div>
+          <dt>Recomendado</dt>
+          <dd>{dinheiro(r.recomendado)}</dd>
+        </div>
+      </dl>
+      <p className="nota">
+        O mínimo cobre custos e despesas, sem reserva nem lucro. A faixa vai do preço sem reserva
+        para imprevistos ao preço com a reserva e com folga de medida.
+        {r.pendencias.length > 0 ? ' Há pendências: estes valores ainda vão mudar.' : ''}
+      </p>
+
+      <div id="campo-valor">
+        <CampoNumero
+          rotulo="Valor final (R$)"
+          valor={final === null ? null : final / 100}
+          casas={2}
+          reais
+          aoMudar={(v) => mudar((a) => ({ ...a, valorFinal: emCentavos(v) }))}
+          descricao={`Em branco, vale o recomendado: ${dinheiro(r.recomendado)}.`}
+        />
+      </div>
+      {final !== null ? (
+        <button
+          type="button"
+          onClick={() => {
+            mudar((a) => ({ ...a, valorFinal: null }));
+            focar('campo-valor');
+          }}
+        >
+          Usar o recomendado
+        </button>
+      ) : null}
+      {falta > 0 ? <p className="alerta">Falta {dinheiro(falta)} para cobrir o custo.</p> : null}
+      {r.pendencias.length === 0 ? (
+        <ul className="avisos-valor" aria-live="polite">
+          {avisosDoValor(efeito).map((a) => (
+            <li key={a.texto} className={a.nivel}>
+              <Icone nome={a.nivel === 'bom' ? 'check' : 'x'} />
+              <span>{a.texto}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="nota">Resolva as pendências para ver o efeito do valor.</p>
+      )}
+    </>
   );
 }
 
@@ -512,82 +565,159 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
   );
 }
 
-function Valores({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
-  const final = o.valorFinal ?? null;
-  const efeito = efeitoDoValor(o, r, final ?? r.recomendado);
-  const { linhas, falta } = composicaoDoPreco(o, r);
+/** Um cartão por cômodo ou área: o desenho com a cor nova e o que vai ser feito. */
+function Lugares({
+  o,
+  mudar,
+  aoEscolherCor,
+}: {
+  o: Orcamento;
+  mudar: Mudar;
+  aoEscolherCor: (nome: string) => void;
+}) {
+  const g = o.guia;
+  const comParedes = g?.elementos.includes('paredes-internas') ?? false;
+  const doGuia = new Map([
+    ...(g?.comodos ?? []).map((c) => {
+      const desenho = {
+        fachada: false,
+        portas: c.portas.quantidade,
+        janelas: c.janelas.quantidade,
+        corNova: g && corDoComodo(g, c),
+      };
+      return [c.id, desenho] as const;
+    }),
+    ...(g?.externas ?? []).map((a) => {
+      const desenho = { fachada: true, portas: 0, janelas: 0, corNova: a.diagnostico?.corNova };
+      return [a.id, desenho] as const;
+    }),
+  ]);
+  const lugares = o.ambientes.flatMap(({ id, nome }) => {
+    const servicos = o.servicos.filter((s) => s.ambienteId === id);
+    if (servicos.length === 0) return [];
+    const demaos = (superficie: Superficie): number =>
+      Math.max(
+        0,
+        ...servicos
+          .filter((s) => s.superficie === superficie && PINTURAS.includes(s.catalogoId ?? ''))
+          .map((s) => s.demaos),
+      );
+    const desenho = doGuia.get(id);
+    const parede = desenho ? demaos(desenho.fachada ? 'area' : 'paredes') : 0;
+    const teto = desenho && !desenho.fachada ? demaos('teto') : 0;
+    const pintura = desenho && (parede > 0 || teto > 0) ? { ...desenho, parede, teto } : null;
+    return [{ id, nome, pintura, feitos: [...new Set(servicos.map((s) => s.nome))] }];
+  });
+  if (lugares.length === 0) return null;
 
   return (
     <>
-      <h3>Valores</h3>
-      <dl className="medidas">
-        <div>
-          <dt>Mínimo</dt>
-          <dd>{dinheiro(r.minimo)}</dd>
-        </div>
-        <div>
-          <dt>Faixa</dt>
-          <dd>
-            {dinheiro(r.faixa.de)} a {dinheiro(r.faixa.ate)}
-          </dd>
-        </div>
-        <div>
-          <dt>Recomendado</dt>
-          <dd>{dinheiro(r.recomendado)}</dd>
-        </div>
-      </dl>
-      <p className="nota">
-        O mínimo cobre custos e despesas, sem reserva nem lucro. A faixa vai do preço sem reserva
-        para imprevistos ao preço com a reserva e com folga de medida.
-        {r.pendencias.length > 0 ? ' Há pendências: estes valores ainda vão mudar.' : ''}
-      </p>
+      <h3>O que vai ser feito</h3>
+      <div className="grade">
+        {lugares.map(({ id, nome, pintura, feitos }, i) => (
+          <div key={id} className="cartao lugar">
+            {pintura ? (
+              <Desenho
+                fachada={pintura.fachada}
+                parede={pintura.parede}
+                teto={pintura.teto}
+                portas={pintura.portas}
+                janelas={pintura.janelas}
+                cor={tintaDe(pintura.corNova)}
+                atraso={Math.min(i, 3) * 500}
+              />
+            ) : null}
+            <p>
+              <strong>{nome}</strong>
+            </p>
+            {pintura ? (
+              <p className="nota">
+                {pintura.fachada
+                  ? emDemaos(pintura.parede)
+                  : [
+                      pintura.parede > 0 ? `paredes: ${emDemaos(pintura.parede)}` : '',
+                      pintura.teto > 0 ? `teto: ${emDemaos(pintura.teto)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+              </p>
+            ) : null}
+            <ul>
+              {feitos.map((feito) => (
+                <li key={feito}>{feito}</li>
+              ))}
+            </ul>
+            {pintura && (pintura.parede > 0 || !comParedes) ? (
+              <details>
+                <summary>{`Cor de ${nome}: ${pintura.corNova || 'definir depois'}`}</summary>
+                <Amostras
+                  nomes={[...NOMES_DAS_TINTAS, 'Definir depois']}
+                  marcada={pintura.corNova || 'Definir depois'}
+                  aoTocar={(escolhida) => {
+                    const nova = escolhida === 'Definir depois' ? '' : escolhida;
+                    aoEscolherCor(nova);
+                    mudar((a) => definirCor(a, id, nova));
+                  }}
+                />
+              </details>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
 
-      <div id="campo-valor">
-        <CampoNumero
-          rotulo="Valor final (R$)"
-          valor={final === null ? null : final / 100}
-          casas={2}
-          reais
-          aoMudar={(v) => mudar((a) => ({ ...a, valorFinal: emCentavos(v) }))}
-          descricao={`Em branco, vale o recomendado: ${dinheiro(r.recomendado)}.`}
+function Composicao({ o, r }: { o: Orcamento; r: Resultado }) {
+  return (
+    <details>
+      <summary>Composição do preço</summary>
+      <dl className="totais">
+        {composicaoDoPreco(o, r).linhas.map(([nome, texto]) => (
+          <div key={nome}>
+            <dt>{nome}</dt>
+            <dd>{texto}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+/** Sem o nome, o PDF sai sem remetente: pede aqui e guarda para os próximos. */
+function SeusDados({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
+  // Visto ao abrir: o campo não pode sumir na primeira letra digitada.
+  const [faltava] = useState(() => o.prestador.nome.trim() === '');
+  if (!faltava) return null;
+
+  const guardar = (campo: 'nome' | 'contato') => (valor: string) => {
+    mudar((a) => ({ ...a, prestador: { ...a.prestador, [campo]: valor } }));
+    try {
+      const config = lerConfig();
+      salvarConfig({ ...config, prestador: { ...config.prestador, [campo]: valor } });
+    } catch (erro) {
+      anunciar(mensagemDeErro(erro, 'Não foi possível guardar os seus dados.'));
+    }
+  };
+
+  return (
+    <>
+      <p className="nota">Sem o seu nome, o PDF sai sem remetente.</p>
+      <div className="grade">
+        <CampoTexto
+          rotulo="Seu nome ou empresa"
+          valor={o.prestador.nome}
+          aoMudar={guardar('nome')}
+          autoComplete="organization"
+        />
+        <CampoTexto
+          rotulo="Seu telefone"
+          valor={o.prestador.contato}
+          aoMudar={guardar('contato')}
+          type="tel"
+          autoComplete="tel"
         />
       </div>
-      {final !== null ? (
-        <button
-          type="button"
-          onClick={() => {
-            mudar((a) => ({ ...a, valorFinal: null }));
-            focar('campo-valor');
-          }}
-        >
-          Usar o recomendado
-        </button>
-      ) : null}
-      {falta > 0 ? <p className="alerta">Falta {dinheiro(falta)} para cobrir o custo.</p> : null}
-      {r.pendencias.length === 0 ? (
-        <ul className="avisos-valor" aria-live="polite">
-          {avisosDoValor(efeito).map((a) => (
-            <li key={a.texto} className={a.nivel}>
-              <Icone nome={a.nivel === 'bom' ? 'check' : 'x'} />
-              <span>{a.texto}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="nota">Resolva as pendências para ver o efeito do valor.</p>
-      )}
-
-      <details>
-        <summary>Composição do preço</summary>
-        <dl className="totais">
-          {linhas.map(([nome, texto]) => (
-            <div key={nome}>
-              <dt>{nome}</dt>
-              <dd>{texto}</dd>
-            </div>
-          ))}
-        </dl>
-      </details>
     </>
   );
 }

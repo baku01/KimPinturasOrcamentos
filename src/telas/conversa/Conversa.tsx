@@ -37,6 +37,7 @@ import {
 import { Icone, Lata } from '../icones';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
 import { guardarConversa, lerConversa } from './atual';
+import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
 
@@ -45,7 +46,18 @@ function carregar(nova: boolean): Orcamento {
   if (nova) guardarConversa(null);
   const id = lerConversa();
   const guardado = id === null ? null : (lerRascunho(id) ?? obter(id));
-  return guardado ?? { ...novoOrcamento(hojeIso(), lerConfig().prestador), versao: 2 };
+  const { prestador } = lerConfig();
+  if (!guardado) return { ...novoOrcamento(hojeIso(), prestador), versao: 2 };
+  // Nome informado em Configurações depois de começar também vale: sem ele o PDF sai anônimo.
+  return !guardado.prestador.nome && prestador.nome ? { ...guardado, prestador } : guardado;
+}
+
+/** A pergunta inteira acima da barra fixa; o que não couber na tela começa pelo alto. */
+function mostrar(titulo: HTMLElement): void {
+  const bloco = titulo.closest('li') ?? titulo.parentElement ?? titulo;
+  const altura = (seletor: string) => document.querySelector<HTMLElement>(seletor)?.offsetHeight ?? 0;
+  const livre = window.innerHeight - altura('.topo') - altura('.total-fixo') - 16;
+  bloco.scrollIntoView({ block: bloco.offsetHeight > livre ? 'start' : 'nearest' });
 }
 
 /** O perfil e a cidade não ficam nas respostas: vêm do orçamento. */
@@ -88,7 +100,22 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   const r = calcular(o);
   const temConta =
     o.servicos.length > 0 || o.extras.length > 0 || (o.horasFixas?.length ?? 0) > 0;
-  const valor = temConta ? textoDoTotal(r) : '—';
+  // Antes de haver o que somar, a barra mostra só o andamento.
+  const valor = temConta && (r.total !== null || r.parcial > 0) ? textoDoTotal(r) : null;
+  // Até escolher o que pintar e os cômodos, a lista ainda salta (de 7 para mais de 20).
+  const vaiCrescer =
+    !g.respondidas.includes('elementos') ||
+    (lista.some((p) => p.id === 'comodos') && !g.respondidas.includes('comodos'));
+  const andamento =
+    pendente === null
+      ? 'Tudo respondido'
+      : vaiCrescer
+        ? `${String(respondidas)} ${respondidas === 1 ? 'respondida' : 'respondidas'}`
+        : `${String(respondidas)} de ${String(lista.length)} respondidas`;
+
+  // A tinta da lata e da passada: a escolhida agora, ou a última das respostas.
+  const [escolhida, setEscolhida] = useState<string>();
+  const cor = escolhida ?? ultimaCor(g);
 
   // A nova pergunta recebe o foco, e é assim que o leitor de tela a anuncia.
   const foco = ativa ? `pergunta-${ativa.id}` : 'titulo-resultado';
@@ -97,12 +124,13 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   useEffect(() => {
     if (focoAnterior.current === foco) return;
     focoAnterior.current = foco;
-    document.getElementById(foco)?.focus();
+    const titulo = document.getElementById(foco);
+    titulo?.focus({ preventScroll: true });
+    if (titulo) mostrar(titulo);
   }, [foco]);
   useEffect(() => {
-    if (retomada.current) {
-      document.getElementById(focoAnterior.current)?.scrollIntoView({ block: 'start' });
-    }
+    const titulo = retomada.current ? document.getElementById(focoAnterior.current) : null;
+    if (titulo) mostrar(titulo);
   }, []);
   useEffect(() => {
     if (nova) trocarEndereco('/');
@@ -131,6 +159,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     }
     guardar(novo);
     setEditando(null);
+    if (p.tipo === 'cor' && typeof resposta === 'string') setEscolhida(tintaDe(resposta));
   };
 
   // Só o que a pergunta mudou vai para o perfil: o resto pode ser deste orçamento apenas.
@@ -190,7 +219,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   };
 
   return (
-    <div className="conversa">
+    <div className={o.guia ? 'conversa comecada' : 'conversa'}>
       <div className="heroi">
         <img src="icones/icone-192.png" alt="" width={56} height={56} />
         <h1 tabIndex={-1}>Que pintura vamos orçar?</h1>
@@ -241,12 +270,12 @@ export function TelaConversa({ nova }: { nova: boolean }) {
               <div className="resposta">
                 <button
                   type="button"
-                  className="discreto com-icone"
+                  className="icone"
                   aria-label={`Mudar: ${p.texto}`}
+                  title="Mudar"
                   onClick={() => setEditando(p.id)}
                 >
                   <Icone nome="pencil" />
-                  Mudar
                 </button>
                 <p>{textoDaResposta(o, g, p)}</p>
               </div>
@@ -260,7 +289,9 @@ export function TelaConversa({ nova }: { nova: boolean }) {
           o={o}
           r={r}
           perfil={perfil ?? PERFIL_INICIAL}
+          cor={cor}
           mudar={(f) => guardar(f(o))}
+          aoEscolherCor={(nome) => setEscolhida(tintaDe(nome))}
           abrirPergunta={abrirPergunta}
           aoSalvar={aoSalvar}
           aviso={aviso}
@@ -269,15 +300,21 @@ export function TelaConversa({ nova }: { nova: boolean }) {
 
       <div className="total-fixo" role="region" aria-label="Total do orçamento" ref={medirBarra}>
         <div>
-          <Lata cheia={lista.length > 0 ? respondidas / lista.length : 0} />
+          {/* Enquanto a lista vai crescer, a lata enche como num orçamento comum, de umas 20. */}
+          <Lata
+            cheia={respondidas / Math.max(lista.length, vaiCrescer ? 20 : 1)}
+            cor={cor}
+          />
           <p>
-            <span>{r.total === null ? 'Total parcial' : 'Total'}</span>
-            {pendente === null ? 'Tudo respondido' : `${respondidas} de ${lista.length} respondidas`}
+            {valor === null ? null : <span>{r.total === null ? 'Total parcial' : 'Total'}</span>}
+            {andamento}
           </p>
           <span aria-live="polite" aria-atomic="true">
-            <strong key={valor} className="pincel">
-              {valor}
-            </strong>
+            {valor === null ? null : (
+              <strong key={valor} className="pincel">
+                {valor}
+              </strong>
+            )}
           </span>
         </div>
         {temConta && r.pendencias.length > 0 ? (

@@ -11,6 +11,7 @@ export function Desenho({
   portas,
   janelas,
   cor,
+  atraso = 0,
 }: {
   fachada: boolean;
   parede: number; // demãos; 0 = não vai ser pintada
@@ -18,15 +19,28 @@ export function Desenho({
   portas: number;
   janelas: number;
   cor?: string | undefined; // cor nova; sem parede a pintar, é a do teto
+  atraso?: number; // ms: um desenho se pinta depois do outro
 }) {
-  const pintura = cor ? ({ '--tinta': cor } as CSSProperties) : undefined;
+  const vez: CSSProperties = { animationDelay: `${atraso}ms` };
+  // Sem `--cor`, a folha de estilos usa o reboco.
+  const pintura = cor ? ({ ...vez, '--cor': cor } as CSSProperties) : vez;
+  // Outra cor remonta a tinta e o rolo: a parede se pinta de novo.
+  const demao = cor ?? 'reboco';
   return (
     <div className="desenho pintar" aria-hidden="true">
       {!fachada && teto > 0 ? (
-        <div className={`teto ${tinta(teto)}`} style={parede > 0 ? undefined : pintura} />
+        <div
+          key={`teto-${demao}`}
+          className={`teto ${tinta(teto)}`}
+          style={parede > 0 ? vez : pintura}
+        />
       ) : null}
       {parede > 0 ? (
-        <div className={`${fachada ? 'fachada' : 'parede'} ${tinta(parede)}`} style={pintura} />
+        <div
+          key={`parede-${demao}`}
+          className={`${fachada ? 'fachada' : 'parede'} ${tinta(parede)}`}
+          style={pintura}
+        />
       ) : null}
       <svg className="contorno" viewBox="0 0 240 96">
         <g fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -55,7 +69,7 @@ export function Desenho({
           )}
         </g>
       </svg>
-      <span className="passa">
+      <span key={`rolo-${demao}`} className="passa" style={vez}>
         <Icone nome="roller" />
       </span>
     </div>

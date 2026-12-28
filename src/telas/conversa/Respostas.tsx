@@ -1,6 +1,7 @@
 // Um componente por tipo de pergunta. O valor entregue a `aoResponder` segue o cabeçalho de
 // src/guia/perguntas.ts.
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { corDoComodo } from '../../guia/diagnostico';
 import { PECAS_PADRAO, PE_DIREITO_M, REFERENCIAS, vaosPadrao } from '../../guia/medidas';
 import { PARTES, marcadasDoEstado, type Pergunta } from '../../guia/perguntas';
@@ -12,6 +13,7 @@ import { numero } from '../comum';
 import { Amostras, Contador, Escolhas, Formulario } from './Controles';
 import { tintaDe } from './cores';
 import { Desenho } from './Desenho';
+import { MostraDaParte, MostraDeCor, MostraDeParede, MostraDeTamanho } from './Mostras';
 
 export interface PropsDaPergunta {
   p: Pergunta;
@@ -74,6 +76,14 @@ function marcadasDe(p: Pergunta, g: RespostasGuia): string[] {
   }
 }
 
+/** Estado da parede e do teto e troca de cor se escolhem por amostra, e não por ícone. */
+function mostraDe(p: Pergunta): ((valor: string) => ReactNode) | undefined {
+  const [nome] = p.id.split(':');
+  if (nome === 'estado' || nome === 'teto') return (valor) => <MostraDeParede valor={valor} />;
+  if (nome === 'cor') return (valor) => <MostraDeCor valor={valor} />;
+  return undefined;
+}
+
 export function Resposta(props: PropsDaPergunta) {
   const { p, g, respondida } = props;
   switch (p.tipo) {
@@ -83,6 +93,7 @@ export function Resposta(props: PropsDaPergunta) {
           opcoes={p.opcoes}
           marcadas={respondida ? marcadasDe(p, g) : null}
           aoTocar={props.aoResponder}
+          desenho={mostraDe(p)}
         />
       );
     case 'varias':
@@ -133,7 +144,7 @@ function Varias({ p, g, respondida, aoResponder }: PropsDaPergunta) {
       rotulo={p.id === 'diferente' && naOrdem.length === 0 ? 'Todos iguais' : 'Continuar'}
       aoEnviar={() => aoResponder(naOrdem)}
     >
-      <Escolhas opcoes={p.opcoes} marcadas={marcadas} aoTocar={tocar} />
+      <Escolhas opcoes={p.opcoes} marcadas={marcadas} aoTocar={tocar} desenho={mostraDe(p)} />
     </Formulario>
   );
 }
@@ -319,10 +330,22 @@ function NoOlho({ p, g, aoResponder }: PropsDaPergunta) {
     const x = REFERENCIAS.find((ref) => ref.id === o.valor);
     return x ? { ...o, ajuda: `${numero(x.comprimentoM)} × ${numero(x.larguraM)} m` } : o;
   });
+  const maiorM = Math.max(
+    ...REFERENCIAS.filter((x) => p.opcoes.some((o) => o.valor === x.id)).flatMap((x) => [
+      x.comprimentoM,
+      x.larguraM,
+    ]),
+  );
   return (
     <>
       <Escolhas
         opcoes={opcoes}
+        desenho={(valor) => {
+          const x = REFERENCIAS.find((ref) => ref.id === valor);
+          return x ? (
+            <MostraDeTamanho comprimentoM={x.comprimentoM} larguraM={x.larguraM} maiorM={maiorM} />
+          ) : null;
+        }}
         marcadas={atual ? [atual.referencia] : null}
         aoTocar={(valor) =>
           aoResponder({
@@ -468,8 +491,10 @@ function Partes({ p, g, respondida, aoResponder }: PropsDaPergunta) {
                 key={parte.valor}
                 type="button"
                 aria-pressed={escolhidas[o.valor] === parte.valor}
+                className="com-icone"
                 onClick={() => setEscolhidas((atual) => ({ ...atual, [o.valor]: parte.valor }))}
               >
+                <MostraDaParte valor={parte.valor} />
                 {parte.rotulo}
               </button>
             ))}

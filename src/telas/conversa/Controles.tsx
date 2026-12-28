@@ -4,18 +4,22 @@ import type { Opcao } from '../../guia/perguntas';
 import { Icone } from '../icones';
 import { tintaDe } from './cores';
 
-/** `marcadas` null: são ações, não escolhas com estado. */
+/** `marcadas` null: são ações, não escolhas com estado. `desenho` troca o ícone por outro. */
 export function Escolhas({
   opcoes,
   marcadas,
   aoTocar,
+  desenho,
 }: {
   opcoes: readonly Opcao[];
   marcadas: readonly string[] | null;
   aoTocar: (valor: string) => void;
+  desenho?: ((valor: string) => ReactNode) | undefined;
 }) {
+  // Com explicação ou amostra, uma coluna; opção curta cabe em duas no celular.
+  const larga = desenho !== undefined || opcoes.some((o) => o.ajuda);
   return (
-    <div className="escolhas">
+    <div className={larga ? 'escolhas largas' : 'escolhas'}>
       {opcoes.map((o) => {
         const marcada = marcadas?.includes(o.valor) ?? false;
         return (
@@ -26,7 +30,7 @@ export function Escolhas({
             aria-pressed={marcadas === null ? undefined : marcada}
             onClick={() => aoTocar(o.valor)}
           >
-            <Icone nome={o.icone} />
+            {desenho ? desenho(o.valor) : <Icone nome={o.icone} />}
             <span>
               {o.rotulo}
               {o.ajuda ? <span>{o.ajuda}</span> : null}
