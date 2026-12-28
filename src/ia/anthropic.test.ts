@@ -134,8 +134,13 @@ describe('Anthropic', () => {
     expect(String(url)).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/);
     expect(String(url)).not.toContain(CHAVE);
     const cabecalhos = new Headers(opcoes?.headers);
-    expect(cabecalhos.get('x-api-key')).toBe(CHAVE);
-    expect(cabecalhos.get('authorization')).toBeNull();
+    // O SDK envia a chave em `Authorization: Bearer`, o cabeçalho principal da
+    // documentação da API (`x-api-key` é a alternativa legada).
+    expect(cabecalhos.get('authorization')).toBe(`Bearer ${CHAVE}`);
+    expect(cabecalhos.get('x-api-key')).toBeNull();
+    const comChave = [...cabecalhos].filter(([, valor]) => valor.includes(CHAVE));
+    expect(comChave.map(([nome]) => nome)).toEqual(['authorization']);
+    // Exigido pela API para aceitar pedido feito pelo navegador (CORS).
     expect(cabecalhos.get('anthropic-dangerous-direct-browser-access')).toBe('true');
     expect(String(opcoes?.body)).not.toContain(CHAVE);
 
