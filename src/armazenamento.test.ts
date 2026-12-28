@@ -531,7 +531,8 @@ function guiado(): Orcamento {
     valorFinal: 0,
     materiaisPor: 'cliente',
     guia: {
-      teto: 'igual',
+      teto: 'mofo',
+      tetoParte: 25,
       imovel: 'casa',
       elementos: ['paredes-internas', 'tetos', 'portas'],
       jeitoDeMedir: 'olho',
@@ -549,6 +550,9 @@ function guiado(): Orcamento {
           janelas: vaos,
           azulejoAteM: 1.5,
           diagnostico,
+          teto: 'descascando',
+          tetoParte: 'pontos',
+          corNova: 'Areia',
         },
         {
           id: 'c2',
@@ -620,6 +624,14 @@ describe('orçamento guiado', () => {
     local.itens.clear();
     expect(importarDados(copia)).toEqual({ importados: 1, ignorados: 0 });
     expect(obter('guiado')).toEqual(guiado());
+  });
+
+  it('guia gravado sem a parte do teto continua abrindo', () => {
+    const o = guiado();
+    o.guia = { ...o.guia!, teto: 'bom' };
+    delete o.guia.tetoParte;
+    salvar(o);
+    expect(obter('guiado')).toEqual(o);
   });
 
   it('andaime dispensado e sem andaime também voltam', () => {

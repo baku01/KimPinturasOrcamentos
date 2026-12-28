@@ -242,6 +242,68 @@ describe('proposta ao cliente', () => {
     expect(tudo).toContain('Cor: Branco');
   });
 
+  it.each<[string, string | undefined, string[]]>([
+    ['sem cor própria, a geral', undefined, ['Cor: Branco']],
+    ['a cor só do cômodo', 'Areia', ['Cor: Areia']],
+    ['definir depois só neste cômodo', '', []],
+  ])('cor do cômodo: %s', (_, corNova, linhas) => {
+    const vaos = { quantidade: 0, larguraM: 0, alturaM: 0 };
+    const o = quarto();
+    o.guia = {
+      ...respostas,
+      comodos: [
+        {
+          id: 'c1',
+          tipo: 'quarto',
+          nome: 'Quarto',
+          tamanho: null,
+          portas: vaos,
+          janelas: vaos,
+          azulejoAteM: null,
+          ...(corNova === undefined ? {} : { corNova }),
+        },
+      ],
+    };
+
+    expect(documento(o).filter((t) => t.startsWith('Cor:'))).toEqual(linhas);
+  });
+
+  const comQuarto = (guia: Partial<RespostasGuia>): Orcamento => {
+    const vaos = { quantidade: 0, larguraM: 0, alturaM: 0 };
+    const comodo = { id: 'c1', tipo: 'quarto', nome: 'Quarto', tamanho: null } as const;
+    return {
+      ...quarto(),
+      guia: {
+        ...respostas,
+        comodos: [{ ...comodo, portas: vaos, janelas: vaos, azulejoAteM: null }],
+        ...guia,
+      },
+    };
+  };
+
+  it.each<[RespostasGuia['imovel'], string[]]>([
+    ['casa', ['Pintura de casa']],
+    ['apartamento', ['Pintura de apartamento']],
+    ['comercio', ['Pintura de comércio']],
+    ['outro', []],
+    [null, []],
+  ])('subtítulo pelo tipo de imóvel: %s', (imovel, linhas) => {
+    const t = documento(comQuarto({ imovel }));
+    expect(t.filter((x) => x.startsWith('Pintura de '))).toEqual(linhas);
+  });
+
+  it.each<[RespostasGuia['teto'], boolean]>([
+    ['umidade', true],
+    ['bom', false],
+  ])('parede boa e teto %s: aviso do conserto = %s', (teto, avisa) => {
+    const o = comQuarto({
+      elementos: ['paredes-internas', 'tetos'],
+      paredes: { condicoes: [], brilho: false, liso: false, cor: 'parecida' },
+      teto,
+    });
+    expect(documento(o).join('\n').includes('O conserto da umidade')).toBe(avisa);
+  });
+
   it('com equipe, o prazo são os dias de obra', () => {
     const o = quarto();
     o.equipe = {

@@ -76,11 +76,11 @@ const JANELAS: Record<TipoComodo, Medida> = {
   outro: { larguraM: 1.2, alturaM: 1 },
 };
 
-/** Medidas comuns, com quantidade zero: a pessoa só toca em + . */
+/** Uma porta e uma janela de medida comum: a pessoa só confirma ou ajusta. */
 export function vaosPadrao(tipo: TipoComodo): { portas: Vaos; janelas: Vaos } {
   return {
-    portas: { quantidade: 0, larguraM: tipo === 'banheiro' ? 0.6 : 0.8, alturaM: 2.1 },
-    janelas: { quantidade: 0, ...JANELAS[tipo] },
+    portas: { quantidade: 1, larguraM: tipo === 'banheiro' ? 0.6 : 0.8, alturaM: 2.1 },
+    janelas: { quantidade: 1, ...JANELAS[tipo] },
   };
 }
 

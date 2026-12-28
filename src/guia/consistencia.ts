@@ -75,7 +75,7 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
 
   const molhados = com('umidade');
   if (g && !g.consertoAntes && molhados.length > 0) {
-    const nomes = [...new Set(molhados.map((a) => nomeDoAmbiente(a.ambienteId)))].join(', ');
+    const nomes = [...new Set(molhados.map(onde))].join(', ');
     exigir(
       'umidade',
       `${nomes}: há umidade. Não pinte antes de um profissional achar a causa e consertar.`,
@@ -144,11 +144,28 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
   const horasDeMoveis = (o.horasFixas ?? []).some(
     (h) => h.guia === 'horas:moveis' || /móve/i.test(h.descricao),
   );
-  if (temMoveis && !horasDeMoveis && !o.servicos.some((s) => s.catalogoId === 'protecao-piso')) {
+  if (temMoveis && !horasDeMoveis) {
+    const informar = abrir('Informar o tempo', 'horas-moveis');
+    const semLona = !o.servicos.some((s) => s.catalogoId === 'protecao-piso');
+    // Quem respondeu que não protege o piso é cobrado só do tempo.
+    if (g?.protegerPiso !== false && semLona) {
+      sugerir('moveis', 'O lugar tem móveis e não há proteção nem tempo para arrastar.', informar);
+    } else {
+      sugerir('tempo-moveis', 'Sem o tempo de arrastar e cobrir os móveis, ele vale zero.', informar);
+    }
+  }
+
+  const comBuracos = com('buracos').some(
+    (a) => servicosDoAlvo(a, g?.consertoAntes ?? false).length > 0,
+  );
+  const horasDeBuracos = (o.horasFixas ?? []).some(
+    (h) => h.guia === 'horas:buracos' || /buraco/i.test(h.descricao),
+  );
+  if (comBuracos && !horasDeBuracos) {
     sugerir(
-      'moveis',
-      'O lugar tem móveis e não há proteção nem tempo para arrastar.',
-      abrir('Informar o tempo', 'horas-moveis'),
+      'tempo-buracos',
+      'Sem o tempo de fechar os buracos, ele vale zero.',
+      abrir('Informar o tempo', 'horas-buracos'),
     );
   }
 
@@ -162,11 +179,13 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
       s.superficie === 'paredes' &&
       ambiente.medidas.tipo === 'comodo' &&
       !s.consumos.some((c) => c.insumoId === FITA);
-    const semProtecao = areaDoPiso(ambiente) !== null && !protegido(s.ambienteId);
+    const semProtecao =
+      g?.protegerPiso !== false && areaDoPiso(ambiente) !== null && !protegido(s.ambienteId);
     return semFita || semProtecao;
   });
   if (semConsumivel) {
-    sugerir('consumiveis', 'Confira fita e proteção do piso: falta na conta de algum cômodo.');
+    const itens = g?.protegerPiso === false ? 'a fita' : 'fita e proteção do piso';
+    sugerir('consumiveis', `Confira ${itens}: falta na conta de algum cômodo.`);
   }
 
   const temAndaime = o.extras.some(

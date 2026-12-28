@@ -209,6 +209,7 @@ type Condicao = 'nova' | 'conservada' | 'pequenas' | 'muitas' | 'descascando' | 
   | 'manchas' | 'mofo' | 'umidade' | 'po' | 'textura' | 'nao-sei';
 type Parte = 'pontos' | 25 | 50 | 75 | 100;            // pontos = 5% (hipótese)
 type Cor = 'parecida' | 'escura-clara' | 'clara-escura' | 'viva';
+type Teto = 'bom' | 'igual' | 'mofo' | 'descascando' | 'umidade';   // 'igual' = mesmo diagnóstico das paredes
 interface Diagnostico { condicoes: { condicao: Condicao; parte: Parte }[]; brilho: boolean; liso: boolean; cor: Cor; corNova?: string }
 type TipoComodo = 'quarto' | 'sala' | 'cozinha' | 'banheiro' | 'corredor' | 'garagem' | 'outro';
 type Tamanho =
@@ -217,7 +218,9 @@ type Tamanho =
   | { modo: 'olho'; referencia: string; ajuste?: { comprimentoM: number; larguraM: number; alturaM: number } };
 interface Vaos { quantidade: number; larguraM: number; alturaM: number }
 interface Comodo { id: string; tipo: TipoComodo; nome: string; tamanho: Tamanho | null;
-  portas: Vaos; janelas: Vaos; azulejoAteM: number | null; diagnostico?: Diagnostico }  // diagnostico só se diferente do geral
+  portas: Vaos; janelas: Vaos; azulejoAteM: number | null; diagnostico?: Diagnostico;  // diagnostico só se diferente do geral
+  teto?: Teto; tetoParte?: Parte;                                                       // idem
+  corNova?: string }   // só deste cômodo, sem separar o diagnóstico; '' = definir depois
 interface AreaExterna { id: string; elemento: 'paredes-externas' | 'fachada' | 'muro' | 'outros'; nome: string;
   larguraM: number | null; alturaM: number | null; areaM2: number | null; diagnostico: Diagnostico | null }
 interface Peca { id: string; elemento: 'portas' | 'janelas' | 'grades' | 'portoes'; quantidade: number;
@@ -225,9 +228,10 @@ interface Peca { id: string; elemento: 'portas' | 'janelas' | 'grades' | 'portoe
   forma: 'com-batente' | 'sem-batente' | 'veneziana' | 'vazada' | 'chapa';   // multiplicador do vão
   estado: 'nova' | 'boa' | 'ruim' | 'ferrugem'; acabamento: 'esmalte' | 'verniz' }
 interface RespostasGuia {
-  teto: 'bom' | 'igual' | null;                         // 'igual' = mesmo diagnóstico das paredes
-  imovel: Imovel | null; elementos: Elemento[];
-  jeitoDeMedir: 'medidas' | 'direto' | 'olho' | null;
+  teto: Teto | null; tetoParte?: Parte;                 // parte: com mofo ou descascando
+  imovel: Imovel | null;
+  elementos: Elemento[];
+  jeitoDeMedir: 'medidas' | 'direto' | 'olho' | null;   // o último usado, de lembrança
   comodos: Comodo[]; paredes: Diagnostico | null;       // geral, para os cômodos
   externas: AreaExterna[]; pecas: Peca[];
   pisoM2: number | null;                                // sem cômodos
@@ -245,28 +249,53 @@ interface RespostasGuia {
 interface Opcao { valor: string; rotulo: string; ajuda?: string; icone: string }
 interface Pergunta { id: string; grupo: 'voce' | 'obra' | 'tamanho' | 'estado' | 'execucao' | 'final';
   texto: string; ajuda?: string;
-  tipo: 'uma' | 'varias' | 'contadores' | 'tamanho' | 'vaos' | 'partes' | 'dinheiro' | 'horas' | 'numero' | 'regiao' | 'peca' | 'area';
+  tipo: 'uma' | 'varias' | 'contadores' | 'tamanho' | 'vaos' | 'partes' | 'dinheiro' | 'horas' | 'numero' | 'regiao' | 'peca' | 'area' | 'cor';
   opcoes: Opcao[]; opcional: boolean; alvo?: string /* id do cômodo, área ou peça */ }
 function perguntas(r: RespostasGuia, c: { perfil: PerfilProfissional | null; temRegiao: boolean }): Pergunta[]; // só as relevantes, na ordem
 function proxima(...mesmos): Pergunta | null;                      // primeira sem resposta
 function responder(r: RespostasGuia, id: string, valor: unknown): RespostasGuia; // apaga o que deixou de valer
 function respostaEmTexto(r: RespostasGuia, p: Pergunta): string;   // para a bolha da conversa
+function marcadasDoEstado(d: Diagnostico | null | undefined): string[];  // condições, 'brilho' e 'liso'
 
 // medidas.ts, diagnostico.ts, montar.ts, consistencia.ts
 const REFERENCIAS: { id; nome; tipo; comprimentoM; larguraM; paredesPct; tetoPct; classe; fonte }[];
 function servicosDaParede(d: Diagnostico, onde: 'parede' | 'teto' | 'externa'): { catalogoId; parteArea; fatorHoras; demaos?; motivo }[];
+function corDoComodo(r: RespostasGuia, c: Comodo): string | undefined;   // c.corNova ?? o do diagnóstico que vale
 function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissional): Orcamento;
 interface Alerta { id: string; nivel: 'indispensavel' | 'sugestao'; texto: string;
   acao?: { rotulo: string; tipo: 'incluir-servico' | 'abrir-pergunta' | 'abrir-item'; alvo: string } }
 function verificar(o: Orcamento, r: Resultado): Alerta[];          // menos os descartados; indispensável não se descarta
 ```
 
-**Ordem das perguntas:** perfil (só na primeira vez: quanto quer ganhar por dia; transporte e
-alimentação; ajudante) → imóvel → o que pintar → quais cômodos → jeito de medir → por cômodo:
-tamanho, portas e janelas, azulejo (cozinha e banheiro) → estado das paredes (geral, com "um
-cômodo está diferente") → parte afetada → "O teto está bom ou tem o mesmo problema?" → cor → áreas externas → peças → piso → móveis → proteger
-piso → execução → andaime (só externo ou pé-direito > 3 m) → quem compra o material → cidade (só
-se o profissional compra). Nome do cliente só na proposta.
+**Ordem das perguntas:** perfil (só na primeira vez: quanto quer ganhar por dia; ajudante;
+"Quanto gasta por dia com transporte e alimentação?", somando todos que vão à obra) → "Qual o
+tipo de imóvel?" (casa, apartamento, comércio, outro) → o que pintar → quais cômodos → por cômodo: tamanho (o jeito de medir se troca no próprio cartão), portas
+e janelas (já vêm 1 e 1, é confirmar), azulejo (cozinha e banheiro) → "Como estão as paredes?" (condições, "com brilho" e
+"quero bem lisa") → parte afetada → "Como está o teto?" (Bom, Mofo, Descascando, Umidade, Igual
+às paredes) → parte do teto (mofo ou descascando) → como a cor muda → "Qual a cor nova?" (opcional,
+só se a cor muda; nomes prontos, texto livre ou "Definir depois") → "Algum cômodo está
+diferente?" (o diferente tem estado, teto e cor próprios) → áreas externas → horas de buracos →
+conserto da umidade → peças → piso → móveis → proteger piso → execução → andaime (só externo ou
+pé-direito > 3 m) → quem compra o material → cidade (se o profissional compra ou há andaime, que
+tem preço por estado). Nome do cliente só na proposta. Repintar um quarto sem mudar a cor: 12
+perguntas depois do perfil.
+
+**Tamanho:** não há pergunta "como quer medir". `tamanho:<id>` existe sempre, com as referências
+em `opcoes`; responder grava `jeitoDeMedir` = o `modo` usado. Cada cômodo pode ser medido de um
+jeito: trocar não apaga os outros. Só o cômodo com tamanho `direto` dispensa portas, janelas e
+azulejo (a área digitada já é a líquida).
+
+**Cor por cômodo:** `Comodo.corNova` dá a cor de um cômodo sem separar o diagnóstico dele; a
+proposta usa `corDoComodo`. Responder `cor-nova` do cômodo (ou a geral, se só há um) apaga a
+dele: vale a resposta mais nova.
+
+**Tipo de imóvel:** em `apartamento` não se oferecem paredes externas, fachada, muro nem portões;
+trocar para ele apaga o que estava marcado desses (e, se não sobra nada, pergunta de novo o que
+pintar). O tipo sai na proposta como subtítulo.
+
+**Respostas que mudam outras:** se sobra um cômodo só e ele era diferente (e já descrito), o
+diagnóstico dele vira o geral; se a fachada entra ou sai, o andaime é perguntado de novo (o tipo
+de andaime é outro).
 
 **`montar`** é repetível: aplicar duas vezes dá o mesmo orçamento (mesmos ids). Recria só o que
 tem `guia`; mantém o que a pessoa incluiu e o que ela editou num item do guia (demãos, preço,
@@ -276,7 +305,9 @@ fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica 
 
 - A pintura cobre a área toda; correção cobre a parte afetada, com `fatorHoras` =
   min(1,5; 1 ÷ parte) (hipótese), para corrigir uma parte nunca custar mais que corrigir tudo.
-- Teto `bom`: só pintura, 2 demãos. A cor das paredes não muda as demãos do teto.
+- Teto `bom`: só pintura, 2 demãos. `igual`: os preparos das paredes. `mofo`, `descascando` e
+  `umidade`: como a mesma condição na parede, na parte informada do teto. A cor das paredes não
+  muda as demãos do teto.
 - `conservada`: só pintura; `lixamento-parede` se tiver brilho e não houver massa na área toda.
 - `manchas`: `limpeza-parede` na parte afetada, e sugestão de bloqueador de manchas se não sair.
   É a única condição que gera limpeza: `textura`, como `conservada`, não gera (encareceria sem
@@ -310,7 +341,9 @@ fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica 
   pintura de parede daquele cômodo, com ou sem proteção de piso.
 - `limpeza-final` entra só no cômodo que tem algum serviço do guia e piso conhecido.
 
-**Alertas:** os doze exemplos da seção 11 do pedido, mais os desta página. "Prazo incompatível" =
+**Alertas:** os doze exemplos da seção 11 do pedido, mais os desta página. Móveis ou buracos sem
+o tempo informado ("Não sei agora") geram sugestão: o tempo não pode valer zero calado. Quem
+respondeu que não protege o piso não recebe aviso de proteção. "Prazo incompatível" =
 `diasInformados` menor que o calculado, com o botão "Usar N dias" (sugestão: ele pode ser mais
 rápido). "Mobiliado sem proteção" = há móveis, sem as horas de móveis e sem `protecao-piso`.
 "Consumíveis" = pintura interna sem fita ou sem proteção de piso (não conta o que o guia não
@@ -345,5 +378,7 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
   explica e gera só a proposta.
 - Em nenhum PDF aparece a origem do preço nem "Pesquisado por IA".
 - Com incerteza ou `nao-sei`: "Orçamento preliminar, sujeito à confirmação das medidas no local."
+- Subtítulo pelo tipo de imóvel: "Pintura de casa", "de apartamento" ou "de comércio"; `outro`,
+  sem subtítulo. Condições (como a umidade) valem em qualquer superfície pintada, teto inclusive.
 - **Lista de compras:** "O cliente compra", "Eu compro", "Confira se já tem", com quantidade e
   embalagem; por texto no WhatsApp ou em PDF. Sem preços na lista do cliente.

@@ -34,6 +34,9 @@ export type Parte = 'pontos' | 25 | 50 | 75 | 100;
 
 export type Cor = 'parecida' | 'escura-clara' | 'clara-escura' | 'viva';
 
+/** 'igual' = mesmo diagnóstico das paredes; mofo, descascando e umidade são só do teto. */
+export type Teto = 'bom' | 'igual' | 'mofo' | 'descascando' | 'umidade';
+
 export interface Diagnostico {
   condicoes: { condicao: Condicao; parte: Parte }[];
   brilho: boolean;
@@ -80,6 +83,9 @@ export interface Comodo {
   janelas: Vaos;
   azulejoAteM: number | null;
   diagnostico?: Diagnostico; // só se diferente do geral
+  teto?: Teto; // só no cômodo diferente
+  tetoParte?: Parte;
+  corNova?: string; // só deste cômodo, sem separar o diagnóstico; '' = definir depois
 }
 
 export interface AreaExterna {
@@ -105,8 +111,9 @@ export interface Peca {
 }
 
 export interface RespostasGuia {
-  teto: 'bom' | 'igual' | null; // 'igual' = mesmo diagnóstico das paredes
-  imovel: Imovel | null;
+  teto: Teto | null;
+  tetoParte?: Parte; // quanto do teto, com mofo ou descascando
+  imovel: Imovel | null; // apartamento não tem área de fora nem portão; sai na proposta
   elementos: Elemento[];
   jeitoDeMedir: 'medidas' | 'direto' | 'olho' | null;
   comodos: Comodo[];

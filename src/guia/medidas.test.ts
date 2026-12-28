@@ -72,9 +72,9 @@ describe('jeitos de medir', () => {
     expect(a?.incerteza).toEqual({ paredesPct: 25, tetoPct: 35 });
   });
 
-  it('vãos começam com quantidade zero', () => {
+  it('vãos já vêm com uma porta e uma janela', () => {
     const { portas, janelas } = vaosPadrao('banheiro');
-    expect([portas.quantidade, portas.larguraM, janelas.quantidade]).toEqual([0, 0.6, 0]);
+    expect([portas.quantidade, portas.larguraM, janelas.quantidade]).toEqual([1, 0.6, 1]);
   });
 });
 

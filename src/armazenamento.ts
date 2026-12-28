@@ -103,6 +103,7 @@ const parte = z.union([
   z.literal(75),
   z.literal(100),
 ]);
+const teto = z.enum(['bom', 'igual', 'mofo', 'descascando', 'umidade']);
 const diagnostico: z.ZodType<Diagnostico> = z.object({
   condicoes: z.array(
     z.object({
@@ -145,7 +146,8 @@ const tamanho = z.discriminatedUnion('modo', [
 const vaos = z.object({ quantidade: numero, larguraM: numero, alturaM: numero });
 
 const respostas: z.ZodType<RespostasGuia> = z.object({
-  teto: z.enum(['bom', 'igual']).nullable(),
+  teto: teto.nullable(),
+  tetoParte: parte.optional(),
   imovel: z.enum(['casa', 'apartamento', 'comercio', 'outro']).nullable(),
   elementos: z.array(
     z.enum([
@@ -173,6 +175,9 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
       janelas: vaos,
       azulejoAteM: medida,
       diagnostico: diagnostico.optional(),
+      teto: teto.optional(),
+      tetoParte: parte.optional(),
+      corNova: texto.optional(),
     }),
   ),
   paredes: diagnostico.nullable(),

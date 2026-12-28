@@ -1,21 +1,23 @@
 // Quais perguntas fazer, em que ordem, e o que cada resposta grava.
 //
 // Valor que `responder` espera, por id (':<alvo>' = cômodo ou área externa):
-//   perfil-diaria, perfil-gastos, perfil-ajudante   qualquer: quem grava o perfil é a tela
+//   perfil-diaria, perfil-ajudante, perfil-gastos   qualquer: quem grava o perfil é a tela
 //   imovel            Imovel
 //   elementos         Elemento[]
 //   comodos           { [tipo de cômodo]: quantidade }
-//   medir             'medidas' | 'direto' | 'olho'
-//   tamanho:<id>      Tamanho
+//   tamanho:<id>      Tamanho (o `modo` usado fica em jeitoDeMedir, de lembrança)
 //   vaos:<id>         { portas: Vaos, janelas: Vaos }
 //   azulejo:<id>      altura em metros; 0 = não tem
-//   estado[:<alvo>]   Condicao[]
+//   estado[:<alvo>]   (Condicao | 'brilho' | 'liso')[]   marcadas hoje: marcadasDoEstado(d)
 //   parte[:<alvo>]    { [condição]: Parte }   (opções da pergunta = condições; botões = PARTES)
-//   acabamento[:<alvo>]  ('brilho' | 'liso' | 'nenhum')[]
-//   teto              'bom' | 'igual'
+//   teto[:<cômodo>]   Teto
+//   parte-teto[:<cômodo>]  { mofo | descascando: Parte }, como em `parte`
 //   cor[:<alvo>]      Cor
+//   cor-nova[:<alvo>] tipo 'cor', só se a cor muda: nome de uma opção ou texto livre.
+//                     Vale mais que o `corNova` do cômodo, que sai.
 //   diferente         ids dos cômodos diferentes; [] = nenhum
-//   horas-buracos, horas-moveis, piso   número
+//   horas-buracos, horas-moveis   número, ou null em "Não sei agora"
+//   piso              número
 //   conserto-umidade  'sim' | 'nao'
 //   area:<id>         { larguraM, alturaM, areaM2 }, com null no que não informou
 //   peca:<elemento>   Peca sem `id` e `elemento`, ou uma lista delas
@@ -26,7 +28,7 @@
 //   materiais         'profissional' | 'cliente'
 //   regiao            qualquer: quem grava a cidade é a tela
 import type { PerfilProfissional } from '../tipos';
-import { CONDICOES_COM_PARTE } from './diagnostico';
+import { CONDICOES_COM_PARTE, corDoComodo, tetoDoComodo } from './diagnostico';
 import {
   AZULEJO_ATE_O_TETO,
   PECAS_PADRAO,
@@ -46,6 +48,7 @@ import type {
   Peca,
   RespostasGuia,
   Tamanho,
+  Teto,
   TipoComodo,
   Vaos,
 } from './tipos';
@@ -74,7 +77,8 @@ export interface Pergunta {
     | 'numero'
     | 'regiao'
     | 'peca'
-    | 'area';
+    | 'area'
+    | 'cor';
   opcoes: Opcao[];
   opcional: boolean;
   alvo?: string; // id do cômodo, área ou peça
@@ -192,17 +196,38 @@ export const CONDICOES: (Opcao & { valor: Condicao })[] = (
 
 export const PARTES: Opcao[] = [
   opcao('pontos', 'Só alguns pontos', 'pontos'),
-  opcao('25', 'Um quarto', 'parte'),
+  opcao('25', 'Pouco (1/4)', 'parte'),
   opcao('50', 'Metade', 'parte'),
-  opcao('75', 'Quase tudo', 'parte'),
+  opcao('75', 'Quase tudo (3/4)', 'parte'),
   opcao('100', 'Tudo', 'parede'),
 ];
 
-const ACABAMENTOS = [
-  opcao('brilho', 'A tinta de hoje tem brilho', 'brilho'),
-  opcao('liso', 'O cliente quer bem lisa', 'lisa'),
-  opcao('nenhum', 'Nenhum dos dois', 'nao'),
+const ESTADOS: Opcao[] = [
+  ...CONDICOES,
+  opcao('brilho', 'Com brilho', 'brilho', 'A tinta de hoje brilha.'),
+  opcao('liso', 'Quero bem lisa', 'lisa', 'Massa na parede toda.'),
 ];
+
+const TETOS = [
+  opcao('bom', 'Bom', 'sim', 'É só pintar.'),
+  opcao('mofo', 'Mofo', 'mofo'),
+  opcao('descascando', 'Descascando', 'descascando'),
+  opcao('umidade', 'Umidade', 'gota-alerta'),
+  opcao('igual', 'Igual às paredes', 'parede'),
+];
+
+const DEFINIR_DEPOIS = 'Definir depois';
+const NOMES_DE_COR = [
+  'Branco neve',
+  'Areia',
+  'Amarelo palha',
+  'Pêssego',
+  'Terracota',
+  'Verde sálvia',
+  'Azul céu',
+  'Cinza grafite',
+  DEFINIR_DEPOIS,
+].map((nome) => opcao(nome, nome, 'balde'));
 
 const CORES = [
   opcao('parecida', 'Parecida', 'balde'),
@@ -210,6 +235,11 @@ const CORES = [
   opcao('clara-escura', 'De clara para escura', 'balde'),
   opcao('viva', 'Cor forte', 'balde', 'Amarelo, vermelho, laranja...'),
 ];
+
+// Em apartamento não se oferece área de fora nem portão.
+const FORA_DO_APARTAMENTO: readonly string[] = ['paredes-externas', 'fachada', 'muro', 'portoes'];
+const cabeNoImovel = (imovel: Imovel | null, elemento: string): boolean =>
+  imovel !== 'apartamento' || !FORA_DO_APARTAMENTO.includes(elemento);
 
 const INTERNOS: Elemento[] = ['paredes-internas', 'tetos'];
 const EXTERNOS = ['paredes-externas', 'fachada', 'muro', 'outros'] as const;
@@ -231,10 +261,14 @@ const NOME_PECA: Record<Peca['elemento'], string> = {
 
 const temInterno = (r: RespostasGuia): boolean => r.elementos.some((e) => INTERNOS.includes(e));
 
+const temParedesETetos = (r: RespostasGuia): boolean =>
+  r.elementos.includes('paredes-internas') && r.elementos.includes('tetos');
+
 const diagnosticos = (r: RespostasGuia): Diagnostico[] =>
   [
     ...(r.comodos.length > 0 ? [r.paredes] : []),
     ...r.comodos.map((c) => c.diagnostico),
+    ...(temParedesETetos(r) ? r.comodos.map((c) => tetoDoComodo(r, c)) : []),
     ...r.externas.map((a) => a.diagnostico),
   ].filter((d): d is Diagnostico => d !== null && d !== undefined);
 
@@ -263,69 +297,69 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
   const perfilNovo = c.perfil === null || r.respondidas.some((id) => id.startsWith('perfil-'));
   if (perfilNovo) {
     perguntar('perfil-diaria', 'voce', 'dinheiro', 'Quanto você quer ganhar por dia?');
-    perguntar('perfil-gastos', 'voce', 'dinheiro', 'Quanto gasta por dia?', {
-      ajuda: 'Condução e comida.',
-    });
     perguntar('perfil-ajudante', 'voce', 'contadores', 'Trabalha com ajudante?', {
       ajuda: 'Quantos, e a diária de cada um.',
       opcoes: [opcao('ajudante', 'Ajudante', 'pintor')],
     });
+    const gastos = 'Quanto gasta por dia com transporte e alimentação?';
+    perguntar('perfil-gastos', 'voce', 'dinheiro', gastos, {
+      ajuda: 'Somando todos que vão à obra.',
+    });
   }
 
-  perguntar('imovel', 'obra', 'uma', 'Onde é o serviço?', { opcoes: IMOVEIS });
-  perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', { opcoes: ELEMENTOS });
+  perguntar('imovel', 'obra', 'uma', 'Qual o tipo de imóvel?', { opcoes: IMOVEIS });
+  perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', {
+    opcoes: ELEMENTOS.filter((o) => cabeNoImovel(r.imovel, o.valor)),
+  });
 
   if (temInterno(r)) {
     perguntar('comodos', 'obra', 'contadores', 'Quais cômodos?', { opcoes: COMODOS });
-    perguntar('medir', 'tamanho', 'uma', 'Como quer medir?', {
+  }
+
+  const paredes = r.elementos.includes('paredes-internas');
+  for (const comodo of r.comodos) {
+    const alvo = comodo.id;
+    const nome = comodo.nome;
+    // O jeito de medir se troca no próprio cartão: as referências vão sempre.
+    perguntar(`tamanho:${alvo}`, 'tamanho', 'tamanho', `${nome}: qual o tamanho?`, {
+      alvo,
+      opcoes: REFERENCIAS.filter((x) => comodo.tipo === 'outro' || x.tipo === comodo.tipo).map((x) =>
+        opcao(x.id, x.nome, 'regua'),
+      ),
+    });
+    // A área digitada já é a líquida.
+    if (!paredes || comodo.tamanho?.modo === 'direto') continue;
+    perguntar(`vaos:${alvo}`, 'tamanho', 'vaos', `${nome}: quantas portas e janelas?`, {
+      alvo,
+      opcoes: [opcao('portas', 'Portas', 'porta'), opcao('janelas', 'Janelas', 'janela')],
+    });
+    if (comodo.tipo !== 'cozinha' && comodo.tipo !== 'banheiro') continue;
+    perguntar(`azulejo:${alvo}`, 'tamanho', 'numero', `${nome}: até que altura tem azulejo?`, {
+      alvo,
       opcoes: [
-        opcao('medidas', 'Tenho as medidas', 'regua'),
-        opcao('direto', 'Sei os metros quadrados', 'area'),
-        opcao('olho', 'No olho', 'olho', 'O preço fica aproximado.'),
+        opcao('0', 'Não tem', 'nao'),
+        opcao('1.5', 'Meia parede (1,50 m)', 'azulejo'),
+        opcao('2.1', 'Até a porta (2,10 m)', 'azulejo'),
+        opcao(String(AZULEJO_ATE_O_TETO), 'Até o teto', 'azulejo'),
       ],
     });
   }
 
-  const paredes = r.elementos.includes('paredes-internas');
-  if (r.jeitoDeMedir) {
-    for (const comodo of r.comodos) {
-      const alvo = comodo.id;
-      const nome = comodo.nome;
-      perguntar(`tamanho:${alvo}`, 'tamanho', 'tamanho', `${nome}: qual o tamanho?`, {
-        alvo,
-        opcoes:
-          r.jeitoDeMedir === 'olho'
-            ? REFERENCIAS.filter((x) => comodo.tipo === 'outro' || x.tipo === comodo.tipo).map((x) =>
-                opcao(x.id, x.nome, 'regua'),
-              )
-            : [],
-      });
-      if (!paredes || r.jeitoDeMedir === 'direto') continue;
-      perguntar(`vaos:${alvo}`, 'tamanho', 'vaos', `${nome}: quantas portas e janelas?`, {
-        alvo,
-        opcoes: [opcao('portas', 'Portas', 'porta'), opcao('janelas', 'Janelas', 'janela')],
-      });
-      if (comodo.tipo !== 'cozinha' && comodo.tipo !== 'banheiro') continue;
-      perguntar(`azulejo:${alvo}`, 'tamanho', 'numero', `${nome}: até que altura tem azulejo?`, {
-        alvo,
-        opcoes: [
-          opcao('0', 'Não tem', 'nao'),
-          opcao('1.5', 'Meia parede (1,50 m)', 'azulejo'),
-          opcao('2.1', 'Até a porta (2,10 m)', 'azulejo'),
-          opcao(String(AZULEJO_ATE_O_TETO), 'Até o teto', 'azulejo'),
-        ],
-      });
-    }
-  }
-
-  // Estado, parte, acabamento e cor de um alvo (sem alvo: as paredes em geral).
-  const diagnosticar = (d: Diagnostico | null, onde: string, alvo?: string): void => {
+  // Estado, parte, teto e cor de um alvo (sem alvo: o geral). `teto`: null = a perguntar.
+  const diagnosticar = (
+    d: Diagnostico | null,
+    onde: string,
+    comoEsta: string,
+    alvo?: string,
+    teto?: Teto | null,
+  ): void => {
     const id = (nome: string): string => (alvo === undefined ? nome : `${nome}:${alvo}`);
     const extra = alvo === undefined ? {} : { alvo };
-    perguntar(id('estado'), 'estado', 'varias', `${onde}: como está?`, {
+    const prefixo = alvo === undefined ? '' : `${onde}: `;
+    perguntar(id('estado'), 'estado', 'varias', comoEsta, {
       ...extra,
       ajuda: 'Pode marcar mais de um.',
-      opcoes: CONDICOES,
+      opcoes: ESTADOS,
     });
     const comParte = CONDICOES.filter(
       (o) =>
@@ -338,27 +372,41 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
         opcoes: comParte,
       });
     }
-    if (alvo === undefined && paredes && r.elementos.includes('tetos')) {
-      perguntar('teto', 'estado', 'uma', 'O teto está bom ou tem o mesmo problema?', {
-        opcoes: [
-          opcao('bom', 'Está bom, só pintar', 'sim'),
-          opcao('igual', 'Tem o mesmo problema', 'teto'),
-        ],
-      });
+    if (teto !== undefined) {
+      const texto = alvo === undefined ? 'Como está o teto?' : `${prefixo}como está o teto?`;
+      perguntar(id('teto'), 'estado', 'uma', texto, { ...extra, opcoes: TETOS });
+      if (teto === 'mofo' || teto === 'descascando') {
+        const quanto = alvo === undefined ? 'Quanto do teto' : `${prefixo}quanto do teto`;
+        perguntar(id('parte-teto'), 'estado', 'partes', `${quanto} está assim?`, {
+          ...extra,
+          opcoes: CONDICOES.filter((o) => o.valor === teto),
+        });
+      }
     }
-    perguntar(id('acabamento'), 'estado', 'varias', `${onde}: mais alguma coisa?`, {
-      ...extra,
-      opcoes: ACABAMENTOS,
-      opcional: true,
-    });
     perguntar(id('cor'), 'estado', 'uma', `${onde}: como a cor vai mudar?`, {
       ...extra,
       opcoes: CORES,
     });
+    // O nome só importa quando a cor muda.
+    if (d && d.cor !== 'parecida') {
+      perguntar(id('cor-nova'), 'estado', 'cor', `${onde}: qual a cor nova?`, {
+        ...extra,
+        opcoes: NOMES_DE_COR,
+        opcional: true,
+      });
+    }
   };
 
   if (temInterno(r)) {
-    diagnosticar(r.paredes, paredes ? 'Paredes' : 'Tetos');
+    const doisLados = temParedesETetos(r);
+    const comoEsta = paredes ? 'Como estão as paredes?' : 'Como estão os tetos?';
+    diagnosticar(
+      r.paredes,
+      paredes ? 'Paredes' : 'Tetos',
+      comoEsta,
+      undefined,
+      doisLados ? r.teto : undefined,
+    );
     if (r.comodos.length > 1) {
       perguntar('diferente', 'estado', 'varias', 'Algum cômodo está diferente?', {
         ajuda: 'Se todos estão iguais, é só continuar.',
@@ -366,7 +414,14 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
         opcional: true,
       });
       for (const x of r.comodos) {
-        if (x.diagnostico) diagnosticar(x.diagnostico, x.nome, x.id);
+        if (!x.diagnostico) continue;
+        diagnosticar(
+          x.diagnostico,
+          x.nome,
+          `${x.nome}: ${paredes ? 'como estão as paredes?' : 'como está o teto?'}`,
+          x.id,
+          doisLados ? (x.teto ?? null) : undefined,
+        );
       }
     }
   }
@@ -376,7 +431,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       alvo: area.id,
       ajuda: 'Largura e altura, ou os metros quadrados.',
     });
-    diagnosticar(area.diagnostico, area.nome, area.id);
+    diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
   }
 
   if (tem(r, 'buracos')) {
@@ -439,7 +494,9 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       opcao('cliente', 'O cliente compra', 'cliente'),
     ],
   });
-  if (r.materiais === 'profissional' && (!c.temRegiao || r.respondidas.includes('regiao'))) {
+  // O andaime tem preço por estado mesmo quando o cliente compra o material.
+  const usaPreco = r.materiais === 'profissional' || (r.andaime !== null && r.andaime !== 'nao');
+  if (usaPreco && (!c.temRegiao || r.respondidas.includes('regiao'))) {
     perguntar('regiao', 'final', 'regiao', 'Em que cidade é a obra?', {
       ajuda: 'Para usar o preço da região.',
     });
@@ -531,6 +588,12 @@ const numero = (valor: unknown): number | null =>
 const lista = (valor: unknown): string[] =>
   Array.isArray(valor) ? valor.filter((x): x is string => typeof x === 'string') : [];
 
+/** O cômodo que a pergunta de cor descreve: o do alvo ou, na geral, o único que há. */
+const donoDaCor = (r: RespostasGuia, alvo: string | undefined): Comodo | undefined =>
+  alvo === undefined && r.comodos.length === 1
+    ? r.comodos[0]
+    : r.comodos.find((x) => x.id === alvo);
+
 function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
   const [nome] = p.id.split(':');
   const alvo = p.alvo;
@@ -549,23 +612,29 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
         ...r,
         comodos: comodosDe(valor as Partial<Record<TipoComodo, number>>, r.comodos),
       };
-    case 'medir':
-      return { ...r, jeitoDeMedir: valor as RespostasGuia['jeitoDeMedir'] };
-    case 'tamanho':
-      return noComodo((x) => ({ ...x, tamanho: valor as Tamanho }));
+    case 'tamanho': {
+      // O jeito usado fica de lembrança para o próximo cômodo.
+      const tamanho = valor as Tamanho;
+      return { ...noComodo((x) => ({ ...x, tamanho })), jeitoDeMedir: tamanho.modo };
+    }
     case 'vaos':
       return noComodo((x) => ({ ...x, ...(valor as { portas: Vaos; janelas: Vaos }) }));
     case 'azulejo':
       // A tela pode mandar o valor da opção, que é texto.
       return noComodo((x) => ({ ...x, azulejoAteM: numero(Number(valor)) || null }));
-    case 'estado':
+    case 'estado': {
+      const marcadas = lista(valor);
+      const condicoes = marcadas.filter((x) => x !== 'brilho' && x !== 'liso') as Condicao[];
       return mudarDiagnostico(r, alvo, (d) => ({
         ...d,
-        condicoes: (lista(valor) as Condicao[]).map((condicao) => ({
+        brilho: marcadas.includes('brilho'),
+        liso: marcadas.includes('liso'),
+        condicoes: condicoes.map((condicao) => ({
           condicao,
           parte: d.condicoes.find((x) => x.condicao === condicao)?.parte ?? 100,
         })),
       }));
+    }
     case 'parte': {
       const partes = valor as Partial<Record<Condicao, Parte>>;
       return mudarDiagnostico(r, alvo, (d) => ({
@@ -573,18 +642,42 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
         condicoes: d.condicoes.map((x) => ({ ...x, parte: partes[x.condicao] ?? x.parte })),
       }));
     }
-    case 'acabamento': {
-      const marcados = lista(valor);
-      return mudarDiagnostico(r, alvo, (d) => ({
-        ...d,
-        brilho: marcados.includes('brilho'),
-        liso: marcados.includes('liso'),
-      }));
+    case 'teto': {
+      const teto = valor as Teto;
+      // Outro problema no teto: a parte informada era do anterior.
+      return alvo === undefined
+        ? { ...r, teto, tetoParte: teto === r.teto ? r.tetoParte : undefined }
+        : noComodo((x) => ({ ...x, teto, tetoParte: teto === x.teto ? x.tetoParte : undefined }));
     }
-    case 'teto':
-      return { ...r, teto: valor as RespostasGuia['teto'] };
+    case 'parte-teto': {
+      const partes = valor as Partial<Record<Teto, Parte>>;
+      return alvo === undefined
+        ? { ...r, tetoParte: r.teto ? partes[r.teto] : undefined }
+        : noComodo((x) => ({ ...x, tetoParte: x.teto ? partes[x.teto] : undefined }));
+    }
     case 'cor':
-      return mudarDiagnostico(r, alvo, (d) => ({ ...d, cor: valor as Cor }));
+      return mudarDiagnostico(r, alvo, (d) => {
+        const { corNova, ...resto } = d;
+        const cor = valor as Cor;
+        // Com cor parecida não se pergunta o nome: não guardar um que ninguém vê.
+        return { ...resto, cor, ...(corNova && cor !== 'parecida' ? { corNova } : {}) };
+      });
+    case 'cor-nova': {
+      // A resposta mais nova vale: a cor só do cômodo passaria na frente dela.
+      const dono = donoDaCor(r, alvo)?.id;
+      const comodos = r.comodos.map((x) => {
+        if (x.id !== dono) return x;
+        const semCor = { ...x };
+        delete semCor.corNova;
+        return semCor;
+      });
+      return mudarDiagnostico({ ...r, comodos }, alvo, (d) => {
+        const semNome = { ...d };
+        delete semNome.corNova;
+        const nome = typeof valor === 'string' ? valor.trim() : '';
+        return nome && nome !== DEFINIR_DEPOIS ? { ...semNome, corNova: nome } : semNome;
+      });
+    }
     case 'diferente': {
       const ids = lista(valor);
       return {
@@ -638,9 +731,34 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
   }
 }
 
+const DO_DIAGNOSTICO = ['estado', 'parte', 'teto', 'parte-teto', 'cor', 'cor-nova'];
+
+/** Sobrou um cômodo só, e ele era diferente: o que se disse dele passa a ser o geral. */
+function unirComodoUnico(r: RespostasGuia): RespostasGuia {
+  const [c, outro] = r.comodos;
+  if (!c?.diagnostico || outro) return r;
+  const dele = DO_DIAGNOSTICO.filter((nome) => r.respondidas.includes(`${nome}:${c.id}`));
+  // Marcado como diferente mas ainda não descrito: vale o geral.
+  if (!dele.includes('estado')) return r;
+  const { diagnostico, teto, tetoParte, ...comodo } = c;
+  const trocadas = new Set(dele.flatMap((nome) => [nome, `${nome}:${c.id}`]));
+  return {
+    ...r,
+    comodos: [comodo],
+    paredes: diagnostico,
+    teto: teto ?? r.teto,
+    tetoParte: teto ? tetoParte : r.tetoParte,
+    respondidas: [...r.respondidas.filter((id) => !trocadas.has(id)), ...dele],
+  };
+}
+
 /** Apaga o que as respostas atuais deixaram sem sentido. */
-function limpar(antes: RespostasGuia, depois: RespostasGuia): RespostasGuia {
-  let r = depois;
+function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
+  let r = unirComodoUnico(depois);
+  // O que veio do cômodo já foi respondido: não perguntar de novo.
+  const antes =
+    r === depois ? anterior : { ...anterior, paredes: r.paredes, teto: r.teto };
+  r = { ...r, elementos: r.elementos.filter((e) => cabeNoImovel(r.imovel, e)) };
   const interno = temInterno(r);
   const externas = EXTERNOS.filter((e) => r.elementos.includes(e)).map(
     (elemento): AreaExterna =>
@@ -654,13 +772,14 @@ function limpar(antes: RespostasGuia, depois: RespostasGuia): RespostasGuia {
         diagnostico: null,
       },
   );
-  const comodos = (interno ? r.comodos : []).map((x) => {
-    const { diagnostico, ...comodo } = x;
+  const comodos = (interno ? r.comodos : []).map((x): Comodo => {
+    const { diagnostico, teto, tetoParte, ...comodo } = x;
+    const diferente = diagnostico && r.comodos.length > 1;
     return {
       ...comodo,
-      tamanho: x.tamanho?.modo === r.jeitoDeMedir ? x.tamanho : null,
       azulejoAteM: r.elementos.includes('paredes-internas') ? x.azulejoAteM : null,
-      ...(diagnostico && r.comodos.length > 1 ? { diagnostico } : {}),
+      ...(diferente ? { diagnostico } : {}),
+      ...(diferente && teto && temParedesETetos(r) ? { teto, tetoParte } : {}),
     };
   });
   r = {
@@ -674,22 +793,32 @@ function limpar(antes: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     protegerPiso: comodos.length > 0 ? r.protegerPiso : null,
     pisoM2: r.elementos.includes('pisos') && comodos.length === 0 ? r.pisoM2 : null,
   };
+  // Fachada usa outro andaime: a resposta anterior não serve.
+  const mudouFachada =
+    antes.elementos.includes('fachada') !== r.elementos.includes('fachada');
+  const teto = interno && temParedesETetos(r) ? r.teto : null;
   r = {
     ...r,
     horasMoveis: r.moveis === 'poucos' || r.moveis === 'muitos' ? r.horasMoveis : null,
+    andaime: !mudouFachada && (r.externas.length > 0 || peDireitoAlto(r)) ? r.andaime : null,
+    teto,
+    tetoParte: teto === 'mofo' || teto === 'descascando' ? r.tetoParte : undefined,
+  };
+  r = {
+    ...r,
     horasBuracos: tem(r, 'buracos') ? r.horasBuracos : null,
-    andaime: r.externas.length > 0 || peDireitoAlto(r) ? r.andaime : null,
-    teto:
-      interno && r.elementos.includes('paredes-internas') && r.elementos.includes('tetos')
-        ? r.teto
-        : null,
     consertoAntes: tem(r, 'umidade') && r.consertoAntes,
   };
 
   // Respostas que precisam ser dadas de novo.
-  const refazer = new Set<string>();
-  if (antes.jeitoDeMedir !== r.jeitoDeMedir) {
-    for (const x of r.comodos) refazer.add(`tamanho:${x.id}`).add(`vaos:${x.id}`);
+  const refazer = new Set<string>(mudouFachada ? ['andaime'] : []);
+  // O tipo de imóvel tirou tudo o que estava marcado.
+  if (depois.elementos.length > 0 && r.elementos.length === 0) refazer.add('elementos');
+  if (antes.teto !== r.teto) refazer.add('parte-teto');
+  for (const x of r.comodos) {
+    if (antes.comodos.find((y) => y.id === x.id)?.teto !== x.teto) {
+      refazer.add(`parte-teto:${x.id}`);
+    }
   }
   const alvos = (s: RespostasGuia): [string, Diagnostico | null | undefined][] => [
     ['parte', s.paredes],
@@ -754,6 +883,13 @@ function tamanhoEmTexto(t: Tamanho | null | undefined): string {
     : nome;
 }
 
+/** O que está marcado em `estado`: as condições, mais brilho e lisa. */
+export const marcadasDoEstado = (d: Diagnostico | null | undefined): string[] => [
+  ...(d?.condicoes.map((x) => x.condicao) ?? []),
+  ...(d?.brilho ? ['brilho'] : []),
+  ...(d?.liso ? ['liso'] : []),
+];
+
 /** Vazio para perfil e cidade, que não ficam nas respostas. */
 export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
   const [nome] = p.id.split(':');
@@ -771,8 +907,6 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
       return rotulos(p.opcoes, r.elementos);
     case 'comodos':
       return r.comodos.map((x) => x.nome).join(', ');
-    case 'medir':
-      return escolha(r.jeitoDeMedir);
     case 'tamanho':
       return tamanhoEmTexto(comodo?.tamanho);
     case 'vaos':
@@ -785,20 +919,24 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
         ? 'Até o teto'
         : `Até ${decimal(comodo.azulejoAteM)} m`;
     case 'estado':
-      return rotulos(CONDICOES, d?.condicoes.map((x) => x.condicao) ?? []);
+      return rotulos(ESTADOS, marcadasDoEstado(d));
     case 'parte':
       return (d?.condicoes ?? [])
         .filter((x) => CONDICOES_COM_PARTE.includes(x.condicao))
         .map((x) => `${rotulos(CONDICOES, [x.condicao])}: ${rotulos(PARTES, [String(x.parte)])}`)
         .join('; ');
-    case 'acabamento': {
-      const marcados = [...(d?.brilho ? ['brilho'] : []), ...(d?.liso ? ['liso'] : [])];
-      return rotulos(ACABAMENTOS, marcados.length > 0 ? marcados : ['nenhum']);
-    }
     case 'teto':
-      return escolha(r.teto);
+      return escolha(p.alvo === undefined ? r.teto : (comodo?.teto ?? null));
+    case 'parte-teto': {
+      const parte = p.alvo === undefined ? r.tetoParte : comodo?.tetoParte;
+      return parte === undefined ? '' : rotulos(PARTES, [String(parte)]);
+    }
     case 'cor':
       return escolha(d?.cor ?? null);
+    case 'cor-nova': {
+      const dono = donoDaCor(r, p.alvo);
+      return (dono ? corDoComodo(r, dono) : d?.corNova) || DEFINIR_DEPOIS;
+    }
     case 'diferente': {
       const nomes = r.comodos.filter((x) => x.diagnostico).map((x) => x.nome);
       return nomes.length > 0 ? nomes.join(', ') : 'Todos iguais';

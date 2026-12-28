@@ -23,7 +23,13 @@ import type {
   Servico,
   Superficie,
 } from '../tipos';
-import { servicosDaParede, type Onde, type ServicoPlanejado } from './diagnostico';
+import {
+  SEM_DIAGNOSTICO,
+  servicosDaParede,
+  tetoDoComodo,
+  type Onde,
+  type ServicoPlanejado,
+} from './diagnostico';
 import {
   ambienteDoComodo,
   areaDaPeca,
@@ -43,13 +49,6 @@ const SEM_DIFICULDADE = new Set([
   'protecao-piso',
   'tratamento-mofo',
 ]);
-const SEM_DIAGNOSTICO: Diagnostico = {
-  condicoes: [],
-  brilho: false,
-  liso: false,
-  cor: 'parecida',
-};
-
 // --- O que cada superfície pede -----------------------------------------------------------
 
 export interface Alvo {
@@ -68,12 +67,8 @@ export function alvosDoGuia(r: RespostasGuia): Alvo[] {
       alvos.push({ ambienteId: c.id, superficie: 'paredes', onde: 'parede', diagnostico: d });
     }
     if (r.elementos.includes('tetos')) {
-      // Pintando as paredes, a cor delas não muda as demãos do teto, e teto bom é só pintura.
-      const doTeto: Diagnostico = !paredes
-        ? d
-        : r.teto === 'igual'
-          ? { ...d, cor: 'parecida' }
-          : SEM_DIAGNOSTICO;
+      // Sem pintar as paredes, o diagnóstico geral já é o do teto.
+      const doTeto = paredes ? tetoDoComodo(r, c) : d;
       alvos.push({ ambienteId: c.id, superficie: 'teto', onde: 'teto', diagnostico: doTeto });
     }
     return alvos;

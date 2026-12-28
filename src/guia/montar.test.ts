@@ -100,8 +100,8 @@ describe('repintura de um quarto', () => {
     const fita = servico(o, 'pintura-parede-interna')?.consumos.find(
       (c) => c.insumoId === 'sinapi:12815',
     );
-    // 14 m de rodapé + 10% = 0,308 rolo, em 35 m² × 2 demãos
-    expect(fita?.porDemaoM2).toBeCloseTo(0.308 / 70, 7);
+    // (14 m de rodapé + 5,8 da porta + 5 da janela) + 10% = 0,5456 rolo, em 31,82 m² × 2 demãos
+    expect(fita?.porDemaoM2).toBeCloseTo(0.5456 / 63.64, 7);
     expect(o.insumos.filter((i) => i.id === 'sinapi:12815')).toHaveLength(1);
   });
 });
@@ -284,6 +284,48 @@ describe('teto', () => {
       'fundo-preparador-teto 1',
       'massa-corrida-teto 2',
       'pintura-teto 2',
+    ]);
+  });
+
+  const doTeto = (r: Partial<RespostasGuia>, ambienteId = 'quarto-1'): string[] =>
+    montado(respostas({ elementos: ['paredes-internas', 'tetos'], ...r }))
+      .servicos.filter((s) => s.superficie === 'teto' && s.ambienteId === ambienteId)
+      .map((s) => `${s.catalogoId ?? ''} ${String(s.parteArea ?? 1)}`);
+
+  it('mofado com a parede boa: só o teto é tratado', () => {
+    const r = { teto: 'mofo' as const, tetoParte: 25 as const };
+    expect(doTeto(r)).toEqual([
+      'tratamento-mofo 0.25',
+      'fundo-preparador-teto 0.25',
+      'pintura-teto 1',
+    ]);
+    const o = montado(respostas({ elementos: ['paredes-internas', 'tetos'], ...r }));
+    expect(lista(o).filter((x) => x.includes('/paredes/'))).toEqual([
+      'quarto-1/paredes/pintura-parede-interna',
+    ]);
+  });
+
+  it('com umidade: o teto espera o conserto, a parede não', () => {
+    const o = montado(respostas({ elementos: ['paredes-internas', 'tetos'], teto: 'umidade' }));
+    expect(o.servicos.filter((s) => s.superficie === 'teto')).toEqual([]);
+    expect(servico(o, 'pintura-parede-interna')).toBeDefined();
+  });
+
+  it('o cômodo diferente tem o seu', () => {
+    const banheiro = quarto({
+      id: 'banheiro-1',
+      tipo: 'banheiro',
+      nome: 'Banheiro',
+      diagnostico: diagnostico(),
+      teto: 'mofo',
+      tetoParte: 50,
+    });
+    const r = { comodos: [quarto(), banheiro], teto: 'bom' as const };
+    expect(doTeto(r)).toEqual(['pintura-teto 1']);
+    expect(doTeto(r, 'banheiro-1')).toEqual([
+      'tratamento-mofo 0.5',
+      'fundo-preparador-teto 0.5',
+      'pintura-teto 1',
     ]);
   });
 

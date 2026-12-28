@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { fatorDoRemendo, fracaoDaParte, servicosDaParede, type Onde } from './diagnostico';
-import type { Condicao, Cor, Diagnostico, Parte } from './tipos';
+import { novasRespostas } from './perguntas';
+import {
+  corDoComodo,
+  diagnosticoDoTeto,
+  fatorDoRemendo,
+  fracaoDaParte,
+  servicosDaParede,
+  type Onde,
+} from './diagnostico';
+import type { Comodo, Condicao, Cor, Diagnostico, Parte, Teto } from './tipos';
 
 const diagnostico = (
   condicoes: (Condicao | [Condicao, Parte])[],
@@ -84,6 +92,28 @@ describe('combinações', () => {
   });
 });
 
+describe('teto', () => {
+  const paredes = diagnostico([['buracos', 50]], { cor: 'viva' });
+
+  it.each<[Teto | null, Parte | undefined, string[]]>([
+    [null, undefined, ['pintura-teto 1']],
+    ['bom', undefined, ['pintura-teto 1']],
+    ['igual', undefined, ['massa-corrida-teto 0.5', 'pintura-teto 1']],
+    ['mofo', 25, ['tratamento-mofo 0.25', 'fundo-preparador-teto 0.25', 'pintura-teto 1']],
+    [
+      'descascando',
+      undefined,
+      ['raspagem 1', 'fundo-preparador-teto 1', 'massa-corrida-teto 1', 'pintura-teto 1'],
+    ],
+    ['umidade', undefined, []],
+  ])('%s, parte %s', (teto, parte, esperado) => {
+    const d = diagnosticoDoTeto(teto, parte, paredes);
+    expect(plano(d, 'teto')).toEqual(esperado);
+    // A cor das paredes não muda as demãos do teto.
+    expect(d.cor).toBe('parecida');
+  });
+});
+
 describe('remendo e demãos', () => {
   it.each<[Parte, number]>([
     ['pontos', 1.5],
@@ -107,5 +137,30 @@ describe('remendo e demãos', () => {
     ['viva', 3],
   ])('cor %s', (cor, demaos) => {
     expect(servicosDaParede(diagnostico([], { cor }), 'parede')[0]?.demaos).toBe(demaos);
+  });
+});
+
+describe('cor do cômodo', () => {
+  const vaos = { quantidade: 1, larguraM: 1, alturaM: 1 };
+  const comodo = (extra: Partial<Comodo>): Comodo => ({
+    id: 'quarto-1',
+    tipo: 'quarto',
+    nome: 'Quarto',
+    tamanho: null,
+    portas: vaos,
+    janelas: vaos,
+    azulejoAteM: null,
+    ...extra,
+  });
+  const r = { ...novasRespostas(), paredes: diagnostico([], { corNova: 'Areia' }) };
+
+  it.each<[string, Partial<Comodo>, string | undefined]>([
+    ['segue a geral', {}, 'Areia'],
+    ['diferente, com a sua', { diagnostico: diagnostico([], { corNova: 'Pêssego' }) }, 'Pêssego'],
+    ['diferente, sem cor', { diagnostico: diagnostico([]) }, undefined],
+    ['a própria passa na frente', { corNova: 'Terracota' }, 'Terracota'],
+    ['definir depois só nele', { corNova: '' }, ''],
+  ])('%s', (_, extra, cor) => {
+    expect(corDoComodo(r, comodo(extra))).toBe(cor);
   });
 });

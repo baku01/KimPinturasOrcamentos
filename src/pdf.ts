@@ -1,7 +1,9 @@
 import type { Content, TableCell, TDocumentDefinitions, TVirtualFileSystem } from 'pdfmake/interfaces';
 import { calcular } from './calculo';
 import { GRUPOS_DA_LISTA, listaDeCompras } from './compras';
-import type { Condicao } from './guia/tipos';
+import { corDoComodo } from './guia/diagnostico';
+import { alvosDoGuia } from './guia/montar';
+import type { Condicao, Imovel } from './guia/tipos';
 import type {
   Ambiente,
   Centavos,
@@ -155,22 +157,27 @@ function frases(servicos: Servico[]): string[] {
 // --- O que veio das respostas do guia -------------------------------------------------
 
 function condicoesVistas(o: Orcamento): Set<Condicao> {
-  const g = o.guia;
-  const diagnosticos = g
-    ? [g.paredes, ...g.comodos.map((c) => c.diagnostico), ...g.externas.map((a) => a.diagnostico)]
-    : [];
-  return new Set(diagnosticos.flatMap((d) => d?.condicoes.map((c) => c.condicao) ?? []));
+  // Os alvos trazem o diagnóstico que vale em cada superfície, o do teto também.
+  const alvos = o.guia ? alvosDoGuia(o.guia) : [];
+  return new Set(alvos.flatMap((a) => a.diagnostico.condicoes.map((c) => c.condicao)));
 }
+
+const PINTURA_DE: Record<Imovel, string> = {
+  casa: 'Pintura de casa',
+  apartamento: 'Pintura de apartamento',
+  comercio: 'Pintura de comércio',
+  outro: '',
+};
 
 /** Cor nova escolhida para o ambiente, ou ''. */
 function corDoAmbiente(o: Orcamento, ambienteId: string): string {
   const g = o.guia;
   if (!g) return '';
   const comodo = g.comodos.find((c) => c.id === ambienteId);
-  const diagnostico = comodo
-    ? (comodo.diagnostico ?? g.paredes)
-    : g.externas.find((a) => a.id === ambienteId)?.diagnostico;
-  return caber(diagnostico?.corNova?.trim() ?? '');
+  const nome = comodo
+    ? corDoComodo(g, comodo)
+    : g.externas.find((a) => a.id === ambienteId)?.diagnostico?.corNova;
+  return caber(nome?.trim() ?? '');
 }
 
 // --- Blocos ---------------------------------------------------------------------------
@@ -435,9 +442,12 @@ export function montarDocumento(
   const vistas = condicoesVistas(o);
   const visitas = r.prazo?.visitas ?? 0;
   const termino = o.terminoPrevisto.trim();
+  const imovel = o.guia?.imovel;
+  const subtitulo = imovel ? PINTURA_DE[imovel] : '';
 
   const content: Content[] = [
     { text: 'Orçamento de pintura', style: 'titulo' },
+    ...(subtitulo ? [{ text: subtitulo, fontSize: 13 }] : []),
     {
       text: `Nº ${o.id.slice(0, 8)} · ${data(hoje)} · válido por ${numero.format(validade)} dias`,
       style: 'detalhe',

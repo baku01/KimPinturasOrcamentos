@@ -121,8 +121,23 @@ const CASOS: [string, string, () => Orcamento, (o: Orcamento) => Orcamento][] = 
   [
     'imóvel com móveis sem proteção',
     'moveis',
-    () => montado(respostas({ moveis: 'muitos', protegerPiso: false })),
+    () => {
+      const o = montado(respostas({ moveis: 'muitos' }));
+      return removerServico(o, servicoId(o, 'protecao-piso'));
+    },
     (o) => refazer(o, { horasMoveis: 2 }),
+  ],
+  [
+    'móveis sem o tempo informado',
+    'tempo-moveis',
+    () => montado(respostas({ moveis: 'poucos' })),
+    (o) => refazer(o, { horasMoveis: 1 }),
+  ],
+  [
+    'buracos sem o tempo informado',
+    'tempo-buracos',
+    () => montado(respostas({ paredes: diagnostico('buracos') })),
+    (o) => refazer(o, { horasBuracos: 2 }),
   ],
   [
     'descascando sem preparo',
@@ -194,8 +209,11 @@ const CASOS: [string, string, () => Orcamento, (o: Orcamento) => Orcamento][] = 
   [
     'sem consumíveis',
     'consumiveis',
-    () => montado(respostas({ protegerPiso: false })),
-    (o) => refazer(o, { protegerPiso: true }),
+    () => {
+      const o = montado();
+      return removerServico(o, servicoId(o, 'protecao-piso'));
+    },
+    (o) => adicionarServico(o, 'protecao-piso', 'quarto-1', 'piso'),
   ],
   ['prazo curto demais', 'prazo', () => dias(montado(grande), 1), (o) => dias(o, null)],
   [
@@ -222,8 +240,9 @@ describe('cada alerta dispara e some quando corrigido', () => {
 
 describe('níveis e descarte', () => {
   it('sugestão descartada some; o indispensável não se descarta', () => {
-    const o = montado(respostas({ protegerPiso: false, descartados: ['consumiveis', 'precos'] }));
-    expect(tem(o, 'consumiveis')).toBe(false);
+    const r = respostas({ paredes: diagnostico('nova'), descartados: ['cura', 'precos'] });
+    const o = montado(r);
+    expect(tem(o, 'cura')).toBe(false);
     expect(alertas(o).find((a) => a.id === 'precos')?.nivel).toBe('indispensavel');
   });
 
@@ -237,16 +256,27 @@ describe('níveis e descarte', () => {
     });
   });
 
-  it.each<[string, number | null, boolean, boolean]>([
-    ['com a área do piso e protegido', 12, true, false],
-    ['com a área do piso, sem proteção', 12, false, true],
-    ['sem a área do piso', null, false, false],
-  ])('cômodo medido só pela área, %s: consumíveis', (_, tetoM2, protegerPiso, dispara) => {
+  it('quem não protege o piso não é avisado de proteção', () => {
+    expect(tem(montado(respostas({ protegerPiso: false })), 'consumiveis')).toBe(false);
+    const comMoveis = montado(respostas({ protegerPiso: false, moveis: 'muitos' }));
+    expect(tem(comMoveis, 'moveis')).toBe(false);
+    expect(tem(comMoveis, 'tempo-moveis')).toBe(true);
+  });
+
+  it.each<[string, number | null]>([
+    ['com a área do piso', 12],
+    ['sem a área do piso', null],
+  ])('cômodo medido só pela área, %s: sem aviso de consumíveis', (_, tetoM2) => {
     const comodos = grande.comodos.map((c) => ({
       ...c,
       tamanho: { modo: 'direto' as const, paredesM2: 30, tetoM2 },
     }));
-    expect(tem(montado({ ...grande, comodos, protegerPiso }), 'consumiveis')).toBe(dispara);
+    expect(tem(montado({ ...grande, comodos }), 'consumiveis')).toBe(false);
+  });
+
+  it('umidade só no teto é dita como do teto', () => {
+    const o = montado(respostas({ elementos: ['paredes-internas', 'tetos'], teto: 'umidade' }));
+    expect(alertas(o).find((a) => a.id === 'umidade')?.texto).toMatch(/^teto de Quarto:/);
   });
 
   it('obra perto ou sem a base não pede deslocamento', () => {

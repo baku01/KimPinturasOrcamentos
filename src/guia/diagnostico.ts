@@ -1,6 +1,6 @@
 // Estado da superfície -> serviços. Regras: docs/orcamento-guiado.md, seção 6, sobre a
 // tabela da seção 8 de docs/pesquisa/diagnostico-superficies.md.
-import type { Condicao, Cor, Diagnostico, Parte } from './tipos';
+import type { Comodo, Condicao, Cor, Diagnostico, Parte, RespostasGuia, Teto } from './tipos';
 
 export type Onde = 'parede' | 'teto' | 'externa';
 
@@ -10,6 +10,39 @@ export interface ServicoPlanejado {
   fatorHoras: number;
   demaos?: number; // só na pintura, quando a cor pede
   motivo: string;
+}
+
+export const SEM_DIAGNOSTICO: Diagnostico = {
+  condicoes: [],
+  brilho: false,
+  liso: false,
+  cor: 'parecida',
+};
+
+/** O teto só copia as paredes se a pessoa disser, e a cor delas não muda as demãos dele. */
+export function diagnosticoDoTeto(
+  teto: Teto | null,
+  parte: Parte | undefined,
+  paredes: Diagnostico,
+): Diagnostico {
+  if (teto === 'igual') return { ...paredes, cor: 'parecida' };
+  if (teto === null || teto === 'bom') return SEM_DIAGNOSTICO;
+  return { ...SEM_DIAGNOSTICO, condicoes: [{ condicao: teto, parte: parte ?? 100 }] };
+}
+
+/** O teto que vale no cômodo: o dele, se é diferente e já respondeu; senão o geral. */
+export function tetoDoComodo(r: RespostasGuia, c: Comodo): Diagnostico {
+  const proprio = c.diagnostico !== undefined && c.teto !== undefined;
+  return diagnosticoDoTeto(
+    proprio ? (c.teto ?? null) : r.teto,
+    proprio ? c.tetoParte : r.tetoParte,
+    c.diagnostico ?? r.paredes ?? SEM_DIAGNOSTICO,
+  );
+}
+
+/** A cor escolhida só para o cômodo passa na frente da do diagnóstico; '' = definir depois. */
+export function corDoComodo(r: RespostasGuia, c: Comodo): string | undefined {
+  return c.corNova ?? (c.diagnostico ?? r.paredes)?.corNova;
 }
 
 /** Condições em que se pergunta quanto da superfície está afetado. */
