@@ -451,7 +451,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     const padrao = PECAS_PADRAO[elemento];
     perguntar(`peca:${elemento}`, 'tamanho', 'peca', `${NOME_PECA[elemento]}: como são?`, {
       alvo: elemento,
-      ajuda: `Medida comum: ${String(padrao.larguraM)} × ${String(padrao.alturaM)} m.`,
+      ajuda: `Medida comum: ${decimal(padrao.larguraM)} × ${decimal(padrao.alturaM)} m.`,
     });
   }
 

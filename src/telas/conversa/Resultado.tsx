@@ -6,6 +6,7 @@ import { lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { verificar, type Alerta } from '../../guia/consistencia';
 import { corDoComodo } from '../../guia/diagnostico';
+import { CATALOGO } from '../../padroes';
 import { avisosDoValor, efeitoDoValor } from '../../preco';
 import type {
   Extra,
@@ -14,6 +15,7 @@ import type {
   Orcamento,
   PerfilProfissional,
   Resultado,
+  Servico,
   Superficie,
 } from '../../tipos';
 import { CampoNumero, CampoTexto } from '../campos';
@@ -45,6 +47,14 @@ import { Desenho } from './Desenho';
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
 const PINTURAS = ['pintura-parede-interna', 'pintura-teto', 'pintura-parede-externa'];
+const PREPAROS = new Set(CATALOGO.filter((c) => c.categoria === 'preparo').map((c) => c.id));
+
+/** A ordem da obra: cobrir o piso, preparar, pintar e, por último, limpar. */
+const etapa = ({ catalogoId }: Servico): number => {
+  if (catalogoId === 'protecao-piso') return 0;
+  if (catalogoId === 'limpeza-final') return 3;
+  return PREPAROS.has(catalogoId ?? '') ? 1 : 2;
+};
 
 const emDias = (dias: number): string => `${numero(dias, 1)} ${dias === 1 ? 'dia' : 'dias'}`;
 const emDemaos = (n: number): string => `${String(n)} ${n === 1 ? 'demão' : 'demãos'}`;
@@ -606,7 +616,8 @@ function Lugares({
     const parede = desenho ? demaos(desenho.fachada ? 'area' : 'paredes') : 0;
     const teto = desenho && !desenho.fachada ? demaos('teto') : 0;
     const pintura = desenho && (parede > 0 || teto > 0) ? { ...desenho, parede, teto } : null;
-    return [{ id, nome, pintura, feitos: [...new Set(servicos.map((s) => s.nome))] }];
+    const emOrdem = [...servicos].sort((a, b) => etapa(a) - etapa(b));
+    return [{ id, nome, pintura, feitos: [...new Set(emOrdem.map((s) => s.nome))] }];
   });
   if (lugares.length === 0) return null;
 

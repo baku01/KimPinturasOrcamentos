@@ -317,7 +317,8 @@ export function TelaConversa({ nova }: { nova: boolean }) {
             )}
           </span>
         </div>
-        {temConta && r.pendencias.length > 0 ? (
+        {/* Enquanto há perguntas, a pendência é só resposta que falta. */}
+        {pendente === null && temConta && r.pendencias.length > 0 ? (
           <details>
             <summary>
               {r.pendencias.length === 1 ? '1 pendência' : `${r.pendencias.length} pendências`}
