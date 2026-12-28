@@ -1,0 +1,110 @@
+// Chamada à Anthropic pelo SDK oficial, carregado só quando usado.
+import type Anthropic from '@anthropic-ai/sdk';
+import { ORIGENS } from '../rede';
+import {
+  ErroIA,
+  erroPorStatus,
+  ESQUEMA_JSON,
+  INSTRUCOES,
+  localDoUsuario,
+  MAX_BUSCAS,
+  MAX_TOKENS_SAIDA,
+  type Bruta,
+  type Chamada,
+} from './esquema';
+
+const MAX_CONTINUACOES = 2; // respostas `pause_turn`
+
+function traduzir(
+  status: number | undefined,
+  tipo: string | null,
+  codigo: string | null,
+): ErroIA {
+  if (tipo === 'billing_error' || codigo === 'enforced_spend_limit_reached') {
+    return new ErroIA('saldo');
+  }
+  if (status !== undefined) return erroPorStatus(status);
+  // Sem status: erro enviado no meio do stream (tem tipo) ou falha de conexão (não tem).
+  if (tipo === 'rate_limit_error') return new ErroIA('limite');
+  return new ErroIA(tipo ? 'indisponivel' : 'rede');
+}
+
+export async function pedirAnthropic({ chave, modelo, pedido, sinal }: Chamada): Promise<Bruta> {
+  const { default: Sdk } = await import('@anthropic-ai/sdk').catch(() => {
+    throw new ErroIA('rede');
+  });
+
+  const cliente = new Sdk({
+    apiKey: chave,
+    authToken: null,
+    baseURL: ORIGENS.anthropic,
+    dangerouslyAllowBrowser: true,
+    maxRetries: 0, // repetir poderia cobrar duas vezes
+    logLevel: 'off',
+  });
+
+  const mensagens: Anthropic.MessageParam[] = [{ role: 'user', content: JSON.stringify(pedido) }];
+  const bruta: Bruta = { texto: '', urls: [], buscas: 0, tokensEntrada: 0, tokensSaida: 0 };
+
+  try {
+    for (let continuacao = 0; continuacao <= MAX_CONTINUACOES; continuacao++) {
+      const resposta = await cliente.messages
+        .stream(
+          {
+            model: modelo,
+            max_tokens: MAX_TOKENS_SAIDA,
+            system: INSTRUCOES,
+            messages: [...mensagens],
+            output_config: {
+              effort: 'medium',
+              format: { type: 'json_schema', schema: ESQUEMA_JSON },
+            },
+            tools: [
+              {
+                type: 'web_search_20260318',
+                name: 'web_search',
+                max_uses: MAX_BUSCAS,
+                allowed_callers: ['direct'], // resultados na resposta, para conferir as URLs
+                user_location: localDoUsuario(pedido),
+              },
+            ],
+          },
+          { signal: sinal },
+        )
+        .finalMessage();
+
+      const uso = resposta.usage;
+      bruta.tokensEntrada +=
+        uso.input_tokens +
+        (uso.cache_creation_input_tokens ?? 0) +
+        (uso.cache_read_input_tokens ?? 0);
+      bruta.tokensSaida += uso.output_tokens;
+      bruta.buscas += uso.server_tool_use?.web_search_requests ?? 0;
+
+      let ultimoTexto: string | null = null;
+      for (const bloco of resposta.content) {
+        if (bloco.type === 'text') ultimoTexto = bloco.text;
+        // Em caso de erro da busca, `content` é um objeto, não uma lista.
+        if (bloco.type === 'web_search_tool_result' && Array.isArray(bloco.content)) {
+          bruta.urls.push(...bloco.content.map((r) => r.url));
+        }
+      }
+
+      if (resposta.stop_reason === 'pause_turn') {
+        mensagens.push({ role: 'assistant', content: resposta.content });
+        continue;
+      }
+      if (resposta.stop_reason === 'refusal') throw new ErroIA('recusa');
+      if (resposta.stop_reason !== 'end_turn' || ultimoTexto === null) {
+        throw new ErroIA('resposta_invalida');
+      }
+      return { ...bruta, texto: ultimoTexto };
+    }
+    throw new ErroIA('resposta_invalida');
+  } catch (erro) {
+    if (erro instanceof ErroIA) throw erro;
+    if (sinal.aborted) throw new ErroIA('cancelado');
+    if (erro instanceof Sdk.APIError) throw traduzir(erro.status, erro.type, erro.errorCode);
+    throw new ErroIA('rede');
+  }
+}

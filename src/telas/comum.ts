@@ -1,0 +1,277 @@
+// Formatação, navegação e pequenos utilitários das telas.
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import type { Origem, Provedor, Resultado, Superficie } from '../tipos';
+
+export const NOME_PROVEDOR: Record<Provedor, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI (mesma chave de API do Codex)',
+};
+
+export const NOME_SUPERFICIE: Record<Superficie, string> = {
+  paredes: 'paredes',
+  teto: 'teto',
+  area: 'área informada',
+};
+
+/** Preço da IA cuja página não foi confirmada: a tela precisa avisar. */
+export function semFonte(origem: Origem | null): boolean {
+  return origem?.tipo === 'ia' && !origem.url;
+}
+
+export function dinheiro(centavos: number): string {
+  return (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+/** Total ou parcial. Sem nada conhecido ainda, "Pendente" em vez de R$ 0,00. */
+export function textoDoTotal(r: Pick<Resultado, 'total' | 'parcial'>): string {
+  return r.total === null && r.parcial === 0 ? 'Pendente' : dinheiro(r.parcial);
+}
+
+export function numero(valor: number, casas = 2): string {
+  return valor.toLocaleString('pt-BR', { maximumFractionDigits: casas });
+}
+
+/**
+ * "1.500" é mil e quinhentos; "2.5", "2.50" e "0.500" são decimais; vírgula é sempre o
+ * decimal. "R$" na frente e %, m ou m² no fim, que vêm junto ao colar, são ignorados.
+ * Vazio, inválido ou ambíguo devolve `null`.
+ */
+export function lerNumero(texto: string): number | null {
+  const limpo = texto.replace(/\s/g, '').replace(/^R\$/i, '').replace(/(%|m²|m2|m)$/i, '');
+  let decimal: string;
+  if (/^((\d+|[1-9]\d{0,2}(\.\d{3})+),\d*|,\d+)$/.test(limpo)) {
+    decimal = limpo.replace(/\./g, '').replace(',', '.');
+  } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(limpo)) {
+    decimal = limpo.replace(/\./g, '');
+  } else if (/^(\d+(\.\d{0,2})?|0\.\d+|\.\d+)$/.test(limpo)) {
+    decimal = limpo;
+  } else {
+    return null;
+  }
+  const valor = Number(decimal);
+  return Number.isFinite(valor) ? valor : null;
+}
+
+/** Como o número aparece no campo. Dinheiro com centavos mostra as duas casas. */
+export function paraCampo(valor: number, casas: number, dinheiroComCentavos = false): string {
+  return valor.toLocaleString('pt-BR', {
+    minimumFractionDigits: dinheiroComCentavos && !Number.isInteger(valor) ? 2 : 0,
+    maximumFractionDigits: casas,
+  });
+}
+
+/** Data local em AAAA-MM-DD. */
+export function hojeIso(agora = new Date()): string {
+  const doisDigitos = (n: number) => String(n).padStart(2, '0');
+  return `${agora.getFullYear()}-${doisDigitos(agora.getMonth() + 1)}-${doisDigitos(agora.getDate())}`;
+}
+
+export function dataBr(iso: string): string {
+  return iso.slice(0, 10).split('-').reverse().join('/');
+}
+
+/** Dia local de uma data (AAAA-MM-DD) ou de data e hora ISO. */
+export function dataDe(iso: string): string {
+  return dataBr(iso.includes('T') ? hojeIso(new Date(iso)) : iso);
+}
+
+export const AVISO_IOS =
+  'No iPhone sem o app instalado, o Safari pode apagar os dados após 7 dias sem uso. ' +
+  'Adicione o app à Tela de Início ou exporte os orçamentos em Configurações.';
+
+export function descreverOrigem(origem: Origem | null): string {
+  if (!origem) return 'Sem preço';
+  const quando = dataBr(origem.data);
+  switch (origem.tipo) {
+    case 'digitado':
+      return `Digitado por você em ${quando}`;
+    case 'referencia':
+      return `Tabela de referência (estimativa): ${origem.fonte}, ${quando}`;
+    case 'loja':
+      return `Loja ${origem.nome}, ${quando}`;
+    case 'ia':
+      return origem.url
+        ? `IA ${NOME_PROVEDOR[origem.provedor]}, ${quando}`
+        : `IA ${NOME_PROVEDOR[origem.provedor]}, ${quando}: preço da IA sem fonte verificada`;
+  }
+}
+
+/** Devolve o endereço se for http(s); senão `null`. */
+export function linkSeguro(texto: string): string | null {
+  try {
+    const url = new URL(texto.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function dominio(url: string): string {
+  return linkSeguro(url) ? new URL(url).hostname.replace(/^www\./, '') : '';
+}
+
+export function mensagemDeErro(erro: unknown, padrao: string): string {
+  return erro instanceof Error && erro.message ? erro.message : padrao;
+}
+
+export function navegar(caminho: string): void {
+  window.location.hash = caminho;
+}
+
+/** Troca o endereço sem remontar a tela. */
+export function trocarEndereco(caminho: string): void {
+  window.history.replaceState(null, '', `#${caminho}`);
+}
+
+// --- Anúncios e foco (leitor de tela e teclado) -------------------------------------------
+
+let ouvinte: ((texto: string) => void) | null = null;
+
+let anuncioPendente: ReturnType<typeof setTimeout> | undefined;
+
+/** Diz o que aconteceu a quem usa leitor de tela. Limpa antes, para ler também o repetido. */
+export function anunciar(texto: string): void {
+  clearTimeout(anuncioPendente);
+  ouvinte?.('');
+  anuncioPendente = setTimeout(() => ouvinte?.(texto), 100);
+}
+
+/** Mensagem de status de uma tela, com a mesma limpeza antes de escrever. */
+export function useAviso(): [string, (texto: string) => void] {
+  const [aviso, setAviso] = useState('');
+  const depois = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const avisar = useCallback((texto: string) => {
+    clearTimeout(depois.current);
+    setAviso('');
+    if (texto) depois.current = setTimeout(() => setAviso(texto), 100);
+  }, []);
+  return [aviso, avisar];
+}
+
+export function ouvirAnuncios(novo: (texto: string) => void): () => void {
+  ouvinte = novo;
+  return () => {
+    ouvinte = null;
+  };
+}
+
+/** Depois de a tela se atualizar, leva o foco ao elemento ou ao primeiro campo dentro dele. */
+export function focar(idElemento: string): void {
+  setTimeout(() => {
+    const alvo = document.getElementById(idElemento);
+    const focavel = alvo?.matches('input, select, textarea, button, [tabindex]')
+      ? alvo
+      : alvo?.querySelector<HTMLElement>('input, select, textarea, button, a[href]');
+    focavel?.focus();
+  }, 0);
+}
+
+// --- O que se perderia ao sair da tela -----------------------------------------------------
+
+let pedidoIa = false;
+let semRascunho = false;
+const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
+
+function vigiarFechamento(): void {
+  if (pedidoIa || semRascunho) window.addEventListener('beforeunload', segurarSaida);
+  else window.removeEventListener('beforeunload', segurarSaida);
+}
+
+export function marcarPedidoIa(ativo: boolean): void {
+  pedidoIa = ativo;
+  vigiarFechamento();
+}
+
+export function marcarSemRascunho(ativo: boolean): void {
+  semRascunho = ativo;
+  vigiarFechamento();
+}
+
+export function podeInterromperIa(): boolean {
+  if (!pedidoIa) return true;
+  const sair = window.confirm(
+    'Há um pedido à IA em andamento. Se sair agora, a resposta é perdida e o provedor pode cobrar mesmo assim. Sair?',
+  );
+  if (sair) marcarPedidoIa(false);
+  return sair;
+}
+
+/** Antes de trocar de tela ou atualizar a versão. */
+export function podeSair(): boolean {
+  const pergunta =
+    'O rascunho não está sendo guardado neste aparelho: se sair agora, as alterações se perdem. Gere o PDF antes. Sair mesmo assim?';
+  if (semRascunho && !window.confirm(pergunta)) return false;
+  if (!podeInterromperIa()) return false;
+  marcarSemRascunho(false);
+  return true;
+}
+
+function assinarRede(avisar: () => void): () => void {
+  window.addEventListener('online', avisar);
+  window.addEventListener('offline', avisar);
+  return () => {
+    window.removeEventListener('online', avisar);
+    window.removeEventListener('offline', avisar);
+  };
+}
+
+export function useOnline(): boolean {
+  return useSyncExternalStore(
+    assinarRede,
+    () => navigator.onLine,
+    () => true,
+  );
+}
+
+/** Rola até o começo de um bloco, sem abrir o teclado do celular. */
+export function irAte(idElemento: string): void {
+  const alvo = document.getElementById(idElemento);
+  alvo?.scrollIntoView({ block: 'start' });
+  alvo?.focus({ preventScroll: true });
+}
+
+/** Rola até o bloco e coloca o foco no primeiro campo vazio dele. */
+export function irPara(idElemento: string): void {
+  const alvo = document.getElementById(idElemento) ?? document.getElementById('sec-servicos');
+  if (!alvo) return;
+  for (let pai: HTMLElement | null = alvo; pai; pai = pai.parentElement) {
+    if (pai instanceof HTMLDetailsElement) pai.open = true;
+  }
+  const campos = Array.from(
+    alvo.querySelectorAll<HTMLInputElement>(
+      'input:not([type=radio]):not([type=checkbox]), select, textarea',
+    ),
+  );
+  const visiveis = campos.filter((c) => !c.closest('details:not([open])'));
+  const campo = visiveis.find((c) => c.value === '') ?? visiveis[0] ?? alvo;
+  alvo.scrollIntoView({ block: 'start' });
+  campo.focus();
+}
+
+/** Mantém o campo em foco acima da barra fixa, respeitando a folga de rolagem. */
+export function revelarCampo(): void {
+  const campo = document.activeElement;
+  // Caixa de marcar, opção e arquivo ficam fora: o mousedown já dá o foco, e rolar no meio
+  // do clique faz o mouseup cair em outro elemento, perdendo a marcação (visto no WebKit).
+  const seletor = 'textarea, select, input:not([type="checkbox"], [type="radio"], [type="file"])';
+  if (campo instanceof HTMLElement && campo.matches(seletor)) {
+    campo.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+/**
+ * `ref` da barra fixa: grava a altura real dela (já com a área segura) em `--barra`, que o CSS
+ * usa como folga. Se ela crescer depois do foco, o campo é revelado de novo.
+ */
+export function medirBarra(barra: HTMLDivElement): () => void {
+  const raiz = document.documentElement;
+  const observador = new ResizeObserver(() => {
+    raiz.style.setProperty('--barra', `${barra.offsetHeight}px`);
+    revelarCampo();
+  });
+  observador.observe(barra, { box: 'border-box' });
+  return () => {
+    observador.disconnect();
+    raiz.style.removeProperty('--barra');
+  };
+}

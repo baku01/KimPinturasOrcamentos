@@ -1,0 +1,469 @@
+// Custo de deslocamento diário (R13): local de saída, veículo, estimativa e o que não sai do
+// aparelho. Coordenadas, lugares e preços são fictícios.
+//
+// Contas conferidas à mão:
+//   obra em (-23,500; -46,600), saída 0,104° ao sul: 6.371 × 0,104 × π/180 = 11,564 km
+//   em linha reta; × 1,3 × 2 = 30,07 -> 30 km de ida e volta
+//   30 km ÷ 10 km/L × 6,00 + 12,50 = 30,50 por dia
+//   sobre os 523,28 do cômodo pintado (despesas 4%, lucro 7,4%):
+//     1 dia:  553,78 + 22,15 + 42,62 = 618,55
+//     3 dias: 614,78 + 24,59 + 47,31 = 686,68
+//   litro a 8,00: 24,00 + 12,50 = 36,50; 559,78 + 22,39 + 43,08 = 625,25
+//   outra obra em (-23,396; -46,600): 0,208° = 23,129 km; × 1,3 × 2 = 60,13 -> 60 km
+//     60 ÷ 10 × 6,00 + 12,50 = 48,50; 571,78 + 22,87 + 44,00 = 638,65
+//   custo digitado de 45,00: 568,28 + 22,73 + 43,73 = 634,74
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import {
+  ENDERECO_COM_ID,
+  ORIGEM,
+  adicionarComodo,
+  adicionarServico,
+  artefato,
+  baixarPdf,
+  barra,
+  botao,
+  campo,
+  confirmacao,
+  doResumo,
+  expect,
+  foto,
+  grupo,
+  guardarChave,
+  json,
+  menu,
+  naoEncoberto,
+  novoOrcamento,
+  salvar,
+  secao,
+  test,
+  titulo,
+  usarCidade,
+} from './apoio';
+import type { Rede } from './apoio';
+import { textoDoPdf } from './pdf';
+
+const SAIDA = { latitude: -23.604, longitude: -46.6 };
+const CIDADE_SAIDA = 'Cidade Base Secreta';
+const CLIENTE = 'Cliente da Obra';
+const CIDADE_NOVA = 'Cidade Nova de Teste';
+
+const bloco = (page: Page) => grupo(page, 'Ida e volta até a obra');
+const km = (page: Page) => campo(bloco(page), 'Km de ida e volta');
+const dias = (page: Page) => campo(bloco(page), 'Dias de deslocamento');
+const porDia = (page: Page) => campo(bloco(page), 'Custo por dia (R$)');
+
+/** O CEP do local de saída responde com uma cidade que não aparece em mais nenhum lugar. */
+function simularCepDaSaida(rede: Rede): void {
+  rede.simular(ORIGEM.brasilapi, () =>
+    json({
+      state: 'MG',
+      city: CIDADE_SAIDA,
+      location: {
+        coordinates: { latitude: String(SAIDA.latitude), longitude: String(SAIDA.longitude) },
+      },
+    }),
+  );
+}
+
+async function saidaPorCep(page: Page): Promise<void> {
+  const saida = secao(page, 'De onde você sai');
+  await campo(saida, 'CEP').fill('00000000');
+  await botao(saida, 'Buscar CEP').click();
+  await expect(saida).toContainText(`Você sai de: ${CIDADE_SAIDA} - MG.`);
+}
+
+async function preencherVeiculo(page: Page): Promise<void> {
+  const veiculo = secao(page, 'Veículo');
+  await campo(veiculo, 'Consumo (km por litro)').fill('10');
+  await campo(veiculo, 'Preço do combustível por litro (R$)').fill('6');
+  await campo(veiculo, 'Outros gastos por dia (R$)').fill('12,50');
+}
+
+/** Local de saída e veículo guardados antes de abrir o orçamento. */
+async function configurarViagem(page: Page, rede: Rede): Promise<void> {
+  simularCepDaSaida(rede);
+  await page.goto('./#/config');
+  await saidaPorCep(page);
+  await preencherVeiculo(page);
+}
+
+/** Cômodo pintado na obra em (-23,500; -46,600): R$ 584,48 sem o deslocamento. */
+async function montarOrcamento(page: Page): Promise<void> {
+  await novoOrcamento(page);
+  await campo(page, 'Nome do cliente').fill(CLIENTE);
+  await usarCidade(page);
+  await adicionarComodo(page);
+  await adicionarServico(page);
+  await expect(barra(page)).toContainText('R$ 584,48');
+}
+
+test('estima os km pela base do CEP e lança dias × custo por dia no total', async ({
+  page,
+  rede,
+}, info) => {
+  await configurarViagem(page, rede);
+  await montarOrcamento(page);
+
+  // Nada entra sozinho: só ao pedir.
+  await expect(porDia(page)).toHaveValue('');
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toBeFocused();
+  await naoEncoberto(page, km(page));
+  await expect(km(page)).toHaveValue('30');
+  await expect(km(page)).toHaveAccessibleDescription('Estimativa: linha reta × 1,3, ida e volta.');
+  await expect(dias(page)).toHaveValue('1');
+  await expect(dias(page)).toHaveAccessibleDescription(/Sugestão: 1 \(função com mais horas/);
+  await expect(porDia(page)).toHaveValue('30,50');
+  await expect(porDia(page)).toHaveAccessibleDescription(/^Estimativa: km ÷ consumo/);
+  await expect(bloco(page)).toContainText('Total do deslocamento (estimativa): R$ 30,50');
+  await expect(doResumo(page, 'Extras')).toHaveText('R$ 30,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
+  // A linha do deslocamento fica só no bloco dela.
+  await expect(grupo(page, 'Extra 1')).toHaveCount(0);
+
+  const rota = bloco(page).getByRole('link', { name: 'Abrir a rota no mapa' });
+  const endereco = new URL((await rota.getAttribute('href')) ?? '');
+  expect(endereco.origin).toBe('https://www.openstreetmap.org');
+  expect(endereco.searchParams.get('route')).toBe('-23.604,-46.6;-23.5,-46.6');
+
+  await dias(page).fill('3');
+  await expect(bloco(page)).toContainText('Total do deslocamento (estimativa): R$ 91,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 686,68');
+  await expect(barra(page)).toContainText('R$ 686,68');
+  await salvar(page);
+  await foto(page, info, 'deslocamento');
+
+  await page.reload();
+  await expect(barra(page)).toContainText('R$ 686,68');
+  await expect(km(page)).toHaveValue('30');
+  await expect(porDia(page)).toHaveValue('30,50');
+});
+
+test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA', async ({
+  page,
+  rede,
+}, info) => {
+  rede.simular(ORIGEM.openai, () =>
+    json({
+      status: 'completed',
+      output: [
+        {
+          type: 'message',
+          content: [
+            {
+              type: 'output_text',
+              annotations: [],
+              // A IA tentando mexer no deslocamento: o app descarta.
+              text: JSON.stringify({
+                servicos: [],
+                embalagens: [],
+                funcoes: [],
+                extras: [
+                  { descricao: 'Deslocamento', quantidade: 9, precoReais: 999, fonteUrl: null },
+                ],
+                avisos: [],
+              }),
+            },
+          ],
+        },
+      ],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  );
+  await guardarChave(page, 'openai');
+  await configurarViagem(page, rede);
+  await montarOrcamento(page);
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await dias(page).fill('3');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 686,68');
+  await salvar(page);
+
+  // Só a linha com os dias e o custo por dia vai para o PDF.
+  const pdf = await baixarPdf(page, artefato(info, 'orcamento-deslocamento.pdf'));
+  const texto = textoDoPdf(pdf.bytes);
+  for (const trecho of ['Deslocamento', '3dias×R$30,50', 'R$91,50', 'R$686,68']) {
+    expect(texto, `"${trecho}" no PDF`).toContain(trecho);
+  }
+  for (const trecho of ['BaseSecreta', '23,604', '23.604', 'km', 'R$6,00', 'R$12,50']) {
+    expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+  }
+
+  await campo(page, 'Descrição do serviço para a IA').fill('Pintar as paredes.');
+  await botao(page, 'Pedir sugestão à IA').click();
+  const previa = page.getByRole('group', { name: 'Prévia da sugestão' });
+  await expect(previa).toContainText('Extras sugeridos que ficaram de fora');
+  await expect(previa).toContainText('Aplicar não muda nada neste orçamento.');
+  const enviados = rede.pedidos.filter((p) => p.origem === ORIGEM.openai);
+  expect(enviados).toHaveLength(1);
+  for (const trecho of [
+    'Base Secreta',
+    '23.604',
+    'kmIdaVolta',
+    'kmEstimado',
+    'consumoKmPorL',
+    'precoLitro',
+    'outrosPorDia',
+  ]) {
+    expect(enviados[0]?.corpo, `"${trecho}" no pedido à IA`).not.toContain(trecho);
+  }
+  // Fora a consulta do CEP digitado, a base não vai a lugar nenhum.
+  for (const pedido of rede.pedidos) {
+    expect(decodeURIComponent(pedido.url.href) + pedido.corpo).not.toContain('23.604');
+  }
+
+  await menu(page, 'Configurações').click();
+  const espera = page.waitForEvent('download');
+  await botao(page, 'Exportar orçamentos').click();
+  const exportado = await readFile(await (await espera).path(), 'utf8');
+  for (const trecho of [
+    'Base Secreta',
+    '23.604',
+    'kmIdaVolta',
+    'kmEstimado',
+    'consumoKmPorL',
+    'precoLitro',
+    'outrosPorDia',
+    'veiculo',
+  ]) {
+    expect(exportado, `"${trecho}" na exportação`).not.toContain(trecho);
+  }
+  const copia = JSON.parse(exportado) as {
+    orcamentos: { extras: { descricao: string; quantidade: number; preco: { centavos: number } }[] }[];
+  };
+  expect(copia.orcamentos[0]?.extras).toEqual([
+    expect.objectContaining({
+      descricao: 'Deslocamento',
+      quantidade: 3,
+      preco: expect.objectContaining({ centavos: 3050 }),
+    }),
+  ]);
+});
+
+test('ir às Configurações e voltar mantém o rascunho; mudar a configuração só vale ao recalcular', async ({
+  page,
+  context,
+  rede,
+}) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation(SAIDA);
+  await montarOrcamento(page);
+
+  // Sem configuração, o bloco explica o que falta e não inventa valor.
+  await expect(bloco(page)).toContainText('informe o consumo e o preço do combustível');
+  await expect(bloco(page)).toContainText('informe de onde você sai em Configurações');
+  await expect(botao(bloco(page), 'Usar minhas configurações')).toHaveCount(0);
+  await expect(km(page)).toHaveValue('');
+
+  await botao(bloco(page), 'Configurar deslocamento').click();
+  await expect(titulo(page, 'Configurações')).toBeVisible();
+  await expect(page).toHaveURL(/#\/config\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole('heading', { name: 'De onde você sai' })).toBeFocused();
+  const saida = secao(page, 'De onde você sai');
+  await botao(saida, 'Usar minha localização').click();
+  await expect(saida).toContainText('Você sai de: Cidade de Teste - SP.');
+  const reverso = rede.pedidos.find((p) => p.url.pathname === '/reverse');
+  expect(reverso?.url.searchParams.get('lat')).toBe('-23.604');
+  await preencherVeiculo(page);
+
+  await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
+  await expect(page).toHaveURL(ENDERECO_COM_ID);
+  await expect(titulo(page, 'Novo orçamento')).toBeVisible();
+  await expect(campo(page, 'Nome do cliente')).toHaveValue(CLIENTE);
+  await expect(barra(page)).toContainText('R$ 584,48');
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toHaveValue('30');
+  await expect(porDia(page)).toHaveValue('30,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
+  await expect(botao(bloco(page), 'Recalcular')).toHaveCount(0);
+
+  // Combustível mais caro: o orçamento só muda quando a pessoa aceita recalcular.
+  await botao(bloco(page), 'Configurar deslocamento').click();
+  await campo(secao(page, 'Veículo'), 'Preço do combustível por litro (R$)').fill('8');
+  await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
+  await expect(porDia(page)).toHaveValue('30,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
+
+  let pergunta = confirmacao(page, false);
+  await botao(bloco(page), 'Recalcular').click();
+  expect(await pergunta).toMatch(/custo por dia: de R\$\s30,50 para R\$\s36,50/);
+  await expect(porDia(page)).toHaveValue('30,50');
+  pergunta = confirmacao(page, true);
+  await botao(bloco(page), 'Recalcular').click();
+  await pergunta;
+  await expect(porDia(page)).toHaveValue('36,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 625,25');
+  await expect(botao(bloco(page), 'Recalcular')).toHaveCount(0);
+  await salvar(page);
+
+  // O mesmo vale para o orçamento já salvo, aberto depois de outra mudança.
+  await menu(page, 'Configurações').click();
+  await expect(page.getByRole('link', { name: 'Voltar ao orçamento' })).toHaveCount(0);
+  await campo(secao(page, 'Veículo'), 'Outros gastos por dia (R$)').fill('20');
+  await menu(page, 'Orçamentos').click();
+  await expect(secao(page, 'Rascunhos não salvos')).toHaveCount(0);
+  await botao(page, `Abrir orçamento de ${CLIENTE}`).click();
+  await expect(porDia(page)).toHaveValue('36,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 625,25');
+  await expect(botao(bloco(page), 'Recalcular')).toBeVisible();
+
+  // Apagar o local de saída também não mexe no que já foi calculado.
+  await botao(bloco(page), 'Configurar deslocamento').click();
+  await botao(secao(page, 'De onde você sai'), 'Apagar local de saída').click();
+  await expect(secao(page, 'De onde você sai')).toContainText('Nenhum local de saída informado.');
+  await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
+  await expect(km(page)).toHaveValue('30');
+  await expect(porDia(page)).toHaveValue('36,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 625,25');
+  await expect(bloco(page).getByRole('alert')).toContainText('Agora não há estimativa.');
+
+  await botao(bloco(page), 'Remover deslocamento').click();
+  await expect(barra(page)).toContainText('R$ 584,48');
+});
+
+test('o deslocamento não cria rolagem horizontal em 320 px', async ({ page, rede }) => {
+  await configurarViagem(page, rede);
+  const larguraTotal = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(await larguraTotal(), 'configurações').toBeLessThanOrEqual(320);
+
+  await montarOrcamento(page);
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await dias(page).fill('3');
+  await expect(bloco(page)).toContainText('R$ 91,50');
+  expect(await larguraTotal(), 'orçamento com deslocamento').toBeLessThanOrEqual(320);
+  const caixa = await bloco(page).boundingBox();
+  expect((caixa?.x ?? 0) + (caixa?.width ?? Infinity)).toBeLessThanOrEqual(320);
+});
+
+async function trocarCidade(page: Page, cidade: string): Promise<void> {
+  const regiao = secao(page, 'Cliente e região');
+  await campo(regiao, 'Cidade').fill(cidade);
+  await botao(regiao, 'Usar cidade').click();
+  await expect(regiao).toContainText(`Região: ${cidade} - SP.`);
+}
+
+test('trocar a região avisa que os km estimados são os antigos, até recalcular', async ({
+  page,
+  rede,
+}) => {
+  // A outra cidade fica no dobro da distância do local de saída.
+  rede.simular(ORIGEM.nominatim, ({ url }) => {
+    const city = url.searchParams.get('city') ?? '';
+    const lat = city === CIDADE_NOVA ? '-23.396' : '-23.5';
+    return json([{ lat, lon: '-46.6', address: { city } }]);
+  });
+  await configurarViagem(page, rede);
+  await montarOrcamento(page);
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
+  const naRegiao = secao(page, 'Cliente e região').getByText(
+    'Atenção: os km do deslocamento são da região ou do local de saída anterior. Confira o bloco Deslocamento, em Custos.',
+  );
+  const noBloco = bloco(page).getByRole('alert');
+  await expect(naRegiao).toHaveCount(0);
+  await expect(noBloco).toHaveCount(0);
+
+  await trocarCidade(page, CIDADE_NOVA);
+  await expect(naRegiao).toBeVisible();
+  await expect(noBloco).toHaveText(
+    'Atenção: estes km são da região ou do local de saída anterior. A estimativa agora é de 60 km. Toque em Recalcular.',
+  );
+  // Avisa, mas não muda o valor sozinho.
+  await expect(km(page)).toHaveValue('30');
+  await expect(porDia(page)).toHaveValue('30,50');
+  await expect(porDia(page)).toHaveAccessibleDescription('Calculado com os km anteriores.');
+  await expect(bloco(page)).toContainText('Total do deslocamento (com os km anteriores): R$ 30,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
+
+  const pergunta = confirmacao(page, true);
+  await botao(bloco(page), 'Recalcular').click();
+  expect(await pergunta).toMatch(
+    /km de ida e volta: de 30 para 60\n- custo por dia: de R\$\s30,50 para R\$\s48,50/,
+  );
+  await expect(km(page)).toHaveValue('60');
+  await expect(porDia(page)).toHaveValue('48,50');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 638,65');
+  await expect(naRegiao).toHaveCount(0);
+  await expect(noBloco).toHaveCount(0);
+
+  // Km digitado pela pessoa não é estimativa: trocar de região não alerta nem mexe.
+  await km(page).fill('45');
+  await trocarCidade(page, 'Cidade de Teste');
+  await expect(km(page)).toHaveValue('45');
+  await expect(km(page)).toHaveAccessibleDescription(
+    'Digitado. A estimativa pela posição atual é 30 km; para usá-la, apague e recalcule.',
+  );
+  await expect(naRegiao).toHaveCount(0);
+  await expect(noBloco).toHaveCount(0);
+});
+
+test('custo por dia digitado sobrevive ao Recalcular', async ({ page, rede }) => {
+  await configurarViagem(page, rede);
+  await montarOrcamento(page);
+  await botao(bloco(page), 'Usar minhas configurações').click();
+  await porDia(page).fill('45');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 634,74');
+
+  // Combustível mais caro faz o Recalcular aparecer.
+  await botao(bloco(page), 'Configurar deslocamento').click();
+  await campo(secao(page, 'Veículo'), 'Preço do combustível por litro (R$)').fill('8');
+  await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
+  const pergunta = confirmacao(page, true);
+  await botao(bloco(page), 'Recalcular').click();
+  expect(await pergunta).toBe(
+    'confirm: Atualizar o deslocamento?\n\n- dados do veículo atualizados\n\nO custo por dia que você digitou continua.',
+  );
+  await expect(botao(bloco(page), 'Recalcular')).toHaveCount(0);
+  await expect(porDia(page)).toHaveValue('45');
+  await expect(porDia(page)).toHaveAccessibleDescription(/^Valor digitado por você\./);
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 634,74');
+});
+
+test('digitar e apagar um campo do bloco não deixa pendência nem trava o PDF', async ({
+  page,
+}, info) => {
+  await montarOrcamento(page);
+  for (const [campoDoBloco, valor] of [
+    [km, '20'],
+    [dias, '2'],
+    [porDia, '10'],
+  ] as const) {
+    await campoDoBloco(page).fill(valor);
+    await expect(barra(page)).toContainText('Total parcial');
+    await expect(botao(page, 'Gerar PDF')).toBeDisabled();
+
+    await campoDoBloco(page).fill('');
+    await expect(barra(page)).not.toContainText('Total parcial');
+    await expect(barra(page)).toContainText('R$ 584,48');
+    await expect(botao(bloco(page), 'Remover deslocamento')).toHaveCount(0);
+    await expect(botao(page, 'Gerar PDF')).toBeEnabled();
+  }
+  const pdf = await baixarPdf(page, artefato(info, 'sem-deslocamento.pdf'));
+  expect(textoDoPdf(pdf.bytes)).not.toContain('Deslocamento');
+});
+
+test('número não entendido devolve o preço de antes, ainda como referência', async ({ page }) => {
+  await montarOrcamento(page);
+  const preco = campo(grupo(page, 'Pintor'), 'Valor por hora (R$)');
+  await expect(preco).toHaveValue('38,83');
+
+  await preco.selectText();
+  await preco.pressSequentially('4O,00'); // letra O no lugar do zero, tecla a tecla
+  // No meio da digitação vale o "4".
+  await expect(preco).toHaveAccessibleDescription(/Continua valendo: 4\./);
+  await expect(barra(page)).not.toContainText('R$ 584,48');
+
+  await preco.blur();
+  await expect(
+    page.getByText('Número não entendido. Escreva como 1.500,50. Continua valendo: 38,83.'),
+  ).toBeVisible();
+  // O texto recusado fica na caixa, marcado; o valor e a origem são os de antes.
+  await expect(preco).toHaveValue('4O,00');
+  await expect(preco).toHaveAttribute('aria-invalid', 'true');
+  await expect(preco).toHaveAccessibleDescription(
+    /Tabela de referência \(estimativa\): SINAPI 11\/2026 SP/,
+  );
+  await expect(preco).not.toHaveAccessibleDescription(/Digitado por você/);
+  await expect(barra(page)).toContainText('R$ 584,48');
+});

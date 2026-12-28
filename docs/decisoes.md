@@ -26,6 +26,44 @@ O resto daqueles documentos continua valendo.
 10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves.
 11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
     `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
+12. **PWA (R12):** service worker próprio e pequeno, sem depender de plugin. Pré-carrega
+    todos os arquivos do build, inclusive os pedaços do PDF; ignora qualquer pedido de
+    outra origem. Caminhos relativos, por causa do subcaminho do Pages. Nome do cache com
+    prefixo próprio e limpeza só dos caches com esse prefixo, porque a origem
+    `usuario.github.io` é compartilhada com outros sites. CSP com `manifest-src 'self'` e
+    `worker-src 'self'`.
+13. **PDF no celular:** gerar primeiro e depois oferecer Compartilhar e Baixar, porque o
+    compartilhamento exige um toque recente.
+14. **Rascunho:** um por orçamento, no `localStorage`, gravado a cada mudança, para
+    sobreviver a aba fechada ou app encerrado no celular. Salvar, descartar ou excluir só
+    apaga o rascunho do mesmo id. Substitui a seção 4.2 da arquitetura.
+15. **Sugestão da IA vale para a região do pedido:** se a região mudar antes de aplicar, a
+    aplicação é bloqueada, com aviso.
+16. **Item inválido da IA** é descartado sozinho e contado nos avisos; o resto da resposta,
+    já cobrada, é aproveitado.
+    Limite de saída: 32.000 tokens nos dois provedores (substitui 16.000 da arquitetura).
+    A IA não altera preço de extra com unidade própria nem do deslocamento.
+17. **Extras:** `Extra` tem `catalogoId?` e `unidade?`, opcionais.
+18. **Deslocamento (R13):** km de ida e volta = distância em linha reta × 1,3 × 2,
+    arredondado ao km. O 1,3 é aproximação sem fonte: mostrar "estimativa, confira a rota",
+    com campo editável e link para abrir a rota no mapa. Sem coordenadas dos dois lados, ou
+    com distância zero, a pessoa digita os km. Sem serviço de rotas, para não criar destino
+    de rede novo. Custo diário = km ÷ consumo × preço do litro + outros gastos do dia,
+    arredondado ao centavo. Dias sugeridos = maior quantidade de horas entre as funções ÷ 8,
+    para cima; sem horas, a pessoa digita. É um único extra, unidade "dia", que não muda
+    sozinho quando as configurações mudam: a tela oferece recalcular. Avisar que a hora da
+    tabela SINAPI já inclui um valor básico de transporte do trabalhador.
+19. **WhatsApp (R14):** o link `https://wa.me/` só leva texto, não anexa arquivo. Por isso o
+    caminho principal é o compartilhamento nativo com o PDF. Sem ele, baixar o PDF e
+    oferecer o link `wa.me` com o telefone do cliente e a mensagem. Se a pessoa fechar a
+    lista de compartilhar ou ela falhar, o link também aparece, sem baixar nada sozinho.
+    Telefone: um único trecho contíguo do contato com cara de telefone brasileiro com DDD
+    (10 ou 11 dígitos, com ou sem 55 na frente). Número com `+` de outro país, CPF, dígitos
+    soltos somados ou mais de um telefone: abre sem número. O número usado aparece na tela
+    antes do toque. A mensagem traz nome do prestador, total e validade, sem endereço da
+    obra. O nome do PDF leva data e hora com segundos, para uma versão nova não se
+    confundir com a antiga na pasta de downloads.
+    É link clicado pela pessoa, não destino de rede do app: a CSP não muda.
 
 ## Tipos (`src/tipos.ts`)
 
@@ -111,27 +149,61 @@ export const REFERENCIA: { fonte: string; mes: string; url: string };
 export function novoOrcamento(hoje: string, prestador?: Prestador): Orcamento;
 export function adicionarServico(o: Orcamento, catalogoId: string, ambienteId: string, superficie: Superficie): Orcamento;
 export function removerServico(o: Orcamento, servicoId: string): Orcamento; // tira insumos e funções sem uso
+export const EXTRAS_SUGERIDOS: { id: string; nome: string; unidade: string }[];
+export function novoExtra(extraId: string, uf: string | null): Extra;       // quantidade 0: pendente até informar
+export function superficiesDoServico(catalogoId: string): { superficies: Superficie[]; ambiente: 'interno' | 'externo' | 'qualquer' };
 export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento;          // só troca preço nulo ou de referência
 
 // armazenamento.ts: seção 4.2 da arquitetura, com Config acrescida de `prestador: Prestador`, e
 export function exportarDados(): string;
 export function importarDados(json: string): { importados: number; ignorados: number };
 
+// rascunhos (decisão 14), no lugar de lerRascunho() e gravarRascunho(o | null)
+export function listarRascunhos(): Orcamento[];
+export function lerRascunho(id: string): Orcamento | null;
+export function gravarRascunho(o: Orcamento): boolean;                       // false = não gravou: a tela avisa
+export function apagarRascunho(id: string): void;
+
 // regiao.ts, lojas.ts: seção 4.3 da arquitetura
+
+// tipos.ts: Extra ganha `deslocamento?: Deslocamento`
+export interface Deslocamento {
+  kmIdaVolta: number; kmEstimado: boolean;
+  consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos;
+}
+// armazenamento.ts: Config ganha os dois campos, nulos por padrão
+//   base: Regiao | null;
+//   veiculo: { consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos } | null;
+
+// deslocamento.ts (puro)
+export function estimarKmIdaVolta(base: Coordenadas, obra: Coordenadas): number | null;
+export function custoDiario(d: Deslocamento): Centavos | null;              // null se faltar dado
+export function sugerirDias(r: Resultado): number | null;
+export function aplicarDeslocamento(o: Orcamento, d: Deslocamento, dias: number, hoje: string): Orcamento;
 
 // pdf.ts
 export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions;
-export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;       // recusa se total for null
+export function gerarPdf(o: Orcamento, hoje: string): Promise<File>;        // recusa se total for null
+export function baixarArquivo(f: File): void;
+export function podeCompartilhar(f: File): boolean;                         // navigator.canShare
+export function compartilhar(f: File): Promise<void>;                       // cancelar não é erro
+
+// pwa.ts
+export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void): void;
+export function observarInstalacao(avisar: (instalar: (() => Promise<void>) | null) => void): () => void;
+export function ehIosNaoInstalado(): boolean;                               // mostrar "Adicionar à Tela de Início"
 
 // ia/index.ts: seção 4.4 da arquitetura, com estes formatos
 export interface PedidoIA {
   cidade: string; uf: string; descricaoServico: string;
   ambientes: { id: string; tipo: 'comodo' | 'area'; areasM2: Partial<Record<Superficie, number>> }[]; // sem nomes
-  catalogo: { id: string; nome: string }[];
+  catalogo: { id: string; nome: string; superficies: Superficie[]; ambiente: 'interno' | 'externo' | 'qualquer' }[];
   servicosAtuais: { catalogoId: string | null; ambienteId: string; superficie: Superficie }[];
   insumos: { id: string; nome: string; unidade: Unidade }[];
   funcoes: { id: string; nome: string }[];
   lojas: { nome: string; site: string | null }[];     // no máximo 15
+  andaimes: string[];                                 // andaimes já no orçamento: a IA não cria outro
+  extrasComUnidade: string[];                         // descrições que a IA não pode mudar, sem dados do cliente
 }
 export interface Sugestao {
   servicos: { catalogoId: string; ambienteId: string; superficie: Superficie; demaos: number }[];
@@ -149,7 +221,7 @@ desconhecidos, preserva preços `digitado` e `loja` e só troca preço de refer�
 
 | Frente | Arquivos exclusivos |
 |---|---|
-| Base | `package.json`, configurações, `index.html`, `.github/**`, `src/{tipos,rede,armazenamento}.ts` e testes; depois `playwright.config.ts` e `e2e/**` |
+| Base | `package.json`, configurações, `index.html`, `.github/**`, `public/**`, `src/{tipos,rede,armazenamento,pwa}.ts` e testes; depois `playwright.config.ts` e `e2e/**` |
 | Custos | `src/{calculo,padroes}.ts` e testes; depois `src/pdf.ts` e teste |
 | Região e telas | `src/{regiao,lojas}.ts` e testes; depois `src/{main,App}.tsx`, `src/styles.css`, `src/telas/**` |
 | IA | `src/ia/**` |

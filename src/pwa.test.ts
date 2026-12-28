@@ -1,0 +1,240 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+afterEach(() => vi.unstubAllGlobals());
+
+// --- manifesto e ícones ----------------------------------------------------
+
+/** Largura e altura estão no cabeçalho IHDR do PNG. */
+function medidaPng(caminho: string): string {
+  const bytes = readFileSync(caminho);
+  return `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`;
+}
+
+describe('manifesto', () => {
+  const manifesto = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8'));
+
+  it('usa caminhos relativos e abre em tela cheia', () => {
+    expect(manifesto).toMatchObject({ start_url: './', scope: './', display: 'standalone' });
+    // `id` relativo seria resolvido na raiz da origem, compartilhada com outros sites.
+    expect(manifesto.id).toBeUndefined();
+  });
+
+  it('tem ícones 192, 512 e maskable com o tamanho declarado', () => {
+    const icones: { src: string; sizes: string; purpose: string }[] = manifesto.icons;
+    expect(icones.map((i) => `${i.sizes} ${i.purpose}`)).toEqual([
+      '192x192 any',
+      '512x512 any',
+      '512x512 maskable',
+    ]);
+    for (const icone of icones) expect(medidaPng(`public/${icone.src}`)).toBe(icone.sizes);
+    expect(medidaPng('public/icones/apple-touch-icon.png')).toBe('180x180');
+  });
+});
+
+// --- service worker --------------------------------------------------------
+
+const CODIGO_SW = readFileSync('public/sw.js', 'utf8');
+const ESCOPO = 'https://usuario.example/orcamentos/';
+
+class PedidoFalso {
+  constructor(
+    public url: string,
+    public opcoes?: { cache: string },
+  ) {}
+}
+
+type Evento = Record<string, unknown>;
+
+function carregarSw(nomesDeCache: string[] = []) {
+  const ouvintes = new Map<string, (evento: Evento) => void>();
+  const self = {
+    __PRECACHE: { versao: 'v2', arquivos: ['index.html', 'assets/a.js'] },
+    registration: { scope: ESCOPO },
+    addEventListener: (tipo: string, ouvinte: (evento: Evento) => void) =>
+      ouvintes.set(tipo, ouvinte),
+    skipWaiting: vi.fn(),
+    clients: { claim: vi.fn() },
+  };
+  const cache = {
+    addAll: vi.fn((pedidos: PedidoFalso[]) => Promise.resolve(pedidos)),
+    match: vi.fn((chave: unknown) => Promise.resolve(chave === 'index.html' ? 'pagina' : undefined)),
+  };
+  const caches = {
+    open: vi.fn((nome: string) => Promise.resolve({ nome, ...cache })),
+    keys: vi.fn(() => Promise.resolve(nomesDeCache)),
+    delete: vi.fn((nome: string) => Promise.resolve(Boolean(nome))),
+  };
+  const rede = vi.fn(() => Promise.resolve('rede'));
+  new Function('self', 'caches', 'fetch', 'Request', CODIGO_SW)(self, caches, rede, PedidoFalso);
+
+  async function disparar(tipo: string, dados: Evento = {}) {
+    let espera: unknown;
+    const respondWith = vi.fn((resposta: unknown) => {
+      espera = resposta;
+    });
+    ouvintes.get(tipo)?.({
+      ...dados,
+      respondWith,
+      waitUntil: (promessa: unknown) => {
+        espera = promessa;
+      },
+    });
+    return { resposta: await espera, respondeu: respondWith.mock.calls.length > 0 };
+  }
+
+  return { self, cache, caches, rede, disparar };
+}
+
+const pedido = (url: string, extra: Evento = {}) => ({
+  request: { url, method: 'GET', mode: 'cors', ...extra },
+});
+
+describe('service worker', () => {
+  it('pré-carrega a lista do build sem assumir sozinho', async () => {
+    const sw = carregarSw();
+    await sw.disparar('install');
+
+    expect(sw.caches.open).toHaveBeenCalledWith('orc-pintura:/orcamentos/:v2');
+    const pedidos = sw.cache.addAll.mock.calls[0]?.[0] ?? [];
+    expect(pedidos.map((p) => p.url)).toEqual(['index.html', 'assets/a.js']);
+    expect(sw.self.skipWaiting).not.toHaveBeenCalled();
+  });
+
+  it('só assume quando a página manda', async () => {
+    const sw = carregarSw();
+    await sw.disparar('message', { data: null });
+    expect(sw.self.skipWaiting).not.toHaveBeenCalled();
+    await sw.disparar('message', { data: { tipo: 'ATIVAR' } });
+    expect(sw.self.skipWaiting).toHaveBeenCalledOnce();
+  });
+
+  it('apaga só versões antigas deste site', async () => {
+    const sw = carregarSw([
+      'orc-pintura:/orcamentos/:v1',
+      'orc-pintura:/orcamentos/:v2',
+      'orc-pintura:/outra-copia/:v1',
+      'cache-de-outro-site',
+    ]);
+    await sw.disparar('activate');
+
+    expect(sw.caches.delete.mock.calls).toEqual([['orc-pintura:/orcamentos/:v1']]);
+    expect(sw.self.clients.claim).toHaveBeenCalled();
+  });
+
+  it('não toca em outra origem, em outro caminho nem em envios', async () => {
+    const sw = carregarSw();
+    for (const evento of [
+      pedido('https://api.anthropic.com/v1/messages', { method: 'POST' }),
+      pedido('https://nominatim.openstreetmap.org/search?q=x'),
+      pedido('https://usuario.example/outro-site/a.js'),
+      pedido(`${ESCOPO}assets/a.js`, { method: 'POST' }),
+    ]) {
+      expect((await sw.disparar('fetch', evento)).respondeu).toBe(false);
+    }
+    expect(sw.caches.open).not.toHaveBeenCalled();
+  });
+
+  it('abre a página pelo cache e busca na rede o que não foi guardado', async () => {
+    const sw = carregarSw();
+    const pagina = await sw.disparar('fetch', pedido(ESCOPO, { mode: 'navigate' }));
+    expect(pagina.resposta).toBe('pagina');
+    expect(sw.rede).not.toHaveBeenCalled();
+
+    const outro = await sw.disparar('fetch', pedido(`${ESCOPO}nao-guardado.txt`));
+    expect(outro.resposta).toBe('rede');
+  });
+});
+
+// --- pwa.ts ----------------------------------------------------------------
+
+const passarTurno = () => new Promise((resolver) => setTimeout(resolver, 0));
+
+async function importarPwa(janela: EventTarget = new EventTarget()) {
+  vi.resetModules();
+  vi.stubGlobal('window', janela);
+  return import('./pwa');
+}
+
+function navegadorComSw(controlado: boolean, comEspera: boolean) {
+  const espera = Object.assign(new EventTarget(), { state: 'installed', postMessage: vi.fn() });
+  const registro = Object.assign(new EventTarget(), {
+    waiting: comEspera ? espera : null,
+    installing: null,
+    update: vi.fn(() => Promise.resolve()),
+  });
+  const trabalhadores = Object.assign(new EventTarget(), {
+    controller: controlado ? {} : null,
+    register: vi.fn(() => Promise.resolve(registro)),
+  });
+  const reload = vi.fn();
+  vi.stubGlobal('navigator', { serviceWorker: trabalhadores });
+  vi.stubGlobal('location', { reload });
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  return { espera, trabalhadores, reload };
+}
+
+describe('registrarPwa', () => {
+  it('só ativa e recarrega depois que o usuário aceita', async () => {
+    const { registrarPwa } = await importarPwa();
+    const navegador = navegadorComSw(true, true);
+    const avisar = vi.fn<(atualizar: () => void) => void>();
+    registrarPwa(avisar);
+    await passarTurno();
+
+    expect(navegador.trabalhadores.register).toHaveBeenCalledWith('./sw.js');
+    expect(navegador.espera.postMessage).not.toHaveBeenCalled();
+
+    avisar.mock.calls[0]?.[0]();
+    expect(navegador.espera.postMessage).toHaveBeenCalledWith({ tipo: 'ATIVAR' });
+    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+    expect(navegador.reload).toHaveBeenCalledOnce();
+  });
+
+  it('não trata a primeira instalação como versão nova', async () => {
+    const { registrarPwa } = await importarPwa();
+    const navegador = navegadorComSw(false, false);
+    const avisar = vi.fn<(atualizar: () => void) => void>();
+    registrarPwa(avisar);
+    await passarTurno();
+    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+
+    expect(avisar).not.toHaveBeenCalled();
+    expect(navegador.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('instalação', () => {
+  it('oferece instalar quando o navegador permite, uma única vez', async () => {
+    const janela = new EventTarget();
+    const { observarInstalacao } = await importarPwa(janela);
+    const avisar = vi.fn<(instalar: (() => Promise<void>) | null) => void>();
+    const cancelar = observarInstalacao(avisar);
+    expect(avisar).toHaveBeenLastCalledWith(null);
+
+    const prompt = vi.fn(() => Promise.resolve());
+    const evento = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), { prompt });
+    janela.dispatchEvent(evento);
+    expect(evento.defaultPrevented).toBe(true);
+
+    await avisar.mock.lastCall?.[0]?.();
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(avisar).toHaveBeenLastCalledWith(null);
+    cancelar();
+  });
+
+  it.each([
+    ['iPhone no Safari', 'iPhone', 5, false, true],
+    ['iPhone já instalado', 'iPhone', 5, true, false],
+    ['iPad que se apresenta como Mac', 'Macintosh', 5, false, true],
+    ['computador Mac', 'Macintosh', 0, false, false],
+    ['Android', 'Android', 5, false, false],
+  ])('%s', async (_caso, userAgent, maxTouchPoints, standalone, esperado) => {
+    const janela = Object.assign(new EventTarget(), {
+      matchMedia: () => ({ matches: false }),
+    });
+    const { ehIosNaoInstalado } = await importarPwa(janela);
+    vi.stubGlobal('navigator', { userAgent, maxTouchPoints, standalone });
+    expect(ehIosNaoInstalado()).toBe(esperado);
+  });
+});
