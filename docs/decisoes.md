@@ -65,6 +65,13 @@ O resto daqueles documentos continua valendo.
     confundir com a antiga na pasta de downloads.
     É link clicado pela pessoa, não destino de rede do app: a CSP não muda.
 
+20. **Posição do CEP:** a BrasilAPI devolve o centro da cidade como se fosse a posição do CEP
+    (visto em 28/12/2026 nos quatro CEPs consultados), então as coordenadas dela não são
+    usadas. A posição vem do Nominatim, nesta ordem: rua do CEP com cidade e estado; o próprio
+    CEP, só se a cidade e a UF conferirem; centro da cidade. No último caso a tela diz que a
+    posição é aproximada, e o deslocamento pede os km digitados se saída e obra coincidirem.
+    A rua vem do CEP, nunca do endereço da obra digitado, e o aviso de privacidade cita isso.
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`
