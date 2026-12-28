@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0E1F42"/>
+  <g transform="translate(256 256) scale(.93) translate(-264 -251)">
+    <!-- telhado com chaminé; a ponta esquerda desce como parede -->
+    <path fill="#FB7A04" d="M240 58 L350 137 V92 H344 V78 H400 V92 H394 V168 L426 191 L404 221 L240 103 L110 196 L60 306 L72 214 L26 214 Z"/>
+    <!-- janela -->
+    <path fill="#FAF7F6" d="M208 131h25v25h-25z M247 131h25v25h-25z M208 170h25v25h-25z M247 170h25v25h-25z"/>
+    <!-- "Kim" em curvas -->
+    <g fill="#FAF7F6" transform="translate(73 354) scale(.885) skewX(-12)">
+      <path d="M0-140H43V-88L79-140H129L77-72L129 0H78L49-45L43-37V0H0Z"/>
+      <ellipse cx="160" cy="-132" rx="23" ry="21"/>
+      <path d="M140-102H180V0H140Z"/>
+      <path d="M193-102H231V-89C240-99 252-105 266-105C280-105 291-99 296-87C306-99 319-105 332-105C353-105 365-89 365-62V0H325V-56C325-66 321-71 314-71C304-71 298-63 298-50V0H259V-56C259-66 255-71 248-71C238-71 233-63 233-50V0H193Z"/>
+    </g>
+    <!-- rolo: cabo, haste branca e rolo -->
+    <path fill="none" stroke="#FD9002" stroke-width="30" stroke-linecap="round" d="M449 298 L431 347"/>
+    <rect fill="#FD9002" stroke="#0E1F42" stroke-width="9" x="-60" y="-27" width="120" height="54" rx="15" transform="translate(435 214) rotate(33)"/>
+    <path fill="none" stroke="#FAF7F6" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M486 248 L497 255 L484 277 L457 270 L449 292"/>
+    <!-- pincelada -->
+    <path fill="#FAF7F6" d="M84 430C150 390 262 366 362 374C414 378 456 392 486 412C466 408 448 405 434 405L462 423C444 421 428 417 414 413L428 427C390 402 320 388 240 391C176 397 124 411 84 430Z"/>
+    <path fill="#FB7A04" d="M84 430C140 402 214 387 290 389C348 390 398 399 432 414C416 413 402 412 392 413C406 418 418 425 426 432C408 427 392 424 376 422C386 429 392 435 396 443C344 417 292 407 236 410C176 413 130 420 84 430Z"/>
+  </g>
+</svg>
