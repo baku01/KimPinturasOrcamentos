@@ -127,6 +127,9 @@ export const REFERENCIA: { fonte: string; mes: string; url: string };
 export function novoOrcamento(hoje: string, prestador?: Prestador): Orcamento;
 export function adicionarServico(o: Orcamento, catalogoId: string, ambienteId: string, superficie: Superficie): Orcamento;
 export function removerServico(o: Orcamento, servicoId: string): Orcamento; // tira insumos e funções sem uso
+export const EXTRAS_SUGERIDOS: { id: string; nome: string; unidade: string }[];
+export function novoExtra(extraId: string, uf: string | null): Extra;       // quantidade 0: pendente até informar
+export function superficiesDoServico(catalogoId: string): { superficies: Superficie[]; ambiente: 'interno' | 'externo' | 'qualquer' };
 export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento;          // só troca preço nulo ou de referência
 
 // armazenamento.ts: seção 4.2 da arquitetura, com Config acrescida de `prestador: Prestador`, e
