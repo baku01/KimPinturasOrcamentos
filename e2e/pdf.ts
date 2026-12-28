@@ -29,10 +29,16 @@ export function textoDoPdf(pdf: Buffer): string {
     const corpo = objetos.get(numero) ?? '';
     const inicio = /stream\r?\n/.exec(corpo);
     if (!inicio) return '';
-    const dados = corpo
-      .slice(inicio.index + inicio[0].length, corpo.lastIndexOf('endstream'))
-      .replace(/\r?\n$/, '');
-    return corpo.slice(0, inicio.index).includes('/FlateDecode')
+    const dicionario = corpo.slice(0, inicio.index);
+    // O corte é pelo /Length: os dados são binários e podem terminar em 0x0d ou 0x0a.
+    const tamanho = /\/Length (\d+)\b(?! \d+ R)/.exec(dicionario)?.[1];
+    if (tamanho === undefined) throw new Error(`Objeto ${numero} do PDF: fluxo sem /Length direto.`);
+    const comeco = inicio.index + inicio[0].length;
+    const dados = corpo.slice(comeco, comeco + Number(tamanho));
+    if (dados.length !== Number(tamanho)) {
+      throw new Error(`Objeto ${numero} do PDF: fluxo menor que o /Length de ${tamanho} bytes.`);
+    }
+    return dicionario.includes('/FlateDecode')
       ? inflateSync(Buffer.from(dados, 'latin1')).toString('latin1')
       : dados;
   };
