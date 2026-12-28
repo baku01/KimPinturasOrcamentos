@@ -13,7 +13,12 @@ import {
   textoDoTotal,
 } from '../comum';
 import { gruposPendentes } from './regras';
-import { linkWhatsapp, mensagemWhatsapp, telefoneWhatsapp } from './whatsapp';
+import {
+  linkWhatsapp,
+  mensagemWhatsapp,
+  telefoneLegivel,
+  telefoneWhatsapp,
+} from './whatsapp';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
@@ -168,6 +173,7 @@ function Pdf({ o, total }: { o: Orcamento; total: number | null }) {
       </button>
       {arquivo && total !== null ? (
         <Envio
+          key={arquivo.name} // outro arquivo: o que se disse do anterior não vale
           arquivo={arquivo}
           contato={o.cliente.contato}
           mensagem={mensagemWhatsapp(o, total)}
@@ -191,16 +197,25 @@ function Envio({
   mensagem: string;
   aoFalhar: () => void;
 }) {
-  const [baixado, setBaixado] = useState(false);
+  // Quando mostrar o link: o PDF acabou de ser baixado, ou a lista foi fechada ou falhou.
+  const [conversa, setConversa] = useState<'baixado' | 'nao-enviado' | null>(null);
   const anexa = podeCompartilhar(arquivo);
+  const telefone = telefoneWhatsapp(contato);
 
   const enviar = () => {
     if (anexa) {
-      void compartilhar(arquivo).catch(aoFalhar);
+      setConversa(null);
+      void compartilhar(arquivo).then(
+        (enviado) => setConversa(enviado ? null : 'nao-enviado'),
+        () => {
+          setConversa('nao-enviado');
+          aoFalhar();
+        },
+      );
       return;
     }
     baixarArquivo(arquivo);
-    setBaixado(true);
+    setConversa('baixado');
     anunciar('PDF baixado. Abra a conversa no WhatsApp e anexe o arquivo.');
     focar('link-whatsapp');
   };
@@ -209,19 +224,34 @@ function Envio({
     <>
       <div className="acoes">
         <button type="button" className="principal" onClick={enviar}>Enviar pelo WhatsApp</button>
-        <button type="button" onClick={() => baixarArquivo(arquivo)}>Baixar PDF</button>
+        <button
+          type="button"
+          onClick={() => {
+            baixarArquivo(arquivo);
+            if (conversa) setConversa('baixado');
+          }}
+        >
+          Baixar PDF
+        </button>
       </div>
       {anexa ? <p className="nota">Na lista que abrir, escolha o WhatsApp e o cliente.</p> : null}
-      {baixado ? (
+      {conversa ? (
         <>
-          <p>PDF baixado. Abra a conversa e anexe o arquivo {arquivo.name}.</p>
+          <p>
+            {conversa === 'baixado'
+              ? `PDF baixado agora. Abra a conversa e anexe o arquivo ${arquivo.name}.`
+              : `Para mandar pela conversa, toque em Baixar PDF e anexe o arquivo ${arquivo.name}.`}
+          </p>
+          {telefone ? (
+            <p>Número usado: {telefoneLegivel(telefone)}. Confira antes de abrir.</p>
+          ) : null}
           {/* Link de verdade: janela aberta por código seria bloqueada. */}
           <p id="link-whatsapp">
             <a href={linkWhatsapp(contato, mensagem)} target="_blank" rel="noopener noreferrer">
               Abrir conversa no WhatsApp
             </a>
           </p>
-          {telefoneWhatsapp(contato) === null ? (
+          {telefone === null ? (
             <p className="nota">
               Não há um número reconhecível em “Contato do cliente”: o WhatsApp abre sem número e
               você escolhe a conversa.

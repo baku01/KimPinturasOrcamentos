@@ -1,25 +1,63 @@
 import { describe, expect, it } from 'vitest';
 import { novoOrcamento } from '../../padroes';
-import { linkWhatsapp, mensagemWhatsapp, telefoneWhatsapp } from './whatsapp';
+import {
+  linkWhatsapp,
+  mensagemWhatsapp,
+  telefoneLegivel,
+  telefoneWhatsapp,
+} from './whatsapp';
 
 // Telefones, nomes e endereço são fictícios.
 describe('telefoneWhatsapp', () => {
-  it('reconhece os formatos usados no Brasil', () => {
+  it('reconhece os formatos usados no Brasil, com texto em volta', () => {
     for (const contato of [
       '(11) 98765-4321',
-      '+55 11 98765-4321',
+      '(11)98765-4321',
+      '11 9 8765-4321',
+      '11.98765.4321',
       '11987654321',
+      '5511987654321',
+      '+55 11 98765-4321',
+      '+55 (11) 98765-4321',
+      '(+55) 11 98765-4321',
+      '11 98765\u20114321',
       'Zap da Pessoa Fictícia: (11) 98765-4321, à tarde',
+      'Rua 10, tel. 11 98765-4321.',
+      '(11) 98765-4321 ap 12',
+      'CPF 123.456.789-09 / (11) 98765-4321',
     ]) {
       expect(telefoneWhatsapp(contato), contato).toBe('5511987654321');
     }
     expect(telefoneWhatsapp('(11) 3456-7890')).toBe('551134567890');
+    expect(telefoneWhatsapp('(11) 3456-7890 ramal 12')).toBe('551134567890');
+    expect(telefoneWhatsapp('(55) 98765-4321')).toBe('5555987654321');
   });
 
-  it('não inventa número', () => {
-    for (const contato of ['', 'cliente@exemplo.invalid', '98765-4321', '+1 555 010 0000 00']) {
+  it('na dúvida, fica sem número', () => {
+    for (const contato of [
+      '',
+      'cliente@exemplo.invalid',
+      '98765-4321',
+      '98765-4321 ap 12',
+      '+1 415 555 2671',
+      '+1 555 010 0000 00',
+      '123.456.789-09',
+      '987.654.321-00',
+      '12345678909',
+      '12.345.678/0001-90',
+      '(01) 98765-4321',
+      '(20) 98765-4321',
+      '(11) 98765-4321 / (21) 91234-5678',
+      '(11) 98765-4321 ou 91234-5678',
+      '11987654321 11912345678',
+    ]) {
       expect(telefoneWhatsapp(contato), contato).toBeNull();
     }
+  });
+
+  it('mostra o número de um jeito conferível', () => {
+    expect(telefoneLegivel('5511987654321')).toBe('+55 (11) 98765-4321');
+    expect(telefoneLegivel('551134567890')).toBe('+55 (11) 3456-7890');
   });
 });
 

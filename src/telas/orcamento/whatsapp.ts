@@ -2,14 +2,32 @@
 import type { Centavos, Orcamento } from '../../tipos';
 import { dinheiro, numero } from '../comum';
 
+// Um trecho contíguo: dígitos com a pontuação de telefone. Letra, vírgula e barra o encerram.
+const TRECHO = /[+(\d][+()\d\s.-]*/g;
+// Com DDD (sem zero) e, quando são 11 dígitos, o 9 depois dele.
+const COM_DDD =
+  /^(?:\(?\+\s*55\)?|55)?[\s.-]*(?:\(\s*([1-9]{2})\s*\)|([1-9]{2}))[\s.-]*(9[\s.-]*\d{4}|[2-9]\d{3})[\s.-]*(\d{4})$/;
+// Sem DDD ou com "+" de outro país: é telefone, mas não dá para usar.
+const OUTRO_TELEFONE = /^\(?\+|^(?:9[\s.]?\d{4}|[2-9]\d{3})[\s.-]?\d{4}$/;
+
 /**
- * Número no formato do wa.me, ou `null` se o contato não for um telefone reconhecível.
- * 10 ou 11 dígitos ganham o 55; 12 ou 13 só valem se já começam por 55.
+ * Número no formato do wa.me, ou `null` na dúvida: só quando o contato traz um único
+ * telefone e ele é brasileiro com DDD. Dígitos de trechos diferentes nunca são somados.
  */
 export function telefoneWhatsapp(contato: string): string | null {
-  const digitos = contato.replace(/\D/g, '');
-  if (digitos.length === 10 || digitos.length === 11) return `55${digitos}`;
-  return (digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55') ? digitos : null;
+  // Contato colado do celular traz hífen especial e marcas invisíveis.
+  const limpo = contato.replace(/\p{Cf}/gu, '').replace(/\p{Pd}/gu, '-');
+  const telefones = (limpo.match(TRECHO) ?? [])
+    .map((trecho) => trecho.replace(/\D+$/, ''))
+    .filter((trecho) => COM_DDD.test(trecho) || OUTRO_TELEFONE.test(trecho));
+  const [unico, ...outros] = telefones;
+  const achado = unico && outros.length === 0 ? COM_DDD.exec(unico) : null;
+  return achado ? `55${achado.slice(1).join('').replace(/\D/g, '')}` : null;
+}
+
+/** 5511987654321 vira +55 (11) 98765-4321, para a pessoa conferir. */
+export function telefoneLegivel(numero: string): string {
+  return numero.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '+55 ($1) $2-$3');
 }
 
 /** Sem número reconhecível, o WhatsApp abre para a pessoa escolher a conversa. */

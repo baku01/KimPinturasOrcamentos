@@ -292,7 +292,11 @@ export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocu
 /** O pacote é CommonJS: conforme o empacotador, vem em `default` ou na raiz. */
 const padrao = <T>(modulo: T): T => (modulo as T & { default?: T }).default ?? modulo;
 
-function nomeDoArquivo(o: Orcamento, hoje: string): string {
+/** Com a hora local: uma versão nova não se confunde com a antiga na pasta de downloads. */
+function nomeDoArquivo(o: Orcamento, hoje: string, agora: Date): string {
+  const hora = [agora.getHours(), agora.getMinutes(), agora.getSeconds()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join('');
   const cliente = o.cliente.nome
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
@@ -300,7 +304,7 @@ function nomeDoArquivo(o: Orcamento, hoje: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 40)
     .replace(/^-|-$/g, '');
-  return `${['orcamento', cliente, hoje].filter(Boolean).join('-')}.pdf`;
+  return `${['orcamento', cliente, hoje, hora].filter(Boolean).join('-')}.pdf`;
 }
 
 /** Carregados sob demanda; as fontes vão dentro do pacote, então funciona sem internet. */
@@ -319,7 +323,11 @@ async function carregarGerador() {
   }
 }
 
-export async function gerarPdf(o: Orcamento, hoje: string): Promise<File> {
+export async function gerarPdf(
+  o: Orcamento,
+  hoje: string,
+  agora = new Date(),
+): Promise<File> {
   const r = calcular(o);
   if (r.total === null) {
     throw new Error('Há itens pendentes. Preencha o que falta antes de gerar o PDF.');
@@ -328,7 +336,7 @@ export async function gerarPdf(o: Orcamento, hoje: string): Promise<File> {
   const pdfMake = padrao(biblioteca);
   pdfMake.addVirtualFileSystem(padrao(fontes) as unknown as TVirtualFileSystem);
   const blob = await pdfMake.createPdf(montarDocumento(o, r, hoje)).getBlob();
-  return new File([blob], nomeDoArquivo(o, hoje), { type: 'application/pdf' });
+  return new File([blob], nomeDoArquivo(o, hoje, agora), { type: 'application/pdf' });
 }
 
 export function baixarArquivo(f: File): void {
@@ -354,12 +362,13 @@ export function podeCompartilhar(f: File): boolean {
   );
 }
 
-export async function compartilhar(f: File): Promise<void> {
+/** `false` quando a pessoa fecha a lista de compartilhar, o que não é erro. */
+export async function compartilhar(f: File): Promise<boolean> {
   try {
     await navigator.share({ files: [f], title: f.name });
+    return true;
   } catch (erro) {
-    // Fechar a tela de compartilhar não é erro.
-    if (erro instanceof Error && erro.name === 'AbortError') return;
+    if (erro instanceof Error && erro.name === 'AbortError') return false;
     throw erro;
   }
 }

@@ -214,10 +214,11 @@ describe('gerarPdf', () => {
   it('gera um arquivo PDF com as fontes embutidas, sem rede', async () => {
     const rede = vi.fn(() => Promise.reject(new Error('sem internet')));
     vi.stubGlobal('fetch', rede);
-    const arquivo = await gerarPdf(orcamento(), '2000-01-02');
+    const agora = new Date(2000, 0, 2, 9, 5, 7); // hora local
+    const arquivo = await gerarPdf(orcamento(), '2000-01-02', agora);
 
     expect(arquivo.type).toBe('application/pdf');
-    expect(arquivo.name).toBe('orcamento-joao-ficticio-2000-01-02.pdf');
+    expect(arquivo.name).toBe('orcamento-joao-ficticio-2000-01-02-090507.pdf');
     expect(await arquivo.slice(0, 5).text()).toBe('%PDF-');
     expect(await arquivo.text()).toContain('Roboto');
     expect(rede).not.toHaveBeenCalled();
@@ -271,11 +272,11 @@ describe('entrega do arquivo', () => {
     const compartilharNativo = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { share: compartilharNativo });
 
-    await compartilhar(arquivo);
+    await expect(compartilhar(arquivo)).resolves.toBe(true);
     expect(compartilharNativo).toHaveBeenCalledWith({ files: [arquivo], title: 'orcamento.pdf' });
 
     compartilharNativo.mockRejectedValueOnce(new DOMException('cancelado', 'AbortError'));
-    await expect(compartilhar(arquivo)).resolves.toBeUndefined();
+    await expect(compartilhar(arquivo)).resolves.toBe(false);
 
     compartilharNativo.mockRejectedValueOnce(new DOMException('negado', 'NotAllowedError'));
     await expect(compartilhar(arquivo)).rejects.toThrow('negado');
