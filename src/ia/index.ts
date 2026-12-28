@@ -127,18 +127,33 @@ function semServicosQueNaoCabem(s: Sugestao, pedido: PedidoIA): Sugestao {
 
 const chaveDe = (descricao: string) => descricao.trim().toLocaleLowerCase('pt-BR');
 
-// Ida do prestador à obra, que o app calcula: a IA não cria nem muda. Levar móveis,
-// material ou entulho é outro serviço, a não ser que a descrição cite também quem vai.
-// Os três padrões valem sobre o texto sem acentos.
+// Ida do prestador à obra, que o app calcula: a IA não cria nem muda. Levar carga é outro
+// serviço. Os padrões valem sobre o texto sem acentos.
 const IDA_A_OBRA =
   /\b(desloca\w*|transport\w*|idas? e voltas?|viage(m|ns)|pedagios?|estacionamentos?|combustive(l|is)|gasolina)\b/;
-const PESSOAS = /\b(equipes?|pintor(es|as?)?|pessoas?|pessoal|ajudantes?)\b/;
-const CARGA =
-  /\b(de|do|da|dos|das|transportar|deslocar)\s+((os|as|o|todos?|todas?|[a-z]+ e)\s+)*(movel|moveis|mobilia|material|materiais|entulhos?)\b/;
+const QUEM = 'equipes?|pintor(es|as?)?|pessoas?|pessoal|ajudantes?';
+const PESSOAS = new RegExp(`\\b(${QUEM})\\b`);
+const PELA_EQUIPE = new RegExp(`\\bpel[ao]s?\\s+(${QUEM})\\b`, 'g');
+// Estes são carga mesmo levados "pela equipe"; material, só se ninguém for citado.
+const VOLUMES = 'andaimes?|equipamentos?|entulhos?|movel|moveis|mobilia';
+const VOLUME = new RegExp(`\\b(${VOLUMES})\\b`);
+const CARGA = new RegExp(
+  `\\b(de|do|da|dos|das|transportar|deslocar)\\s+((os|as|o|todos?|todas?|[a-z]+ e)\\s+)*(${VOLUMES}|material|materiais)\\b`,
+);
+// Vaga que se pinta e máquina a gasolina não são gasto da ida.
+const PINTURA = /\b(demarc\w*|sinaliza\w*|pintura|pintar|faixas?|piso)\b/;
+const MAQUINA = /\b(compressor(es)?|gerador(es)?|maquinas?|lavadoras?|equipamentos?)\b/;
 
 function ehDeslocamento(descricao: string): boolean {
-  const texto = semAcento(descricao);
-  return IDA_A_OBRA.test(texto) && (PESSOAS.test(texto) || !CARGA.test(texto));
+  let texto = semAcento(descricao);
+  // "pela equipe" diz quem carrega, não quem é levado.
+  if (VOLUME.test(texto)) texto = texto.replace(PELA_EQUIPE, '');
+  const levaGente = PESSOAS.test(texto);
+  if (!levaGente) {
+    if (PINTURA.test(texto)) texto = texto.replace(/\bestacionamentos?\b/g, '');
+    if (MAQUINA.test(texto)) texto = texto.replace(/\bgasolina\b/g, '');
+  }
+  return IDA_A_OBRA.test(texto) && (levaGente || !CARGA.test(texto));
 }
 
 const ehAndaime = (descricao: string) => /\bandaimes?\b/.test(semAcento(descricao));
@@ -161,7 +176,19 @@ function descricoesDosExtras(
     );
 }
 
-/** Tira os extras que a IA não pode criar nem mudar e conta isso nos avisos da prévia. */
+const MAX_DESCRICAO_NO_AVISO = 80;
+
+/** Descrição vinda da IA, entre aspas, numa linha só, sem caracteres de controle e curta. */
+function citar(descricao: string): string {
+  const letras = [...descricao.replace(/[\s\p{C}]+/gu, ' ').trim()];
+  const curta =
+    letras.length > MAX_DESCRICAO_NO_AVISO
+      ? `${letras.slice(0, MAX_DESCRICAO_NO_AVISO - 1).join('')}…`
+      : letras.join('');
+  return `“${curta}”`;
+}
+
+/** Tira os extras que a IA não pode criar nem mudar e diz quais nos avisos da prévia. */
 function semExtrasDoApp(s: Sugestao, pedido: PedidoIA): Sugestao {
   const protegidos = new Set(pedido.extrasComUnidade.map(chaveDe));
   const andaimes = new Set(pedido.andaimes.map(chaveDe));
@@ -171,9 +198,10 @@ function semExtrasDoApp(s: Sugestao, pedido: PedidoIA): Sugestao {
     const outroAndaime = andaimes.size > 0 && ehAndaime(descricao) && !andaimes.has(chave);
     return !ehDeslocamento(descricao) && !protegidos.has(chave) && !outroAndaime;
   });
-  const fora = s.extras.length - extras.length;
-  if (fora === 0) return s;
-  const texto = `Extras sugeridos que ficaram de fora (o app calcula o deslocamento, não muda extra com unidade própria e não repete andaime): ${fora}.`;
+  const fora = s.extras.filter((e) => !extras.includes(e));
+  if (fora.length === 0) return s;
+  const citados = fora.map((e) => citar(e.descricao)).join('; ');
+  const texto = `Extras sugeridos que ficaram de fora (o app calcula o deslocamento, não muda extra com unidade própria e não repete andaime): ${fora.length}. Se algum for outro custo, inclua à mão: ${citados}.`;
   return { ...s, extras, avisos: [...s.avisos, texto] };
 }
 

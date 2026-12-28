@@ -350,6 +350,12 @@ describe('aplicarSugestao', () => {
     'Transporte dos pintores e material',
     'Deslocamento de pessoas e material',
     'Transporte de material e do pessoal',
+    'Transporte de material pela equipe',
+    'Transporte da equipe e equipamentos',
+    'Estacionamento na obra',
+    'Taxa de estacionamento',
+    'Estacionamento para a equipe de pintura',
+    'Gasolina da equipe',
   ])('não cria extra de ida do prestador: %s', (descricao) => {
     const base = orcamento();
     expect(comExtras(base, descricao)).toEqual(base);
@@ -365,7 +371,14 @@ describe('aplicarSugestao', () => {
     'Frete',
     'Frete de material',
     'Entrega de material',
-  ])('cria o extra de carga ou de custo do material: %s', (descricao) => {
+    'Demarcação de vagas de estacionamento',
+    'Pintura do piso do estacionamento',
+    'Transporte do andaime',
+    'Transporte de equipamentos',
+    'Aluguel de compressor a gasolina',
+    'Retirada e transporte de entulho pela equipe',
+    'Deslocamento de móveis pela equipe',
+  ])('cria o extra que é outro custo: %s', (descricao) => {
     expect(comExtras(orcamento(), descricao).extras).toMatchObject([{ descricao }]);
   });
 
@@ -562,8 +575,20 @@ describe('pedirSugestao', () => {
     });
     expect(lida.extras).toEqual([extra('Transporte de entulho'), extra('Lona')]);
     expect(lida.avisos).toEqual([
-      'Extras sugeridos que ficaram de fora (o app calcula o deslocamento, não muda extra com unidade própria e não repete andaime): 3.',
+      'Extras sugeridos que ficaram de fora (o app calcula o deslocamento, não muda extra com unidade própria e não repete andaime): 3. Se algum for outro custo, inclua à mão: “aluguel de andaime de fachada”; “Montagem de andaime”; “Pedágio”.',
     ]);
+  });
+
+  it('cita no aviso a descrição retirada numa linha só e cortada em 80 caracteres', async () => {
+    const descricao = `Pedágio\n\u202E<b>${'x'.repeat(200)}</b>`;
+    const lida = await sugerir(orcamento(), {
+      ...vazia,
+      extras: [{ descricao, quantidade: 1, precoReais: null, fonteUrl: null }],
+    });
+    // Marcação fica como texto: quem mostra o aviso não interpreta HTML.
+    const curta = `Pedágio <b>${'x'.repeat(68)}…`;
+    expect([...curta]).toHaveLength(80);
+    expect(lida.avisos[0]?.endsWith(`inclua à mão: “${curta}”.`)).toBe(true);
   });
 
   it('tira os serviços que não cabem no ambiente e conta nos avisos', async () => {
