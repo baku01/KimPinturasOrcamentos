@@ -41,6 +41,8 @@ O resto daqueles documentos continua valendo.
     aplicação é bloqueada, com aviso.
 16. **Item inválido da IA** é descartado sozinho e contado nos avisos; o resto da resposta,
     já cobrada, é aproveitado.
+    Limite de saída: 32.000 tokens nos dois provedores (substitui 16.000 da arquitetura).
+    A IA não altera preço de extra com unidade própria nem do deslocamento.
 17. **Extras:** `Extra` tem `catalogoId?` e `unidade?`, opcionais.
 18. **Deslocamento (R13):** km de ida e volta = distância em linha reta × 1,3 × 2,
     arredondado ao km. O 1,3 é aproximação sem fonte: mostrar "estimativa, confira a rota",
@@ -184,7 +186,7 @@ export function ehIosNaoInstalado(): boolean;                               // m
 export interface PedidoIA {
   cidade: string; uf: string; descricaoServico: string;
   ambientes: { id: string; tipo: 'comodo' | 'area'; areasM2: Partial<Record<Superficie, number>> }[]; // sem nomes
-  catalogo: { id: string; nome: string }[];
+  catalogo: { id: string; nome: string; superficies: Superficie[]; ambiente: 'interno' | 'externo' | 'qualquer' }[];
   servicosAtuais: { catalogoId: string | null; ambienteId: string; superficie: Superficie }[];
   insumos: { id: string; nome: string; unidade: Unidade }[];
   funcoes: { id: string; nome: string }[];
