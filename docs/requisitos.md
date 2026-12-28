@@ -22,7 +22,8 @@ entre completo e simples, escolher o simples.
 | R8 | Segurança da chave | A chave só é enviada ao provedor escolhido; não vai para PDF, exportação, URL ou logs; por padrão dura só a sessão, guardar no aparelho é opção explícita; há botão de apagar e aviso de risco |
 | R9 | Salvar ou excluir | Depois de gerado, o orçamento pode ser salvo ou descartado; os salvos podem ser reabertos, editados e excluídos com confirmação |
 | R10 | PDF com detalhamento | PDF gerado no navegador com cliente, ambientes, quantidades, preços unitários, subtotais, total, validade e condições; totais idênticos aos da tela; acentos corretos |
-| R11 | Uso fluido e simples | Funciona a partir de 360 px de largura; fluxo em poucas etapas; carregamento e erros visíveis; navegável por teclado; textos em português do Brasil |
+| R11 | Uso fluido e simples, primeiro no celular | Desenhado para celular e adaptado a tablet e computador; sem rolagem horizontal de 320 px a 1440 px; alvos de toque de pelo menos 44 px; campos não provocam zoom no iOS; respeita as áreas seguras da tela; fluxo em poucas etapas; carregamento e erros visíveis; navegável por teclado; textos em português do Brasil |
+| R12 | PWA | Instalável no Android e no iOS, com ícones e tela cheia; abre sem internet depois do primeiro acesso, e sem internet permite criar, editar, salvar e gerar PDF; o que depende de rede (lojas, CEP, IA) avisa que está sem conexão; versão nova é oferecida ao usuário sem perder o rascunho; o cache guarda só arquivos do próprio site, nunca respostas de API nem chaves |
 
 ## Restrições de desenvolvimento
 

@@ -26,6 +26,14 @@ O resto daqueles documentos continua valendo.
 10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves.
 11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
     `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
+12. **PWA (R12):** service worker próprio e pequeno, sem depender de plugin. Pré-carrega
+    todos os arquivos do build, inclusive os pedaços do PDF; ignora qualquer pedido de
+    outra origem. Caminhos relativos, por causa do subcaminho do Pages. Nome do cache com
+    prefixo próprio e limpeza só dos caches com esse prefixo, porque a origem
+    `usuario.github.io` é compartilhada com outros sites. CSP com `manifest-src 'self'` e
+    `worker-src 'self'`.
+13. **PDF no celular:** gerar primeiro e depois oferecer Compartilhar e Baixar, porque o
+    compartilhamento exige um toque recente.
 
 ## Tipos (`src/tipos.ts`)
 
@@ -121,7 +129,15 @@ export function importarDados(json: string): { importados: number; ignorados: nu
 
 // pdf.ts
 export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions;
-export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;       // recusa se total for null
+export function gerarPdf(o: Orcamento, hoje: string): Promise<File>;        // recusa se total for null
+export function baixarArquivo(f: File): void;
+export function podeCompartilhar(f: File): boolean;                         // navigator.canShare
+export function compartilhar(f: File): Promise<void>;                       // cancelar não é erro
+
+// pwa.ts
+export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void): void;
+export function observarInstalacao(avisar: (instalar: (() => Promise<void>) | null) => void): () => void;
+export function ehIosNaoInstalado(): boolean;                               // mostrar "Adicionar à Tela de Início"
 
 // ia/index.ts: seção 4.4 da arquitetura, com estes formatos
 export interface PedidoIA {
@@ -149,7 +165,7 @@ desconhecidos, preserva preços `digitado` e `loja` e só troca preço de refer�
 
 | Frente | Arquivos exclusivos |
 |---|---|
-| Base | `package.json`, configurações, `index.html`, `.github/**`, `src/{tipos,rede,armazenamento}.ts` e testes; depois `playwright.config.ts` e `e2e/**` |
+| Base | `package.json`, configurações, `index.html`, `.github/**`, `public/**`, `src/{tipos,rede,armazenamento,pwa}.ts` e testes; depois `playwright.config.ts` e `e2e/**` |
 | Custos | `src/{calculo,padroes}.ts` e testes; depois `src/pdf.ts` e teste |
 | Região e telas | `src/{regiao,lojas}.ts` e testes; depois `src/{main,App}.tsx`, `src/styles.css`, `src/telas/**` |
 | IA | `src/ia/**` |
