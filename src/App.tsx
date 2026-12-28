@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, RefObject } from 'react';
 import { REFERENCIA } from './padroes';
 import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
 import { ouvirAnuncios, podeSair, revelarCampo, useOnline } from './telas/comum';
@@ -70,10 +70,11 @@ const ITENS = [
 ] as const;
 
 /** Menu fixo no computador e gaveta no celular. */
-function useGaveta() {
+function useGaveta(
+  abrir: RefObject<HTMLButtonElement | null>,
+  fechar: RefObject<HTMLButtonElement | null>,
+) {
   const [aberta, setAberta] = useState(false);
-  const abrir = useRef<HTMLButtonElement>(null);
-  const fechar = useRef<HTMLButtonElement>(null);
   const devolver = useRef(false);
 
   useEffect(() => {
@@ -98,13 +99,13 @@ function useGaveta() {
     if (devolver.current) abrir.current?.focus();
     devolver.current = false;
     return undefined;
-  }, [aberta]);
+  }, [aberta, abrir, fechar]);
 
   const recolher = (voltarAoBotao: boolean) => {
     devolver.current = voltarAoBotao && aberta;
     setAberta(false);
   };
-  return { aberta, abrir, fechar, mostrar: () => setAberta(true), recolher };
+  return { aberta, mostrar: () => setAberta(true), recolher };
 }
 
 /** Revela o campo ao focar e quando o teclado muda a altura útil. */
@@ -145,7 +146,9 @@ function Instalar() {
 export function App() {
   const online = useOnline();
   const rota = useRota();
-  const gaveta = useGaveta();
+  const botaoAbrir = useRef<HTMLButtonElement>(null);
+  const botaoFechar = useRef<HTMLButtonElement>(null);
+  const gaveta = useGaveta(botaoAbrir, botaoFechar);
   const [atualizar, setAtualizar] = useState<(() => void) | null>(null);
   const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
@@ -166,7 +169,7 @@ export function App() {
           <button
             type="button"
             className="icone fechar"
-            ref={gaveta.fechar}
+            ref={botaoFechar}
             aria-label="Fechar menu"
             onClick={() => gaveta.recolher(true)}
           >
@@ -194,7 +197,7 @@ export function App() {
           <button
             type="button"
             className="icone"
-            ref={gaveta.abrir}
+            ref={botaoAbrir}
             aria-label="Abrir menu"
             aria-controls="menu-lateral"
             aria-expanded={gaveta.aberta}
