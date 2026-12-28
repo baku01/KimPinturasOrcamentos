@@ -183,32 +183,77 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   await foto(page, info, 'configuracoes');
 });
 
-test('compartilhar entrega o PDF gerado e some depois de uma edição', async ({ page }, info) => {
-  test.skip(info.project.name === 'computador', 'recurso usado no celular');
-  // Simulação da folha de compartilhamento, que não existe no navegador de teste.
+test('sem espaço no aparelho, o orçamento em edição não se perde', async ({ page }) => {
+  // Armazenamento que recusa gravar quando o teste manda.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
-    Object.defineProperty(navigator, 'share', {
-      configurable: true,
-      value: (dados: ShareData) => {
-        const janela = window as unknown as { __compartilhado?: string };
-        janela.__compartilhado = (dados.files ?? []).map((f) => `${f.name}|${f.type}`).join();
-        return Promise.resolve();
-      },
-    });
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (this: Storage, chave: string, valor: string) {
+      const cheio = (window as unknown as { __cheio?: boolean }).__cheio;
+      if (cheio && this === window.localStorage) {
+        throw new DOMException('cheio', 'QuotaExceededError');
+      }
+      original.call(this, chave, valor);
+    };
   });
-  await salvarSimples(page, 'Cliente Compartilha');
-  await botao(page, 'Gerar PDF').click();
-  await botao(page, 'Compartilhar PDF').click();
-  await expect
-    .poll(() =>
-      page.evaluate(() => (window as unknown as { __compartilhado?: string }).__compartilhado),
-    )
-    .toMatch(/^orcamento-cliente-compartilha-\d{4}-\d{2}-\d{2}\.pdf\|application\/pdf$/);
+  const encher = (cheio: boolean) =>
+    page.evaluate((valor) => {
+      (window as unknown as { __cheio?: boolean }).__cheio = valor;
+    }, cheio);
+  const aviso = page.getByText(/O rascunho não está sendo guardado neste aparelho/);
+  const nome = campo(page, 'Nome do cliente');
 
-  await campo(page, 'Observações').fill('mudou');
-  await expect(botao(page, 'Compartilhar PDF')).toHaveCount(0);
-  await expect(botao(page, 'Baixar PDF')).toHaveCount(0);
+  await novoOrcamento(page);
+  await nome.fill('Cliente Antes');
+  await expect(page).toHaveURL(ENDERECO_COM_ID); // o rascunho foi gravado
+  await encher(true);
+  await nome.fill('Cliente Sem Espaço');
+  await expect(aviso).toBeVisible();
+
+  const pergunta = confirmacao(page, false);
+  await menu(page, 'Configurações').click();
+  expect(await pergunta).toContain('as alterações se perdem');
+  await expect(page).toHaveURL(ENDERECO_COM_ID);
+  await expect(nome).toHaveValue('Cliente Sem Espaço');
+
+  await botao(page, 'Salvar orçamento').click();
+  await expect(
+    page.getByText('Não foi possível gravar neste aparelho (sem espaço ou bloqueado).'),
+  ).toBeVisible();
+  await expect(nome).toHaveValue('Cliente Sem Espaço');
+
+  await encher(false);
+  await salvar(page);
+  await expect(aviso).toHaveCount(0);
+  await page.reload();
+  await expect(nome).toHaveValue('Cliente Sem Espaço');
+});
+
+test('serviço em todos os ambientes só entra depois de confirmado', async ({ page }) => {
+  const PISO = 'Pintura de piso com tinta acrílica premium e selador';
+  await novoOrcamento(page);
+  for (const numero of [1, 2]) {
+    await botao(page, 'Adicionar ambiente').click();
+    const ambiente = grupo(page, `Ambiente ${numero}`);
+    await ambiente.getByRole('radio', { name: 'Área direta' }).click();
+    await campo(ambiente, 'Área (m²)').fill('10');
+  }
+  const formulario = page.getByRole('form', { name: 'Adicionar serviço' });
+  await campo(formulario, 'Ambiente').selectOption({ label: 'Todos os ambientes' });
+  const cartoes = page.getByRole('group', { name: new RegExp(`^${PISO}:`) });
+
+  let pergunta = confirmacao(page, false);
+  await adicionarServico(page, PISO);
+  expect(await pergunta).toBe(
+    `confirm: Confirme antes de adicionar:\n\n- ${PISO}: vai entrar em Ambiente 1, Ambiente 2. ` +
+      'Para incluir em um só, cancele e escolha o ambiente.\n\nAdicionar mesmo assim?',
+  );
+  await expect(formulario).toContainText('Nada foi adicionado.');
+  await expect(cartoes).toHaveCount(0);
+
+  pergunta = confirmacao(page, true);
+  await adicionarServico(page, PISO);
+  await pergunta;
+  await expect(cartoes).toHaveCount(2);
 });
 
 test('descartar e excluir pedem confirmação', async ({ page }) => {

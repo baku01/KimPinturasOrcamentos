@@ -17,6 +17,10 @@ export const ORIGEM = {
   openai: 'https://api.openai.com',
 } as const;
 
+/** Fora de ORIGEM de propósito: não é destino de rede do app, só link que a pessoa abre (R14). */
+export const WHATSAPP = 'https://wa.me';
+export const PAGINA_WHATSAPP = 'WhatsApp simulado';
+
 export interface Pedido {
   origem: string;
   metodo: string;
@@ -41,6 +45,7 @@ export interface Rede {
   console: string[];
   violacoesCsp: string[];
   foraDaLista: string[];
+  whatsapp: string[]; // endereços do WhatsApp abertos, todos atendidos pela simulação
 }
 
 export const json = (dados: unknown, status = 200): Resposta => ({
@@ -113,6 +118,7 @@ export const test = base.extend<{ rede: Rede }>({
         console: [],
         violacoesCsp: [],
         foraDaLista: [],
+        whatsapp: [],
       };
 
       await context.exposeFunction('__violacaoCsp', (texto: string) => {
@@ -142,6 +148,14 @@ export const test = base.extend<{ rede: Rede }>({
         const pedido = route.request();
         const url = new URL(pedido.url());
         if (url.hostname === '127.0.0.1') return route.continue();
+        // Só a navegação é atendida; um fetch para o WhatsApp cai em "fora da lista".
+        if (url.origin === WHATSAPP && pedido.isNavigationRequest()) {
+          rede.whatsapp.push(pedido.url());
+          return route.fulfill({
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><link rel="icon" href="data:,"><h1>${PAGINA_WHATSAPP}</h1>`,
+          });
+        }
         const responder = respostas.get(url.origin);
         if (!responder) {
           rede.foraDaLista.push(pedido.url());
