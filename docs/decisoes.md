@@ -139,7 +139,7 @@ export function importarDados(json: string): { importados: number; ignorados: nu
 // rascunhos (decisão 14), no lugar de lerRascunho() e gravarRascunho(o | null)
 export function listarRascunhos(): Orcamento[];
 export function lerRascunho(id: string): Orcamento | null;
-export function gravarRascunho(o: Orcamento): void;
+export function gravarRascunho(o: Orcamento): boolean;                       // false = não gravou: a tela avisa
 export function apagarRascunho(id: string): void;
 
 // regiao.ts, lojas.ts: seção 4.3 da arquitetura
