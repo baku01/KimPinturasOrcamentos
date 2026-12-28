@@ -57,19 +57,20 @@ export function custoDiario(d: Deslocamento): Centavos | null {
   return centavosValidos(custo) ? custo : null;
 }
 
-/** A função com mais horas dita o prazo, em dias de 8 horas; sem horas, null. */
+/**
+ * A função com mais horas dita o prazo, em dias de 8 horas. Null sem horas ou com mão de
+ * obra por m²: o prazo dela é desconhecido, e a sugestão sairia menor que o real.
+ */
 export function sugerirDias(r: Resultado): number | null {
-  const horas = r.maoDeObra.filter((l) => l.unidade === 'h').map((l) => l.quantidade);
-  const maior = Math.max(0, ...horas);
+  if (r.maoDeObra.some((l) => l.unidade === 'm²')) return null;
+  const maior = Math.max(0, ...r.maoDeObra.map((l) => l.quantidade));
   return maior > 0 ? Math.ceil(maior / HORAS_POR_DIA) : null;
 }
 
-const ehDeslocamento = (x: Extra): boolean =>
-  x.catalogoId === CATALOGO_ID || x.deslocamento !== undefined;
-
 /**
- * Cria ou substitui o único extra de deslocamento, sem tocar nos outros. Faltando dado para
- * o custo, o preço fica pendente.
+ * Cria o extra de deslocamento ou substitui um só: o que já tem os dados do cálculo ou,
+ * sem nenhum, o primeiro do catálogo. Os demais ficam. Faltando dado para o custo, o preço
+ * fica pendente.
  */
 export function aplicarDeslocamento(
   o: Orcamento,
@@ -78,9 +79,11 @@ export function aplicarDeslocamento(
   hoje: string,
 ): Orcamento {
   const centavos = custoDiario(d);
-  const posicao = o.extras.findIndex(ehDeslocamento);
+  const anterior =
+    o.extras.find((x) => x.deslocamento !== undefined) ??
+    o.extras.find((x) => x.catalogoId === CATALOGO_ID);
   const extra: Extra = {
-    id: o.extras[posicao]?.id ?? crypto.randomUUID(),
+    id: anterior?.id ?? crypto.randomUUID(),
     catalogoId: CATALOGO_ID,
     descricao: 'Deslocamento',
     unidade: 'dia',
@@ -88,8 +91,8 @@ export function aplicarDeslocamento(
     preco: { centavos, origem: centavos === null ? null : { tipo: 'digitado', data: hoje } },
     deslocamento: { ...d },
   };
-  const outros = o.extras.filter((x) => !ehDeslocamento(x));
-  // Antes do primeiro extra de deslocamento não há outro: a posição continua valendo.
-  outros.splice(posicao < 0 ? outros.length : posicao, 0, extra);
-  return { ...o, extras: outros };
+  const extras = anterior
+    ? o.extras.map((x) => (x === anterior ? extra : x))
+    : [...o.extras, extra];
+  return { ...o, extras };
 }

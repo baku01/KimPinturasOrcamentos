@@ -84,9 +84,13 @@ describe('sugerirDias', () => {
     expect(sugerirDias(resultado([16, 'h']))).toBe(2);
   });
 
-  it('dá null sem horas (mão de obra por m² não conta)', () => {
+  it('dá null sem horas', () => {
     expect(sugerirDias(resultado())).toBeNull();
+  });
+
+  it('dá null com mão de obra por m², mesmo havendo horas', () => {
     expect(sugerirDias(resultado([120, 'm²']))).toBeNull();
+    expect(sugerirDias(resultado([17, 'h'], [120, 'm²']))).toBeNull();
   });
 });
 
@@ -124,6 +128,26 @@ describe('aplicarDeslocamento', () => {
     const o = aplicarDeslocamento(orcamento([sugerido]), dados(), 2, HOJE);
     expect(o.extras).toHaveLength(1);
     expect(o.extras[0]).toMatchObject({ id: sugerido.id, quantidade: 2 });
+  });
+
+  it('com dois do catálogo, substitui só o que tem os dados do cálculo', () => {
+    const pedagio: Extra = { ...outroExtra, catalogoId: 'deslocamento', descricao: 'Pedágio' };
+    const calculado = aplicarDeslocamento(orcamento(), dados(), 3, HOJE).extras[0]!;
+    const o = aplicarDeslocamento(orcamento([pedagio, calculado]), dados(), 4, HOJE);
+
+    expect(o.extras).toHaveLength(2);
+    expect(o.extras[0]).toEqual(pedagio);
+    expect(o.extras[1]).toMatchObject({ id: calculado.id, quantidade: 4 });
+  });
+
+  it('sem dados do cálculo em nenhum, substitui só o primeiro do catálogo', () => {
+    const primeiro = novoExtra('deslocamento', 'SP');
+    const pedagio: Extra = { ...outroExtra, catalogoId: 'deslocamento', descricao: 'Pedágio' };
+    const o = aplicarDeslocamento(orcamento([primeiro, pedagio]), dados(), 2, HOJE);
+
+    expect(o.extras).toHaveLength(2);
+    expect(o.extras[0]).toMatchObject({ id: primeiro.id, quantidade: 2 });
+    expect(o.extras[1]).toEqual(pedagio);
   });
 
   it('faltando dado, deixa o preço pendente', () => {
