@@ -1,8 +1,8 @@
-// Tudo fica no navegador: orçamentos e configurações no localStorage, rascunho no
-// sessionStorage. A chave de API fica à parte e nunca entra em orçamento,
+// Tudo fica no navegador: orçamentos, rascunhos e configurações no localStorage.
+// A chave de API fica à parte e nunca entra em orçamento,
 // configuração ou exportação.
 import { z } from 'zod';
-import type { Orcamento, Prestador, Provedor } from './tipos';
+import type { Orcamento, Prestador, Provedor, Centavos, Regiao } from './tipos';
 
 // Sem `Function` na validação: a CSP do site não permite.
 z.config({ jitless: true });
@@ -11,6 +11,8 @@ export interface Config {
   provedor: Provedor | null;
   modelos: Record<Provedor, string>;
   prestador: Prestador;
+  base: Regiao | null; // de onde o prestador sai para as obras
+  veiculo: { consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos } | null;
 }
 
 export class ErroArmazenamento extends Error {
@@ -22,7 +24,7 @@ export class ErroArmazenamento extends Error {
 
 const PREFIXO_ORCAMENTO = 'orc:v1:orcamento:';
 const CHAVE_CONFIG = 'orc:v1:config';
-const CHAVE_RASCUNHO = 'orc:v1:rascunho';
+const PREFIXO_RASCUNHO = 'orc:v1:rascunho:';
 const FORMATO_COPIA = 'orcamentos-de-pintura';
 const chaveDe = (provedor: Provedor) => `orc:v1:chave:${provedor}`;
 
@@ -63,6 +65,14 @@ const medidas = z.discriminatedUnion('tipo', [
 ]);
 const prestador = z.object({ nome: texto, documento: texto, contato: texto });
 
+const regiao = z.object({
+  cidade: texto,
+  uf: texto,
+  coords: z.object({ lat: numero, lon: numero }).nullable(),
+});
+// Campo em branco vale NaN, como nas demais medidas; quem usa confere antes de calcular.
+const veiculo = z.object({ consumoKmPorL: numero, precoLitro: numero, outrosPorDia: numero });
+
 const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
   versao: z.literal(1),
   id: texto.min(1),
@@ -70,13 +80,7 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
   atualizadoEm: texto,
   prestador,
   cliente: z.object({ nome: texto, contato: texto, enderecoObra: texto }),
-  regiao: z
-    .object({
-      cidade: texto,
-      uf: texto,
-      coords: z.object({ lat: numero, lon: numero }).nullable(),
-    })
-    .nullable(),
+  regiao: regiao.nullable(),
   ambientes: z.array(
     z.object({
       id: texto,
@@ -112,7 +116,17 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
     }),
   ),
   funcoes: z.array(z.object({ id: texto, nome: texto, precoHora: preco })),
-  extras: z.array(z.object({ id: texto, descricao: texto, quantidade: numero, preco })),
+  extras: z.array(
+    z.object({
+      id: texto,
+      descricao: texto,
+      quantidade: numero,
+      preco,
+      catalogoId: texto.optional(),
+      unidade: texto.optional(),
+      deslocamento: veiculo.extend({ kmIdaVolta: numero, kmEstimado: z.boolean() }).optional(),
+    }),
+  ),
   percentuais: z.object({ despesasPct: numero, impostoPct: numero, lucroPct: numero }),
   validadeDias: numero,
   condicoesPagamento: texto,
@@ -125,6 +139,9 @@ const esquemaConfig: z.ZodType<Config> = z.object({
   provedor: provedor.nullable(),
   modelos: z.object({ anthropic: texto, openai: texto }),
   prestador,
+  // Ausentes em configuração gravada antes: continuam válidas.
+  base: regiao.nullable().default(null),
+  veiculo: veiculo.nullable().default(null),
 });
 
 const esquemaCopia = z.object({
@@ -175,7 +192,7 @@ function interpretar<T>(bruto: string | null, esquema: z.ZodType<T>): T | null {
 // --- orçamentos -----------------------------------------------------------
 
 /** Item corrompido é contado e deixado onde está, nunca apagado. */
-function carregarTodos(): { orcamentos: Orcamento[]; ignorados: number } {
+function carregarTodos(prefixo: string): { orcamentos: Orcamento[]; ignorados: number } {
   const orcamentos: Orcamento[] = [];
   let ignorados = 0;
   let chaves: (string | null)[] = [];
@@ -185,7 +202,7 @@ function carregarTodos(): { orcamentos: Orcamento[]; ignorados: number } {
     // Armazenamento indisponível: lista vazia.
   }
   for (const chave of chaves) {
-    if (!chave?.startsWith(PREFIXO_ORCAMENTO)) continue;
+    if (!chave?.startsWith(prefixo)) continue;
     const orcamento = interpretar(ler('localStorage', chave), esquemaOrcamento);
     if (orcamento) orcamentos.push(orcamento);
     else ignorados++;
@@ -195,12 +212,12 @@ function carregarTodos(): { orcamentos: Orcamento[]; ignorados: number } {
 }
 
 export function listar(): Orcamento[] {
-  return carregarTodos().orcamentos;
+  return carregarTodos(PREFIXO_ORCAMENTO).orcamentos;
 }
 
 /** Quantos orçamentos salvos não puderam ser lidos (a tela deve avisar). */
 export function itensIgnorados(): number {
-  return carregarTodos().ignorados;
+  return carregarTodos(PREFIXO_ORCAMENTO).ignorados;
 }
 
 export function obter(id: string): Orcamento | null {
@@ -218,21 +235,30 @@ export function excluir(id: string): void {
   remover('localStorage', PREFIXO_ORCAMENTO + id);
 }
 
-export function lerRascunho(): Orcamento | null {
-  return interpretar(ler('sessionStorage', CHAVE_RASCUNHO), esquemaOrcamento);
+// --- rascunhos ------------------------------------------------------------
+// Um por orçamento, para sobreviver a aba fechada ou app encerrado no celular. Ficam à
+// parte dos salvos: não aparecem em listar() nem na cópia de segurança.
+
+export function listarRascunhos(): Orcamento[] {
+  return carregarTodos(PREFIXO_RASCUNHO).orcamentos;
 }
 
-/** O rascunho é só uma conveniência contra recarregamento: falha ao gravar não interrompe. */
-export function gravarRascunho(o: Orcamento | null): void {
-  if (!o) {
-    remover('sessionStorage', CHAVE_RASCUNHO);
-    return;
-  }
+export function lerRascunho(id: string): Orcamento | null {
+  return interpretar(ler('localStorage', PREFIXO_RASCUNHO + id), esquemaOrcamento);
+}
+
+/** Devolve false se não gravou (sem espaço ou bloqueado), para a tela avisar. */
+export function gravarRascunho(o: Orcamento): boolean {
   try {
-    gravar('sessionStorage', CHAVE_RASCUNHO, JSON.stringify(o));
+    gravar('localStorage', PREFIXO_RASCUNHO + o.id, JSON.stringify(o));
+    return true;
   } catch {
-    // Sem espaço ou bloqueado: o orçamento continua na memória.
+    return false;
   }
+}
+
+export function apagarRascunho(id: string): void {
+  remover('localStorage', PREFIXO_RASCUNHO + id);
 }
 
 // --- configuração ---------------------------------------------------------
@@ -243,6 +269,8 @@ export function lerConfig(): Config {
       provedor: null,
       modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
       prestador: { nome: '', documento: '', contato: '' },
+      base: null,
+      veiculo: null,
     }
   );
 }
@@ -278,8 +306,16 @@ export function chaveLembrada(p: Provedor): boolean {
 
 // --- cópia de segurança ---------------------------------------------------
 
+/**
+ * A configuração (base e veículo) não entra. Do extra de deslocamento saem também os km e os
+ * dados do veículo usados na conta; a linha com dias e custo continua.
+ */
 export function exportarDados(): string {
-  return JSON.stringify({ formato: FORMATO_COPIA, versao: 1, orcamentos: listar() }, null, 2);
+  const orcamentos = listar().map((o) => ({
+    ...o,
+    extras: o.extras.map((x) => ({ ...x, deslocamento: undefined })),
+  }));
+  return JSON.stringify({ formato: FORMATO_COPIA, versao: 1, orcamentos }, null, 2);
 }
 
 /**

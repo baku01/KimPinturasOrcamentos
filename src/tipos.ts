@@ -21,6 +21,18 @@ export interface Extra {
   descricao: string;
   quantidade: number;
   preco: Preco;
+  catalogoId?: string; // item de EXTRAS_SUGERIDOS, para atualizar a referência por UF
+  unidade?: string; // ex.: 'm² x mês'; sem ela, 'un'
+  deslocamento?: Deslocamento; // só no extra de deslocamento, para recalcular
+}
+
+/** Dados de um dia de ida e volta até a obra. */
+export interface Deslocamento {
+  kmIdaVolta: number;
+  kmEstimado: boolean;
+  consumoKmPorL: number;
+  precoLitro: Centavos;
+  outrosPorDia: Centavos;
 }
 
 export interface Percentuais {

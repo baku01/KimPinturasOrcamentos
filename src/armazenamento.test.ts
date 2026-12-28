@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   apagarChave,
+  apagarRascunho,
   chaveLembrada,
   ErroArmazenamento,
   excluir,
@@ -13,6 +14,7 @@ import {
   lerConfig,
   lerRascunho,
   listar,
+  listarRascunhos,
   obter,
   salvar,
   salvarConfig,
@@ -189,6 +191,21 @@ describe('orçamentos', () => {
     expect(lido?.insumos[0]?.embalagens[1]?.preco.centavos).toBeNull();
   });
 
+  it('preserva catalogoId e unidade do extra ao salvar, reabrir, exportar e importar', () => {
+    const o = exemplo();
+    o.extras = [{ ...o.extras[0]!, catalogoId: 'andaime-fachada-aluguel', unidade: 'm² x mês' }];
+    salvar(o);
+    expect(obter(o.id)?.extras).toEqual(o.extras);
+
+    gravarRascunho(o);
+    expect(lerRascunho(o.id)?.extras).toEqual(o.extras);
+
+    const copia = exportarDados();
+    excluir(o.id);
+    expect(importarDados(copia)).toEqual({ importados: 1, ignorados: 0 });
+    expect(obter(o.id)?.extras).toEqual(o.extras);
+  });
+
   it('avisa quando não há espaço', () => {
     local.cheio = true;
     expect(() => salvar(exemplo())).toThrow(ErroArmazenamento);
@@ -212,19 +229,63 @@ describe('orçamentos', () => {
     salvar(o);
     expect(obter(o.id)?.insumos[0]?.embalagens[0]?.preco.origem).toMatchObject({ url: null });
   });
+});
 
-  it('guarda o rascunho só na sessão', () => {
-    gravarRascunho(exemplo());
-    expect(lerRascunho()).toEqual(exemplo());
-    expect(local.length).toBe(0);
+describe('rascunhos', () => {
+  it('guarda um rascunho por orçamento, no aparelho, do mais recente para o mais antigo', () => {
+    gravarRascunho(exemplo('a', '2027-01-01'));
+    gravarRascunho(exemplo('b', '2027-02-01'));
 
-    gravarRascunho(null);
-    expect(lerRascunho()).toBeNull();
+    expect(lerRascunho('a')).toEqual(exemplo('a', '2027-01-01'));
+    expect(lerRascunho('b')).toEqual(exemplo('b', '2027-02-01'));
+    expect(listarRascunhos().map((o) => o.id)).toEqual(['b', 'a']);
+    expect(local.length).toBe(2);
+    expect(sessao.length).toBe(0);
   });
 
-  it('não interrompe o uso se o rascunho não puder ser gravado', () => {
-    sessao.cheio = true;
-    expect(() => gravarRascunho(exemplo())).not.toThrow();
+  it('gravar de novo substitui só o do mesmo id', () => {
+    gravarRascunho(exemplo('a'));
+    gravarRascunho(exemplo('b'));
+    gravarRascunho({ ...exemplo('a'), observacoes: 'alterado' });
+
+    expect(lerRascunho('a')?.observacoes).toBe('alterado');
+    expect(lerRascunho('b')).toEqual(exemplo('b'));
+  });
+
+  it('apagar um não toca no outro nem nos salvos', () => {
+    salvar(exemplo('a'));
+    gravarRascunho({ ...exemplo('a'), observacoes: 'em edição' });
+    gravarRascunho(exemplo('b'));
+
+    apagarRascunho('a');
+
+    expect(lerRascunho('a')).toBeNull();
+    expect(lerRascunho('b')).toEqual(exemplo('b'));
+    expect(obter('a')).toEqual(exemplo('a'));
+  });
+
+  it('rascunho não entra nos salvos nem na cópia de segurança', () => {
+    gravarRascunho(exemplo('so-rascunho'));
+
+    expect(listar()).toEqual([]);
+    expect(obter('so-rascunho')).toBeNull();
+    expect(exportarDados()).not.toContain('so-rascunho');
+  });
+
+  it('rascunho corrompido é ignorado, não apagado', () => {
+    gravarRascunho(exemplo('a'));
+    local.setItem('orc:v1:rascunho:quebrado', '{');
+
+    expect(listarRascunhos().map((o) => o.id)).toEqual(['a']);
+    expect(lerRascunho('quebrado')).toBeNull();
+    expect(local.getItem('orc:v1:rascunho:quebrado')).toBe('{');
+    expect(itensIgnorados()).toBe(0);
+  });
+
+  it('devolve false, sem lançar erro, quando não consegue gravar o rascunho', () => {
+    expect(gravarRascunho(exemplo())).toBe(true);
+    local.cheio = true;
+    expect(gravarRascunho(exemplo())).toBe(false);
   });
 });
 
@@ -236,6 +297,32 @@ describe('configuração', () => {
 
     config.provedor = 'openai';
     config.prestador.nome = 'Pintor Fictício';
+    salvarConfig(config);
+    expect(lerConfig()).toEqual(config);
+  });
+
+  it('configuração gravada antes de base e veículo continua válida', () => {
+    local.setItem(
+      'orc:v1:config',
+      JSON.stringify({
+        provedor: 'openai',
+        modelos: { anthropic: 'modelo-a', openai: 'modelo-b' },
+        prestador: { nome: 'Pintor Fictício', documento: '', contato: '' },
+      }),
+    );
+    const config = lerConfig();
+    expect(config.prestador.nome).toBe('Pintor Fictício');
+    expect(config.base).toBeNull();
+    expect(config.veiculo).toBeNull();
+  });
+
+  it('guarda a base e o veículo', () => {
+    const config = lerConfig();
+    expect(config.base).toBeNull();
+    expect(config.veiculo).toBeNull();
+
+    config.base = { cidade: 'Base Fictícia', uf: 'SP', coords: { lat: 1.5, lon: -2.5 } };
+    config.veiculo = { consumoKmPorL: 13, precoLitro: 689, outrosPorDia: 0 };
     salvarConfig(config);
     expect(lerConfig()).toEqual(config);
   });
@@ -280,6 +367,40 @@ describe('cópia de segurança', () => {
     local.itens.clear();
     expect(importarDados(copia)).toEqual({ importados: 1, ignorados: 0 });
     expect(obter('teste-1')).toEqual(exemplo());
+  });
+
+  it('deixa de fora a base, o veículo e os km, mas mantém a linha do deslocamento', () => {
+    salvarConfig({
+      ...lerConfig(),
+      base: { cidade: 'Base Fictícia', uf: 'SP', coords: null },
+      veiculo: { consumoKmPorL: 13, precoLitro: 689, outrosPorDia: 0 },
+    });
+    const linha = {
+      id: 'd',
+      catalogoId: 'deslocamento',
+      descricao: 'Deslocamento',
+      unidade: 'dia',
+      quantidade: 3,
+      preco: { centavos: 1961, origem: { tipo: 'digitado', data: '2027-01-01' } as const },
+    };
+    const deslocamento = {
+      kmIdaVolta: 37,
+      kmEstimado: true,
+      consumoKmPorL: 13,
+      precoLitro: 689,
+      outrosPorDia: 0,
+    };
+    const o = { ...exemplo(), extras: [{ ...linha, deslocamento }] };
+    salvar(o);
+    expect(obter(o.id)?.extras).toEqual(o.extras); // no aparelho, fica para recalcular
+
+    const copia = exportarDados();
+    for (const campo of ['Base Fictícia', 'kmIdaVolta', 'consumoKmPorL', 'precoLitro']) {
+      expect(copia).not.toContain(campo);
+    }
+    local.itens.clear();
+    importarDados(copia);
+    expect(obter(o.id)?.extras).toEqual([linha]);
   });
 
   it('não sobrescreve o que existe e ignora itens inválidos', () => {

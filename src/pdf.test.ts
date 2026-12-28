@@ -1,6 +1,7 @@
 // Dados FICTÍCIOS: nomes, preços e percentuais servem só para testar o documento.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calcular } from './calculo';
+import { aplicarDeslocamento } from './deslocamento';
 import { adicionarServico, aplicarRegiao, novoOrcamento } from './padroes';
 import { baixarArquivo, compartilhar, gerarPdf, montarDocumento, podeCompartilhar } from './pdf';
 import type { Orcamento } from './tipos';
@@ -171,6 +172,23 @@ describe('montarDocumento', () => {
     expect(t).not.toContain('R$ 0,00');
   });
 
+  it('mostra o deslocamento como dias × custo, sem os dados do veículo', () => {
+    const dados = {
+      kmIdaVolta: 37,
+      kmEstimado: true,
+      consumoKmPorL: 13,
+      precoLitro: 689,
+      outrosPorDia: 0,
+    };
+    // 37 ÷ 13 × R$ 6,89 = R$ 19,61 por dia; 3 dias = R$ 58,83.
+    const tres = documento(aplicarDeslocamento(orcamento(), dados, 3, '2000-01-02'));
+    expect(tres).toEqual(expect.arrayContaining(['Deslocamento', '3 dias × R$ 19,61', 'R$ 58,83']));
+    expect(tres.join('\n')).not.toMatch(/km|combust|6,89/i);
+
+    const um = documento(aplicarDeslocamento(orcamento(), dados, 1, '2000-01-02'));
+    expect(um).toContain('1 dia × R$ 19,61');
+  });
+
   it('usa página estreita para leitura no celular', () => {
     const d = montarDocumento(orcamento(), calcular(orcamento()), '2000-01-02');
     expect(d.pageSize).toBe('A5');
@@ -204,6 +222,22 @@ describe('gerarPdf', () => {
     expect(await arquivo.text()).toContain('Roboto');
     expect(rede).not.toHaveBeenCalled();
   }, 30_000);
+
+  it.each(['pdfmake/build/pdfmake', 'pdfmake/build/vfs_fonts'])(
+    'pede para recarregar quando %s não carrega',
+    async (modulo) => {
+      vi.doMock(modulo, () => {
+        throw new Error('pedaço não encontrado');
+      });
+      try {
+        await expect(gerarPdf(orcamento(), '2000-01-02')).rejects.toThrow(
+          'Recarregue o aplicativo',
+        );
+      } finally {
+        vi.doUnmock(modulo);
+      }
+    },
+  );
 });
 
 describe('entrega do arquivo', () => {

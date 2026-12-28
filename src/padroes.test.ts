@@ -3,6 +3,7 @@ import dados from '../docs/pesquisa/dados-referencia.json';
 import { calcular } from './calculo';
 import {
   CATALOGO,
+  EXTRAS_SUGERIDOS,
   NOMES_FUNCAO,
   NOMES_INSUMO,
   NOMES_SERVICO,
@@ -10,8 +11,10 @@ import {
   REFERENCIA,
   adicionarServico,
   aplicarRegiao,
+  novoExtra,
   novoOrcamento,
   removerServico,
+  superficiesDoServico,
 } from './padroes';
 import type { Ambiente, Orcamento, Preco, Regiao } from './tipos';
 
@@ -264,6 +267,152 @@ describe('aplicarRegiao', () => {
     const antes = JSON.stringify(o);
     aplicarRegiao(o, regiao('AC'));
     expect(JSON.stringify(o)).toBe(antes);
+  });
+});
+
+describe('superficiesDoServico', () => {
+  it('todo serviço do JSON está na tabela', () => {
+    for (const s of dados.servicos) {
+      expect(superficiesDoServico(s.id).superficies, s.id).not.toEqual([]);
+    }
+  });
+
+  it('separa teto, parede, externo e o que não é parede', () => {
+    expect(superficiesDoServico('pintura-teto')).toEqual({
+      superficies: ['teto'],
+      ambiente: 'interno',
+    });
+    expect(superficiesDoServico('pintura-parede-interna').superficies).toEqual(['paredes', 'area']);
+    for (const id of ['selador-interno', 'massa-corrida']) {
+      expect(superficiesDoServico(id).superficies).toEqual(['paredes', 'teto', 'area']);
+    }
+    for (const id of ['pintura-parede-externa', 'selador-externo', 'massa-acrilica', 'textura-externa']) {
+      expect(superficiesDoServico(id)).toEqual({ superficies: ['area'], ambiente: 'externo' });
+    }
+    for (const id of ['esmalte-madeira', 'fundo-metal', 'pintura-piso', 'impermeabilizante']) {
+      expect(superficiesDoServico(id)).toEqual({ superficies: ['area'], ambiente: 'qualquer' });
+    }
+    expect(superficiesDoServico('nao-existe').superficies).toEqual([]);
+  });
+
+  it('cada conjunto pronto tem uma superfície comum e não mistura interno com externo', () => {
+    for (const preset of PRESETS) {
+      const aplicacoes = preset.servicos.map(superficiesDoServico);
+      const comuns = (['paredes', 'teto', 'area'] as const).filter((s) =>
+        aplicacoes.every((a) => a.superficies.includes(s)),
+      );
+      expect(comuns, preset.id).not.toEqual([]);
+      expect(new Set(aplicacoes.map((a) => a.ambiente)).size, preset.id).toBe(1);
+    }
+  });
+});
+
+describe('extras sugeridos', () => {
+  it('são os quatro de andaime e o deslocamento, com unidade', () => {
+    expect(EXTRAS_SUGERIDOS.map((e) => e.unidade)).toEqual([
+      'm² x mês',
+      'm²',
+      'm de altura x mês',
+      'm de altura',
+      'dia',
+    ]);
+  });
+
+  it('nasce com o preço da UF e quantidade a informar', () => {
+    const precos = EXTRAS_SUGERIDOS.map((e) => novoExtra(e.id, 'SP').preco.centavos);
+    expect(precos).toEqual([2100, 2669, 2800, 3765, null]);
+    expect(novoExtra('andaime-fachada-aluguel', 'SP')).toMatchObject({
+      catalogoId: 'andaime-fachada-aluguel',
+      descricao: 'Aluguel de andaime de fachada',
+      unidade: 'm² x mês',
+      quantidade: 0,
+      preco: { origem: { tipo: 'referencia' } },
+    });
+    const o: Orcamento = { ...orcamento('SP'), extras: [novoExtra('deslocamento', 'SP')] };
+    expect(calcular(o).total).toBeNull();
+  });
+
+  it('sem UF fica sem preço; id desconhecido é erro', () => {
+    expect(novoExtra('andaime-torre-aluguel', null).preco).toEqual({ centavos: null, origem: null });
+    expect(() => novoExtra('nao-existe', 'SP')).toThrow();
+  });
+
+  it('aplicarRegiao atualiza pendente e referência, e preserva o resto', () => {
+    const doUsuario = PRECOS_DO_USUARIO.map((preco) => ({
+      ...novoExtra('andaime-fachada-aluguel', null),
+      preco,
+    }));
+    const livre = {
+      id: 'livre',
+      descricao: 'Item livre fictício',
+      quantidade: 1,
+      preco: { centavos: null, origem: null },
+    };
+    const o: Orcamento = {
+      ...orcamento(),
+      extras: [
+        novoExtra('andaime-fachada-aluguel', null),
+        novoExtra('andaime-fachada-montagem', 'SP'),
+        ...doUsuario,
+        livre,
+      ],
+    };
+    const depois = aplicarRegiao(o, regiao('AC'));
+
+    expect(depois.extras.map((e) => e.preco.centavos)).toEqual([3075, 2156, 111, 222, 333, null]);
+    expect(depois.extras.slice(2)).toEqual(o.extras.slice(2));
+  });
+});
+
+// Confere o total do aplicativo, não só os dados: para uma área grande, o custo direto de
+// calcular() tem de ser o custo publicado × área, a menos de duas folgas conhecidas:
+//  1. o SINAPI trunca cada item em centavos por m² (menos de 1 centavo por item por m²);
+//  2. o aplicativo compra unidades inteiras (menos de 1 unidade a mais por material) e
+//     arredonda as horas a 0,01 (até meia centésima de hora por função).
+describe('custo direto de calcular() contra o custo publicado', () => {
+  const AREA = 100_000.37;
+
+  it.each(['SP', 'AC', 'RS'])('%s: 18 composições', (uf) => {
+    for (const referencia of dados.custo_composicao_referencia) {
+      const composicao = dados.servicos.find((s) => s.sinapi_codigo === referencia.sinapi_codigo);
+      const publicado = Object.entries(referencia.custo_por_uf).find(([sigla]) => sigla === uf)?.[1];
+      const grande: Ambiente = { ...pano, medidas: { tipo: 'area', areaM2: AREA } };
+      const o = adicionarServico(
+        { ...orcamento(uf), ambientes: [grande] },
+        composicao?.id ?? '',
+        'pano',
+        'area',
+      );
+      const servico = o.servicos[0];
+      const r = calcular(o);
+      expect(r.total, servico?.nome).not.toBeNull();
+      if (!servico || !publicado) throw new Error(`Composição sem referência em ${uf}`);
+
+      // Custo exato por m², em centavos, sem truncar item a item.
+      let porM2 = 0;
+      let folgaCompra = 0;
+      for (const consumo of servico.consumos) {
+        const centavos = precoDoInsumo(o, consumo.insumoId)?.centavos ?? Number.NaN;
+        porM2 += consumo.porDemaoM2 * servico.demaosPadrao * centavos;
+        folgaCompra += centavos;
+      }
+      let folgaHoras = 0;
+      for (const hora of servico.horas) {
+        const centavos =
+          o.funcoes.find((f) => f.id === hora.funcaoId)?.precoHora.centavos ?? Number.NaN;
+        porM2 += hora.horasPorM2 * centavos;
+        folgaHoras += 0.005 * centavos + 0.5;
+      }
+      const itens = servico.consumos.length + servico.horas.length;
+      const exato = porM2 * AREA;
+      // 1 centavo cobre o arredondamento da quantidade a 4 casas e o ponto flutuante do teste.
+      expect(r.custoDireto, servico.nome).toBeGreaterThanOrEqual(exato - folgaHoras - 1);
+      expect(r.custoDireto, servico.nome).toBeLessThanOrEqual(exato + folgaCompra + folgaHoras + 1);
+
+      const fonte = Math.round(publicado.custo * 100) * AREA;
+      expect(exato, servico.nome).toBeGreaterThanOrEqual(fonte - 1);
+      expect(exato, servico.nome).toBeLessThan(fonte + itens * AREA);
+    }
   });
 });
 

@@ -25,7 +25,7 @@ const MAX_BUSCA_EMBALAGENS = 2_000_000;
 // Dinheiro e quantidades não passam por ponto flutuante: 671,30 × 5% é 33,565 de
 // verdade e arredonda (meio para cima) para 33,57.
 
-interface Fracao {
+export interface Fracao {
   n: bigint;
   d: bigint;
 }
@@ -33,7 +33,7 @@ interface Fracao {
 const ZERO: Fracao = { n: 0n, d: 1n };
 
 /** Converte um número finito e não negativo pelo seu texto decimal. */
-function fracao(x: number): Fracao {
+export function fracao(x: number): Fracao {
   const [mantissa = '0', expoente = '0'] = String(x).split('e');
   const [inteiro = '0', decimais = ''] = mantissa.split('.');
   const casas = decimais.length - Number(expoente);
@@ -48,13 +48,13 @@ function reduzir(n: bigint, d: bigint): Fracao {
   return { n: n / a, d: d / a };
 }
 
-const vezes = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.n, a.d * b.d);
-const dividir = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.d, a.d * b.n);
-const somar = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.d + b.n * a.d, a.d * b.d);
+export const vezes = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.n, a.d * b.d);
+export const dividir = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.d, a.d * b.n);
+export const somar = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.d + b.n * a.d, a.d * b.d);
 const subtrair = (a: Fracao, b: Fracao): Fracao => reduzir(a.n * b.d - b.n * a.d, a.d * b.d);
 
 /** Arredonda meio para cima uma fração não negativa. */
-const inteiroMaisProximo = (f: Fracao): number => Number((2n * f.n + f.d) / (2n * f.d));
+export const inteiroMaisProximo = (f: Fracao): number => Number((2n * f.n + f.d) / (2n * f.d));
 
 const arredondar = (f: Fracao, casas: number): number =>
   inteiroMaisProximo(vezes(f, { n: 10n ** BigInt(casas), d: 1n })) / 10 ** casas;
@@ -266,6 +266,12 @@ function linhaMaterial(insumo: Insumo, consumo: number, pender: Pender): LinhaMa
 
 // --- Cálculo --------------------------------------------------------------------------
 
+const PREFIXO_SUPERFICIE: Record<Superficie, string> = {
+  paredes: 'paredes de ',
+  teto: 'teto de ',
+  area: '',
+};
+
 function linhaSimples(
   id: string,
   descricao: string,
@@ -309,7 +315,9 @@ export function calcular(e: EntradaCalculo): Resultado {
 
   for (const servico of e.servicos) {
     const ambiente = e.ambientes.find((a) => a.id === servico.ambienteId);
-    const descricao = ambiente ? `${servico.nome} em ${ambiente.nome}` : servico.nome;
+    // A superfície evita linhas idênticas para paredes e teto do mesmo cômodo.
+    const local = ambiente && `${PREFIXO_SUPERFICIE[servico.superficie]}${ambiente.nome}`;
+    const descricao = local ? `${servico.nome} - ${local}` : servico.nome;
     const area = ambiente ? areaLiquida(ambiente, servico.superficie) : null;
     if (area === null) {
       pender(servico.id, `${descricao}: confira as medidas e os vãos`, 'dado');
@@ -379,18 +387,29 @@ export function calcular(e: EntradaCalculo): Resultado {
   maoDeObra.push(...porM2);
 
   const extras: Linha[] = e.extras.map((x) => {
-    if (!positivo(x.quantidade, MAX_QUANTIDADE)) {
-      pender(x.id, `${x.descricao}: confira a quantidade`, 'dado');
+    const unidade = x.unidade?.trim() || 'un';
+    const semDescricao = x.descricao.trim() === '';
+    const nome = semDescricao ? 'Item extra' : x.descricao;
+    const quantidadeValida = positivo(x.quantidade, MAX_QUANTIDADE);
+    const problemas = [
+      ...(semDescricao ? ['a descrição'] : []),
+      ...(quantidadeValida ? [] : ['a quantidade']),
+    ];
+    if (problemas.length > 0) {
+      pender(x.id, `${nome}: informe ${problemas.join(' e ')}`, 'dado');
+    }
+    if (!quantidadeValida) {
       return {
         id: x.id,
         descricao: x.descricao,
         quantidade: x.quantidade,
-        unidade: 'un',
+        unidade,
         precoUnitario: precoUsavel(x.preco)?.centavos ?? null,
         subtotal: null,
       };
     }
-    return linhaSimples(x.id, x.descricao, x.quantidade, 'un', x.preco, pender);
+    const linha = linhaSimples(x.id, nome, x.quantidade, unidade, x.preco, pender);
+    return { ...linha, descricao: x.descricao };
   });
 
   const subtotalMateriais = somaConhecida(materiais);

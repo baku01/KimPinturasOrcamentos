@@ -136,10 +136,11 @@ function linhaMaterial(m: LinhaMaterial): { descricao: Content[]; valor: string 
 }
 
 function linhaSimples(l: Linha, origem: Origem | null): { descricao: Content[]; valor: string } {
+  const unidade = l.unidade === 'dia' && l.quantidade !== 1 ? 'dias' : l.unidade;
   return {
     descricao: [
       { text: l.descricao, bold: true },
-      `${numero.format(l.quantidade)} ${l.unidade} × ${reais(l.precoUnitario)}`,
+      `${numero.format(l.quantidade)} ${unidade} × ${reais(l.precoUnitario)}`,
       textoOrigem(origem),
     ],
     valor: reais(l.subtotal),
@@ -302,16 +303,28 @@ function nomeDoArquivo(o: Orcamento, hoje: string): string {
   return `${['orcamento', cliente, hoje].filter(Boolean).join('-')}.pdf`;
 }
 
+/** Carregados sob demanda; as fontes vão dentro do pacote, então funciona sem internet. */
+async function carregarGerador() {
+  try {
+    return await Promise.all([
+      import('pdfmake/build/pdfmake'),
+      import('pdfmake/build/vfs_fonts'),
+    ]);
+  } catch (erro) {
+    // Versão antiga aberta depois de uma atualização, ou pacote ainda não guardado.
+    throw new Error(
+      'Não foi possível carregar o gerador de PDF. Recarregue o aplicativo e tente de novo.',
+      { cause: erro },
+    );
+  }
+}
+
 export async function gerarPdf(o: Orcamento, hoje: string): Promise<File> {
   const r = calcular(o);
   if (r.total === null) {
     throw new Error('Há itens pendentes. Preencha o que falta antes de gerar o PDF.');
   }
-  // Carregados sob demanda; as fontes vão dentro do pacote, então funciona sem internet.
-  const [biblioteca, fontes] = await Promise.all([
-    import('pdfmake/build/pdfmake'),
-    import('pdfmake/build/vfs_fonts'),
-  ]);
+  const [biblioteca, fontes] = await carregarGerador();
   const pdfMake = padrao(biblioteca);
   pdfMake.addVirtualFileSystem(padrao(fontes) as unknown as TVirtualFileSystem);
   const blob = await pdfMake.createPdf(montarDocumento(o, r, hoje)).getBlob();

@@ -361,6 +361,47 @@ describe('determinismo', () => {
   });
 });
 
+describe('descrições e unidades', () => {
+  it('a linha por m² e a pendência dizem a superfície', () => {
+    const porM2: Servico['maoDeObra'] = { modo: 'm2', preco: preco(100) };
+    const e = entrada({
+      ambientes: [comodo()],
+      servicos: [
+        servico({ id: 'p', ambienteId: 'sala', superficie: 'paredes', maoDeObra: porM2 }),
+        servico({ id: 't', ambienteId: 'sala', superficie: 'teto', maoDeObra: porM2 }),
+      ],
+      insumos: [insumo('tinta', 0, [lata(1, 100)])],
+    });
+
+    expect(calcular(e).maoDeObra.map((l) => l.descricao)).toEqual([
+      'Pintura fictícia - paredes de Sala fictícia (mão de obra por m²)',
+      'Pintura fictícia - teto de Sala fictícia (mão de obra por m²)',
+    ]);
+    e.servicos.forEach((s) => (s.demaos = 0));
+    expect(calcular(e).pendencias.map((p) => p.descricao)).toEqual([
+      'Pintura fictícia - paredes de Sala fictícia: confira o número de demãos',
+      'Pintura fictícia - teto de Sala fictícia: confira o número de demãos',
+    ]);
+  });
+
+  it('o extra usa a sua unidade; sem ela, "un"', () => {
+    const r = calcular(
+      entrada({ extras: [{ ...extra('a', 2, 100), unidade: 'm² x mês' }, extra('b', 1, 100)] }),
+    );
+    expect(r.extras.map((l) => l.unidade)).toEqual(['m² x mês', 'un']);
+  });
+
+  it.each(['', '   '])('extra com descrição vazia ("%s") fica pendente', (descricao) => {
+    const r = calcular(entrada({ extras: [{ ...extra('x', 1, 100), descricao }] }));
+
+    expect(r.total).toBeNull();
+    expect(r.parcial).toBe(100);
+    expect(r.pendencias).toEqual([
+      { itemId: 'x', descricao: 'Item extra: informe a descrição', motivo: 'dado' },
+    ]);
+  });
+});
+
 describe('entradas inválidas', () => {
   const base = (): EntradaCalculo => ({
     ...exemplo3(),

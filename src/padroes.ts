@@ -1,6 +1,7 @@
 import dados from '../docs/pesquisa/dados-referencia.json';
 import type {
   Ambiente,
+  Extra,
   Funcao,
   Insumo,
   Orcamento,
@@ -158,6 +159,94 @@ export function novoOrcamento(hoje: string, prestador?: Prestador): Orcamento {
   };
 }
 
+// --- Onde cada serviço se aplica --------------------------------------------------------
+
+interface Aplicacao {
+  superficies: Superficie[];
+  ambiente: 'interno' | 'externo' | 'qualquer';
+}
+
+// 'area' nos internos de parede: também se mede a parede direto pela área.
+const APLICACOES: Record<string, Aplicacao> = {
+  'pintura-parede-interna': { superficies: ['paredes', 'area'], ambiente: 'interno' },
+  'pintura-teto': { superficies: ['teto'], ambiente: 'interno' },
+  'pintura-parede-externa': { superficies: ['area'], ambiente: 'externo' },
+  'selador-interno': { superficies: ['paredes', 'teto', 'area'], ambiente: 'interno' },
+  'selador-externo': { superficies: ['area'], ambiente: 'externo' },
+  'massa-corrida': { superficies: ['paredes', 'teto', 'area'], ambiente: 'interno' },
+  'massa-acrilica': { superficies: ['area'], ambiente: 'externo' },
+  'textura-interna': { superficies: ['paredes', 'area'], ambiente: 'interno' },
+  'textura-externa': { superficies: ['area'], ambiente: 'externo' },
+  'esmalte-madeira': { superficies: ['area'], ambiente: 'qualquer' },
+  'lixamento-madeira': { superficies: ['area'], ambiente: 'qualquer' },
+  'fundo-madeira': { superficies: ['area'], ambiente: 'qualquer' },
+  'esmalte-metal': { superficies: ['area'], ambiente: 'qualquer' },
+  'lixamento-metal': { superficies: ['area'], ambiente: 'qualquer' },
+  'fundo-metal': { superficies: ['area'], ambiente: 'qualquer' },
+  'verniz-madeira': { superficies: ['area'], ambiente: 'qualquer' },
+  'pintura-piso': { superficies: ['area'], ambiente: 'qualquer' },
+  impermeabilizante: { superficies: ['area'], ambiente: 'qualquer' },
+};
+
+/** Serviço desconhecido não se aplica a nenhuma superfície. */
+export function superficiesDoServico(catalogoId: string): Aplicacao {
+  const aplicacao = Object.keys(APLICACOES).includes(catalogoId)
+    ? APLICACOES[catalogoId]
+    : undefined;
+  return aplicacao
+    ? { superficies: [...aplicacao.superficies], ambiente: aplicacao.ambiente }
+    : { superficies: [], ambiente: 'qualquer' };
+}
+
+// --- Extras sugeridos -------------------------------------------------------------------
+
+export const EXTRAS_SUGERIDOS: { id: string; nome: string; unidade: string }[] = [
+  { id: 'andaime-fachada-aluguel', nome: 'Aluguel de andaime de fachada', unidade: 'm² x mês' },
+  { id: 'andaime-fachada-montagem', nome: 'Montagem e desmontagem de andaime de fachada', unidade: 'm²' },
+  { id: 'andaime-torre-aluguel', nome: 'Aluguel de andaime de torre', unidade: 'm de altura x mês' },
+  { id: 'andaime-torre-montagem', nome: 'Montagem e desmontagem de andaime de torre', unidade: 'm de altura' },
+  { id: 'deslocamento', nome: 'Deslocamento', unidade: 'dia' },
+];
+
+// Aluguel é insumo do SINAPI; montagem é composição. Deslocamento não tem referência.
+const ALUGUEIS: Record<string, number> = {
+  'andaime-fachada-aluguel': 20193,
+  'andaime-torre-aluguel': 10527,
+};
+const MONTAGENS: Record<string, number> = {
+  'andaime-fachada-montagem': 97063,
+  'andaime-torre-montagem': 97064,
+};
+
+const temReferencia = (extraId: string): boolean =>
+  Object.keys(ALUGUEIS).includes(extraId) || Object.keys(MONTAGENS).includes(extraId);
+
+function precoDoExtra(extraId: string, uf: string | null): Preco {
+  if (uf === null || !temReferencia(extraId)) return semPreco();
+  const codigo = ALUGUEIS[extraId] ?? MONTAGENS[extraId];
+  const item = dados.extras.find((e) => e.sinapi_codigo === codigo);
+  if (!item) return semPreco();
+  const reais =
+    'preco_unitario_brl' in item
+      ? daUf<number | null>(item.preco_unitario_brl, uf)
+      : daUf<{ custo: number | null }>(item.custo_por_uf, uf)?.custo;
+  return precoDeReferencia(reais, uf);
+}
+
+/** A quantidade nasce 0 (pendente): não há como adivinhar área de andaime ou dias. */
+export function novoExtra(extraId: string, uf: string | null): Extra {
+  const sugerido = EXTRAS_SUGERIDOS.find((e) => e.id === extraId);
+  if (!sugerido) throw new Error(`Extra desconhecido: ${extraId}`);
+  return {
+    id: crypto.randomUUID(),
+    catalogoId: sugerido.id,
+    descricao: sugerido.nome,
+    unidade: sugerido.unidade,
+    quantidade: 0,
+    preco: precoDoExtra(sugerido.id, uf),
+  };
+}
+
 // Cômodo tem paredes e teto; os demais ambientes têm só a área informada.
 const aceita = (ambiente: Ambiente, superficie: Superficie): boolean =>
   ambiente.medidas.tipo === 'comodo' ? superficie !== 'area' : superficie === 'area';
@@ -256,6 +345,13 @@ export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento {
         }),
       };
     }),
+    extras: o.extras.map((extra) =>
+      extra.catalogoId !== undefined &&
+      temReferencia(extra.catalogoId) &&
+      substituivel(extra.preco)
+        ? { ...extra, preco: precoDoExtra(extra.catalogoId, r.uf) }
+        : extra,
+    ),
     funcoes: o.funcoes.map((funcao) => {
       const conhecida = dados.mao_de_obra.some((m) => idSinapi(m.sinapi_codigo) === funcao.id);
       return conhecida && substituivel(funcao.precoHora)
