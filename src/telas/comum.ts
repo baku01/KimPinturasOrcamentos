@@ -263,7 +263,7 @@ export function revelarCampo(): void {
  * `ref` da barra fixa: grava a altura real dela (já com a área segura) em `--barra`, que o CSS
  * usa como folga. Se ela crescer depois do foco, o campo é revelado de novo.
  */
-export function medirBarra(barra: HTMLElement): () => void {
+export function medirBarra(barra: HTMLDivElement): () => void {
   const raiz = document.documentElement;
   const observador = new ResizeObserver(() => {
     raiz.style.setProperty('--barra', `${barra.offsetHeight}px`);
