@@ -24,16 +24,21 @@ const LARGURAS = [390, 1280];
 
 const arquivo = (info: TestInfo, nome: string) => join(info.project.outputDir, 'telas', nome);
 
-async function fotografar(page: Page, info: TestInfo, nome: string): Promise<void> {
+/** Claro e escuro, na largura atual. `inteira`: a página toda, e não só o que se vê. */
+async function fotografar(
+  page: Page,
+  info: TestInfo,
+  nome: string,
+  { inteira = false } = {},
+): Promise<void> {
+  const largura = String(page.viewportSize()?.width);
   for (const [tema, colorScheme] of TEMAS) {
     await page.emulateMedia({ colorScheme });
-    for (const width of LARGURAS) {
-      await page.setViewportSize({ width, height: 844 });
-      await page.screenshot({
-        path: arquivo(info, `${nome}-${tema}-${String(width)}.png`),
-        fullPage: true,
-      });
-    }
+    await page.screenshot({
+      path: arquivo(info, `${nome}-${tema}-${largura}.png`),
+      fullPage: inteira,
+      animations: 'disabled',
+    });
   }
 }
 
@@ -68,46 +73,63 @@ const ROTEIRO: Roteiro = [
   ...BASE,
 ];
 
-test('fotos das telas e os PDFs', async ({ page }, info) => {
-  test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
-  test.setTimeout(240_000);
+// Uma conversa por largura: redimensionar no meio desfaz a rolagem que o app deixou.
+for (const width of LARGURAS) {
+  test(`fotos das telas em ${String(width)}px`, async ({ page }, info) => {
+    test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
+    test.setTimeout(240_000);
 
-  await page.goto('./');
-  await expect(titulo(page, 'Que pintura vamos orçar?')).toBeVisible();
-  await fotografar(page, info, '01-inicio');
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('./');
+    await expect(titulo(page, 'Que pintura vamos orçar?')).toBeVisible();
+    await fotografar(page, info, '01-inicio');
 
-  const tipos = new Set<string>();
-  await conversar(page, ROTEIRO, {
-    antes: async (id) => {
-      const [tipo = id] = id.split(':');
-      if (tipos.has(tipo)) return;
-      tipos.add(tipo);
-      await fotografar(page, info, `02-pergunta-${String(tipos.size).padStart(2, '0')}-${tipo}`);
-    },
+    const tipos = new Set<string>();
+    let primeira = true;
+    await conversar(page, ROTEIRO, {
+      antes: async (id, turno) => {
+        const [tipo = id] = id.split(':');
+        const novo = !tipos.has(tipo);
+        if (novo) {
+          tipos.add(tipo);
+          // O foco é o que rola até a pergunta nova; a primeira já está no alto.
+          if (!primeira) await expect(turno.locator('h2')).toBeFocused();
+          const ordem = String(tipos.size).padStart(2, '0');
+          await fotografar(page, info, `02-pergunta-${ordem}-${tipo}`);
+        }
+        primeira = false;
+      },
+    });
+    await expect(resultado(page)).toBeVisible();
+    await fotografar(page, info, '03-resultado', { inteira: true });
+
+    // Os PDFs não mudam com a largura: saem uma vez só.
+    const comPdf = width === LARGURAS[0];
+    if (comPdf) {
+      await baixarPdf(page, arquivo(info, 'proposta.pdf'));
+      await baixarPdf(page, arquivo(info, 'proposta-detalhada.pdf'), { detalhado: true });
+    }
+
+    const lista = page
+      .locator('details')
+      .filter({ has: page.locator('summary', { hasText: 'Lista de compras' }) });
+    await lista.evaluate((e) => ((e as HTMLDetailsElement).open = true));
+    await fotografar(page, info, '04-lista-de-compras', { inteira: true });
+    if (comPdf) {
+      await botao(lista, 'Gerar PDF da lista').click();
+      await expect(lista.getByText('Lista pronta.')).toBeVisible();
+      const espera = page.waitForEvent('download');
+      await botao(lista, 'Baixar lista').click();
+      await (await espera).saveAs(arquivo(info, 'lista-de-compras.pdf'));
+    }
+
+    await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+    await expect(secao(page, 'Cliente e região')).toBeVisible();
+    await fotografar(page, info, '05-edicao-avancada', { inteira: true });
+
+    await page.goto('./#/config');
+    await expect(titulo(page, 'Configurações')).toBeVisible();
+    await secao(page, 'Quanto custa o seu dia').getByText('Mais ajustes').click();
+    await fotografar(page, info, '06-configuracoes-do-dia', { inteira: true });
   });
-  await expect(resultado(page)).toBeVisible();
-  await fotografar(page, info, '03-resultado');
-
-  await baixarPdf(page, arquivo(info, 'proposta.pdf'));
-  await baixarPdf(page, arquivo(info, 'proposta-detalhada.pdf'), { detalhado: true });
-
-  const lista = page
-    .locator('details')
-    .filter({ has: page.locator('summary', { hasText: 'Lista de compras' }) });
-  await lista.evaluate((e) => ((e as HTMLDetailsElement).open = true));
-  await fotografar(page, info, '04-lista-de-compras');
-  await botao(lista, 'Gerar PDF da lista').click();
-  await expect(lista.getByText('Lista pronta.')).toBeVisible();
-  const espera = page.waitForEvent('download');
-  await botao(lista, 'Baixar lista').click();
-  await (await espera).saveAs(arquivo(info, 'lista-de-compras.pdf'));
-
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-  await expect(secao(page, 'Cliente e região')).toBeVisible();
-  await fotografar(page, info, '05-edicao-avancada');
-
-  await page.goto('./#/config');
-  await expect(titulo(page, 'Configurações')).toBeVisible();
-  await secao(page, 'Quanto custa o seu dia').getByText('Mais ajustes').click();
-  await fotografar(page, info, '06-configuracoes-do-dia');
-});
+}

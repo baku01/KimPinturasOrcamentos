@@ -60,9 +60,15 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await expect(page.getByRole('heading', { name: 'Antes da proposta' })).toHaveCount(0);
   await expect(page.getByText('Orçamento preliminar')).toBeVisible();
 
+  // Sem nome guardado, a proposta pede quem assina.
+  await campo(page, 'Seu nome ou empresa').fill('Pintor de Teste');
+  await campo(page, 'Seu telefone').fill('(11) 90000-0000');
+
   const pdf = await baixarPdf(page, artefato(info, 'proposta-da-conversa.pdf'));
   const texto = textoDoPdf(pdf.bytes);
   for (const trecho of [
+    'PintordeTeste',
+    '(11)90000-0000',
     'R$290,17',
     'Pinturadecasa',
     'Orçamentopreliminar',
@@ -95,6 +101,12 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   const segunda = await conversar(page, BASE);
   expect(segunda.filter((pergunta) => PERFIL.test(pergunta))).toEqual([]);
   await expect(total(page)).toHaveText('R$ 290,17');
+
+  // O nome ficou guardado: não se pede de novo, e está em Configurações.
+  await expect(campo(page, 'Seu nome ou empresa')).toHaveCount(0);
+  await menu(page, 'Configurações');
+  await expect(campo(page, 'Seu nome ou empresa')).toHaveValue('Pintor de Teste');
+  await expect(campo(page, 'Seu contato')).toHaveValue('(11) 90000-0000');
 });
 
 // Cômodo medido: 35 m² de parede. Com 2 demãos, 457,91; com 3, 580,35; com o teto, 748,08.
@@ -122,7 +134,7 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
   expect(aoIncluir.some((pergunta) => /o teto/i.test(pergunta))).toBe(true);
   await expect(sobreOTeto).toHaveCount(1);
   await expect(total(page)).toHaveText('R$ 748,08');
-  await expect(page.getByText('paredes: 3 demão(s) · teto: 2 demão(s)')).toBeVisible();
+  await expect(page.getByText('paredes: 3 demãos · teto: 2 demãos')).toBeVisible();
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
   await expect(servicos).toHaveCount(4);
   await expect(campo(servico(page, PINTURA, 'paredes'), 'Demãos')).toHaveValue('3');
@@ -133,7 +145,7 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
   await conversar(page, comTetos);
   await expect(sobreOTeto).toHaveCount(0);
   await expect(total(page)).toHaveText('R$ 580,35');
-  await expect(page.getByText('paredes: 3 demão(s)', { exact: true })).toBeVisible();
+  await expect(page.getByText('paredes: 3 demãos', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
   await expect(servicos).toHaveCount(3);
 });
@@ -191,9 +203,11 @@ test('descascando corrige só a parte; umidade espera o conserto', async ({ page
 
   const descascando = await baixarPdf(page, artefato(info, 'proposta-descascando.pdf'));
   const texto = textoDoPdf(descascando.bytes);
-  for (const trecho of ['Raspagemdatintasolta', 'Fundopreparador', 'Massaelixamento']) {
-    expect(texto).toContain(`${trecho}nospontoscomdefeito(cercade25%daparede)`);
-  }
+  // Os preparos da mesma parte com defeito saem numa linha só.
+  expect(texto).toContain(
+    'Preparonospontoscomdefeito(cercade25%daparede):' +
+      'raspagemdatintasolta,fundopreparador,massaelixamento',
+  );
   expect(texto).toContain('Pinturacomtintaacrílicanasparedes,2demãos');
 
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
@@ -214,7 +228,7 @@ test('descascando corrige só a parte; umidade espera o conserto', async ({ page
     ...MEDIDO,
     ...BASE,
   ]);
-  await expect(total(page)).toHaveText('—');
+  await expect(total(page)).toHaveCount(0);
   await expect(page.getByText('Ainda não há serviço para somar.')).toBeVisible();
   const alerta = page.getByRole('button', { name: /^Responder: Quarto: há umidade/ });
   await alerta.click();

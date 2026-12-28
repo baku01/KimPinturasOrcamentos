@@ -29,9 +29,10 @@ import {
 import { textoDoPdf } from './pdf';
 
 // 8 L de tinta a 31,96, 14 m² de lona a 2,21 e 1 rolo de fita a 15,80: 302,42 de material.
+// Latas de 18, 3,6 e 0,9 L: para 8 L, 3,6 + 3,6 + 0,9 = 8,1 L é o que menos sobra.
 const ITENS = [
-  'Tinta acrílica premium branca fosca: cerca de 8 L',
-  'Lona plástica preta 150 micra (por m²): cerca de 14 m²',
+  'Tinta acrílica premium branca fosca: 2 galões de 3,6 L e 1 lata de 0,9 L (precisa de 8 L)',
+  'Lona plástica preta 150 micra: cerca de 14 m²',
   'Fita crepe de 25 mm, rolo de 50 m: 1 rolo',
 ];
 const FERRAMENTAS = [
@@ -191,7 +192,7 @@ test('valor final livre: os avisos acompanham e apagar volta ao sugerido', async
   await expect(medida(page, 'Sua diária nesse valor')).toHaveText('R$ 200,00');
   // 600,00 − 374,00 de custos − 14,96 de despesas − 37,40 de reserva = 173,64, ou 28,94%.
   await expect(medida(page, 'Lucro')).toContainText('R$ 173,64');
-  await expect(tela).toContainText(/28,9(4)?\s?%/);
+  await expect(medida(page, 'Margem')).toHaveText('28,94%');
 
   await botao(tela, 'Usar o recomendado').click();
   await expect(final).toHaveValue('');
