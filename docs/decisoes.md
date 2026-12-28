@@ -42,6 +42,15 @@ O resto daqueles documentos continua valendo.
 16. **Item inválido da IA** é descartado sozinho e contado nos avisos; o resto da resposta,
     já cobrada, é aproveitado.
 17. **Extras:** `Extra` tem `catalogoId?` e `unidade?`, opcionais.
+18. **Deslocamento (R13):** km de ida e volta = distância em linha reta × 1,3 × 2,
+    arredondado ao km. O 1,3 é aproximação sem fonte: mostrar "estimativa, confira a rota",
+    com campo editável e link para abrir a rota no mapa. Sem coordenadas dos dois lados, ou
+    com distância zero, a pessoa digita os km. Sem serviço de rotas, para não criar destino
+    de rede novo. Custo diário = km ÷ consumo × preço do litro + outros gastos do dia,
+    arredondado ao centavo. Dias sugeridos = maior quantidade de horas entre as funções ÷ 8,
+    para cima; sem horas, a pessoa digita. É um único extra, unidade "dia", que não muda
+    sozinho quando as configurações mudam: a tela oferece recalcular. Avisar que a hora da
+    tabela SINAPI já inclui um valor básico de transporte do trabalhador.
 
 ## Tipos (`src/tipos.ts`)
 
@@ -143,6 +152,21 @@ export function gravarRascunho(o: Orcamento): boolean;                       // 
 export function apagarRascunho(id: string): void;
 
 // regiao.ts, lojas.ts: seção 4.3 da arquitetura
+
+// tipos.ts: Extra ganha `deslocamento?: Deslocamento`
+export interface Deslocamento {
+  kmIdaVolta: number; kmEstimado: boolean;
+  consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos;
+}
+// armazenamento.ts: Config ganha os dois campos, nulos por padrão
+//   base: Regiao | null;
+//   veiculo: { consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos } | null;
+
+// deslocamento.ts (puro)
+export function estimarKmIdaVolta(base: Coordenadas, obra: Coordenadas): number | null;
+export function custoDiario(d: Deslocamento): Centavos | null;              // null se faltar dado
+export function sugerirDias(r: Resultado): number | null;
+export function aplicarDeslocamento(o: Orcamento, d: Deslocamento, dias: number, hoje: string): Orcamento;
 
 // pdf.ts
 export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions;
