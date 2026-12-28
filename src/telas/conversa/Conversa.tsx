@@ -35,7 +35,7 @@ import {
   useAviso,
 } from '../comum';
 import { Icone, Lata } from '../icones';
-import { PERFIL_INICIAL, equipeComResposta, quantosAjudantes } from '../perfil';
+import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
 import { guardarConversa, lerConversa } from './atual';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
@@ -133,7 +133,9 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     setEditando(null);
   };
 
-  const aoPerfil = (p: Pergunta, novoPerfil: PerfilProfissional) => {
+  // Só o que a pergunta mudou vai para o perfil: o resto pode ser deste orçamento apenas.
+  const aoPerfil = (p: Pergunta, mudanca: Partial<PerfilProfissional>) => {
+    const novoPerfil = { ...(perfil ?? PERFIL_INICIAL), ...mudanca };
     try {
       salvarConfig({ ...lerConfig(), perfil: novoPerfil });
     } catch (erro) {
@@ -216,10 +218,10 @@ export function TelaConversa({ nova }: { nova: boolean }) {
                   p={p}
                   g={g}
                   regiao={o.regiao}
-                  perfil={perfil ?? PERFIL_INICIAL}
+                  perfil={perfilDoOrcamento(perfil ?? PERFIL_INICIAL, o.equipe)}
                   respondida={feita}
                   aoResponder={(resposta) => aplicar(p, resposta, o, perfil ?? PERFIL_INICIAL)}
-                  aoPerfil={(novo) => aoPerfil(p, novo)}
+                  aoPerfil={(mudanca) => aoPerfil(p, mudanca)}
                   aoRegiao={(regiao) => aoRegiao(p, regiao)}
                 />
                 {feita ? (

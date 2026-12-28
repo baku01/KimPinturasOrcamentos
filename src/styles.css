@@ -1115,6 +1115,10 @@ ul.alertas .acoes {
   margin: 0;
 }
 
+ul.alertas .faltas {
+  flex-basis: 100%;
+}
+
 .total-fixo details ul {
   max-height: 30vh;
   margin: 0;
@@ -1167,15 +1171,49 @@ ul.alertas .acoes {
   position: absolute;
   left: 0.5%;
   width: 99%;
-  background: color-mix(in srgb, #c8c4b9 75%, var(--cartao));
+  background: color-mix(in srgb, var(--tinta, #c8c4b9) 75%, var(--cartao));
 }
 
 .desenho .cheia {
-  background: #c8c4b9;
+  background: var(--tinta, #c8c4b9);
 }
 
 .desenho .rala {
-  background: color-mix(in srgb, #c8c4b9 45%, var(--cartao));
+  background: color-mix(in srgb, var(--tinta, #c8c4b9) 45%, var(--cartao));
+}
+
+.paleta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+button.tom {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: none;
+}
+
+button.tom[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--texto);
+}
+
+.amostra {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--borda);
+}
+
+.paleta button:not(.tom)[aria-pressed='true'] {
+  color: var(--texto-solido);
+  background: var(--solido);
 }
 
 .desenho .teto {

@@ -6,6 +6,8 @@ import {
   estimarKmIdaVolta,
   sugerirDias,
 } from '../../deslocamento';
+import { montar } from '../../guia/montar';
+import { GERADO } from '../../guia/perguntas';
 import {
   CATALOGO,
   aplicarRegiao,
@@ -13,6 +15,7 @@ import {
   removerServico,
   superficiesDoServico,
 } from '../../padroes';
+import { efeitoDoValor } from '../../preco';
 import type {
   Ambiente,
   Deslocamento,
@@ -20,6 +23,7 @@ import type {
   Insumo,
   Medidas,
   Orcamento,
+  PerfilProfissional,
   Preco,
   Resultado,
   Superficie,
@@ -545,4 +549,77 @@ export function alertaDeKm(estimado: number | null, podeRecalcular: boolean): st
       ? 'Toque em Recalcular e digite os km.'
       : 'Toque em Recalcular.';
   return `Atenção: estes km são da região ou do local de saída anterior. ${agora} ${fazer}`;
+}
+
+/**
+ * Do custo ao valor cobrado (o final, ou o recomendado): reserva, lucro, margem e imposto são os
+ * desse valor. `falta` é quanto ele fica abaixo do custo e das despesas.
+ */
+export function composicaoDoPreco(
+  o: Orcamento,
+  r: Resultado,
+): { linhas: [string, string][]; falta: number } {
+  const valor = o.valorFinal ?? r.recomendado;
+  const efeito = efeitoDoValor(o, r, valor);
+  const pendente = gruposPendentes(o, r);
+  const grupo = (falta: boolean, centavos: number) => (falta ? 'Pendente' : dinheiro(centavos));
+  const linhas: [string, string][] = [
+    ['Materiais', grupo(pendente.materiais, r.subtotalMateriais)],
+    ['Mão de obra', grupo(pendente.maoDeObra, r.subtotalMaoDeObra)],
+    ['Extras', grupo(pendente.extras, r.subtotalExtras)],
+    ['Gastos da obra', dinheiro(r.custoDireto)],
+    ['Despesas', dinheiro(r.despesas)],
+    ['Reserva para imprevistos', dinheiro(efeito.reserva)],
+    ['Lucro', dinheiro(efeito.lucro)],
+    ['Margem', `${numero(efeito.margemPct)}%`],
+    ['Imposto', dinheiro(valor - efeito.liquido)],
+  ];
+  if (r.pendencias.length === 0 && efeito.remuneracaoDia !== null) {
+    linhas.push(['Sua diária nesse valor', dinheiro(efeito.remuneracaoDia)]);
+  }
+  return { linhas, falta: Math.max(0, -efeito.sobra) };
+}
+
+// --- Avisos da conversa -------------------------------------------------------------------
+
+/**
+ * "Incluir" de um aviso. O serviço que a pessoa tinha tirado volta pelo guia, com a parte, as
+ * horas, as demãos e o motivo dele; o que o guia não planeja entra como item comum.
+ */
+export function incluirDoAviso(
+  o: Orcamento,
+  catalogoId: string,
+  ambienteId: string,
+  superficie: Superficie,
+  perfil: PerfilProfissional,
+): Orcamento {
+  if (o.guia) {
+    // A mesma chave que `montar` usa para o item.
+    const chave = `serv:${ambienteId}:${superficie}:${catalogoId}`;
+    const guia = {
+      ...o.guia,
+      respondidas: o.guia.respondidas.filter((x) => x !== `${GERADO}${chave}`),
+      descartados: o.guia.descartados.filter((x) => x !== chave),
+    };
+    const montado = montar({ ...o, guia }, guia, perfil);
+    if (montado.servicos.some((s) => s.guia === chave)) return montado;
+  }
+  return adicionarServico(o, catalogoId, ambienteId, superficie);
+}
+
+/**
+ * Cor nova de um cômodo ou área, escolhida no resultado; '' = definir depois. Não muda o preço.
+ * No cômodo ela fica só nele (`Comodo.corNova`), que continua seguindo as paredes em geral.
+ */
+export function definirCor(o: Orcamento, lugarId: string, nome: string): Orcamento {
+  const g = o.guia;
+  if (!g) return o;
+  const comodos = g.comodos.map((c) => (c.id === lugarId ? { ...c, corNova: nome } : c));
+  const externas = g.externas.map((a) => {
+    if (a.id !== lugarId || !a.diagnostico) return a;
+    const diagnostico = { ...a.diagnostico };
+    delete diagnostico.corNova;
+    return { ...a, diagnostico: nome ? { ...diagnostico, corNova: nome } : diagnostico };
+  });
+  return { ...o, guia: { ...g, comodos, externas } };
 }

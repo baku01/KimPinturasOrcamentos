@@ -3,17 +3,40 @@ import { useState } from 'react';
 import { lerConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { verificar, type Alerta } from '../../guia/consistencia';
-import { adicionarServico } from '../../padroes';
+import { corDoComodo } from '../../guia/diagnostico';
 import { avisosDoValor, efeitoDoValor } from '../../preco';
-import type { Orcamento, PerfilProfissional, Resultado, Superficie } from '../../tipos';
+import type {
+  Extra,
+  Fornecedor,
+  Insumo,
+  Orcamento,
+  PerfilProfissional,
+  Resultado,
+  Superficie,
+} from '../../tipos';
 import { CampoNumero, CampoTexto } from '../campos';
-import { anunciar, dinheiro, focar, irPara, navegar, numero, textoDoTotal } from '../comum';
+import {
+  anunciar,
+  dinheiro,
+  focar,
+  hojeIso,
+  irPara,
+  navegar,
+  numero,
+  textoDoTotal,
+} from '../comum';
 import { Icone } from '../icones';
 import { ListaCompras } from '../orcamento/ListaCompras';
 import { Pdf } from '../orcamento/Resumo';
-import { gruposPendentes } from '../orcamento/regras';
-import { comAjudantes, quantosAjudantes } from '../perfil';
-import { Contador } from './Controles';
+import {
+  composicaoDoPreco,
+  definirCor,
+  definirEmbalagem,
+  incluirDoAviso,
+} from '../orcamento/regras';
+import { comAjudantes, precoDaEquipe, quantosAjudantes } from '../perfil';
+import { Amostras, Contador, Formulario } from './Controles';
+import { NOMES_DAS_TINTAS, tintaDe } from './cores';
 import { Desenho } from './Desenho';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
@@ -55,11 +78,11 @@ export function ResultadoDaConversa({
         Resultado
       </h2>
 
-      <Alertas o={o} r={r} mudar={mudar} abrirPergunta={abrirPergunta} />
+      <Alertas o={o} r={r} perfil={perfil} mudar={mudar} abrirPergunta={abrirPergunta} />
 
       {temConta ? (
         <>
-          <Desenhos o={o} />
+          <Desenhos o={o} mudar={mudar} />
 
           <p className="nota">{r.total === null ? 'Total parcial' : 'Total'}</p>
           <p className="valor">{textoDoTotal(r)}</p>
@@ -131,27 +154,38 @@ export function ResultadoDaConversa({
 function Alertas({
   o,
   r,
+  perfil,
   mudar,
   abrirPergunta,
 }: {
   o: Orcamento;
   r: Resultado;
+  perfil: PerfilProfissional;
   mudar: Mudar;
   abrirPergunta: (id: string) => boolean;
 }) {
   const [base] = useState(() => lerConfig().base?.coords ?? null);
   const alertas = verificar(o, r, base);
-  if (alertas.length === 0) return null;
+  const semPreco = new Set(
+    r.pendencias.filter((p) => p.motivo === 'preco').map((p) => p.itemId),
+  );
+  const materiais = o.insumos.filter((i) => semPreco.has(i.id));
+  const extras = o.extras.filter((x) => semPreco.has(x.id));
+  if (alertas.length === 0 && extras.length === 0) return null;
 
   const agir = ({ tipo, alvo }: NonNullable<Alerta['acao']>) => {
     if (tipo === 'incluir-servico') {
       const [servico = '', ambiente = '', superficie = ''] = alvo.split(':');
-      mudar((a) => adicionarServico(a, servico, ambiente, superficie as Superficie));
+      mudar((a) => incluirDoAviso(a, servico, ambiente, superficie as Superficie, perfil));
       anunciar('Serviço incluído.');
       focar('titulo-resultado');
     } else if (tipo === 'abrir-pergunta') {
-      if (abrirPergunta(alvo)) return;
-      navegar(alvo.startsWith('perfil-') ? '/config' : `/orcamento/${o.id}`);
+      // A diária que falta se preenche aqui: a resposta do perfil refaria a equipe inteira.
+      if (alvo === 'perfil-ajudante' && document.getElementById('campo-diaria-ajudante')) {
+        focar('campo-diaria-ajudante');
+      } else if (!abrirPergunta(alvo)) {
+        navegar(alvo.startsWith('perfil-') ? '/config' : `/orcamento/${o.id}`);
+      }
     } else if (alvo === 'valor') {
       focar('campo-valor');
     } else if (alvo === 'dias') {
@@ -173,6 +207,33 @@ function Alertas({
     focar('titulo-resultado');
   };
 
+  // O item resolvido some da lista: o foco segue para o próximo que falta.
+  const resolvido = (id: string) => {
+    const proximo = [...materiais, ...extras].find((x) => x.id !== id);
+    focar(proximo ? `falta-${proximo.id}` : 'titulo-resultado');
+  };
+  const informar = (item: Insumo | Extra, centavos: number) => {
+    const preco = { centavos, origem: { tipo: 'digitado' as const, data: hojeIso() } };
+    mudar((a) => ({
+      ...a,
+      insumos: a.insumos.map((i) =>
+        i.id === item.id ? definirEmbalagem(i, i.embalagens[0]?.tamanho ?? 1, preco) : i,
+      ),
+      extras: a.extras.map((x) => (x.id === item.id ? { ...x, preco } : x)),
+    }));
+    anunciar('Preço guardado.');
+    resolvido(item.id);
+  };
+  const fornecer = (item: Insumo, fornecedor: Fornecedor) => {
+    mudar((a) => ({
+      ...a,
+      versao: 2,
+      insumos: a.insumos.map((i) => (i.id === item.id ? { ...i, fornecedor } : i)),
+    }));
+    anunciar(fornecedor === 'cliente' ? 'O cliente compra este item.' : 'Item que você já tem.');
+    resolvido(item.id);
+  };
+
   return (
     <>
       <h3>Antes da proposta</h3>
@@ -183,7 +244,7 @@ function Alertas({
             <li key={alerta.id} className={alerta.nivel === 'indispensavel' ? 'alerta' : 'aviso'}>
               <span>{alerta.texto}</span>
               <span className="acoes">
-                {acao ? (
+                {acao && alerta.id !== 'precos' ? (
                   <button
                     type="button"
                     aria-label={`${acao.rotulo}: ${alerta.texto}`}
@@ -203,16 +264,101 @@ function Alertas({
                   </button>
                 ) : null}
               </span>
+              {alerta.id === 'precos' ? (
+                <div className="faltas">
+                  {materiais.map((i) => {
+                    const tamanho = i.embalagens[0]?.tamanho ?? 1;
+                    const unidade = i.unidade === 'un' ? 'unidade' : i.unidade;
+                    return (
+                      <PrecoQueFalta
+                        key={i.id}
+                        id={i.id}
+                        nome={i.nome}
+                        rotulo={
+                          tamanho === 1
+                            ? `Preço de 1 ${unidade} (R$)`
+                            : `Preço da embalagem de ${numero(tamanho)} ${unidade} (R$)`
+                        }
+                        aoInformar={(centavos) => informar(i, centavos)}
+                        aoFornecer={(f) => fornecer(i, f)}
+                      />
+                    );
+                  })}
+                </div>
+              ) : null}
             </li>
           );
         })}
+        {extras.length > 0 ? (
+          <li className="alerta">
+            <span>Falta o preço de um extra.</span>
+            <div className="faltas">
+              {extras.map((x) => (
+                <PrecoQueFalta
+                  key={x.id}
+                  id={x.id}
+                  nome={x.descricao}
+                  rotulo={`Preço por ${x.unidade ?? 'unidade'} (R$)`}
+                  aoInformar={(centavos) => informar(x, centavos)}
+                />
+              ))}
+            </div>
+          </li>
+        ) : null}
       </ul>
     </>
   );
 }
 
-function Desenhos({ o }: { o: Orcamento }) {
+/** O preço só vale ao tocar no botão: a cada tecla, o item sairia da lista no meio. */
+function PrecoQueFalta({
+  id,
+  nome,
+  rotulo,
+  aoInformar,
+  aoFornecer,
+}: {
+  id: string;
+  nome: string;
+  rotulo: string;
+  aoInformar: (centavos: number) => void;
+  aoFornecer?: (fornecedor: Fornecedor) => void; // só material
+}) {
+  const [reais, setReais] = useState<number | null>(null);
+  return (
+    <fieldset id={`falta-${id}`}>
+      <legend>{nome}</legend>
+      <Formulario
+        pode={reais !== null && reais > 0}
+        rotulo="Usar este preço"
+        aoEnviar={() => aoInformar(Math.round((reais ?? 0) * 100))}
+      >
+        <CampoNumero
+          rotulo={rotulo}
+          valor={reais}
+          casas={2}
+          reais
+          vazioSeRecusado
+          aoMudar={setReais}
+        />
+      </Formulario>
+      {aoFornecer ? (
+        <div className="atalhos">
+          <button type="button" onClick={() => aoFornecer('cliente')}>
+            O cliente compra
+          </button>
+          <button type="button" onClick={() => aoFornecer('jatem')}>
+            Já tenho
+          </button>
+        </div>
+      ) : null}
+    </fieldset>
+  );
+}
+
+function Desenhos({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
   const g = o.guia;
+  const comParedes = g?.elementos.includes('paredes-internas') ?? false;
   const lugares = [
     ...(g?.comodos ?? []).map((c) => ({
       id: c.id,
@@ -220,6 +366,7 @@ function Desenhos({ o }: { o: Orcamento }) {
       fachada: false,
       portas: c.portas.quantidade,
       janelas: c.janelas.quantidade,
+      corNova: g && corDoComodo(g, c),
     })),
     ...(g?.externas ?? []).map((a) => ({
       id: a.id,
@@ -227,6 +374,7 @@ function Desenhos({ o }: { o: Orcamento }) {
       fachada: true,
       portas: 0,
       janelas: 0,
+      corNova: a.diagnostico?.corNova,
     })),
   ];
   const pintados = lugares
@@ -251,9 +399,9 @@ function Desenhos({ o }: { o: Orcamento }) {
 
   return (
     <div className="grade">
-      {pintados.map(({ id, nome, parede, teto, ...lugar }) => (
+      {pintados.map(({ id, nome, parede, teto, corNova, ...lugar }) => (
         <div key={id} className="cartao">
-          <Desenho parede={parede} teto={teto} {...lugar} />
+          <Desenho parede={parede} teto={teto} cor={tintaDe(corNova)} {...lugar} />
           <p>
             <strong>{nome}</strong>
           </p>
@@ -265,6 +413,18 @@ function Desenhos({ o }: { o: Orcamento }) {
               .filter(Boolean)
               .join(' · ')}
           </p>
+          {parede > 0 || !comParedes ? (
+            <details>
+              <summary>{`Cor de ${nome}: ${corNova || 'definir depois'}`}</summary>
+              <Amostras
+                nomes={[...NOMES_DAS_TINTAS, 'Definir depois']}
+                marcada={corNova || 'Definir depois'}
+                aoTocar={(cor) =>
+                  mudar((a) => definirCor(a, id, cor === 'Definir depois' ? '' : cor))
+                }
+              />
+            </details>
+          ) : null}
         </div>
       ))}
     </div>
@@ -280,12 +440,8 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
   // O mesmo orçamento sem ajudante e com ajudante, nos dias calculados.
   const comparados = [0, Math.max(1, quantos)].map((n) => {
     const equipe = { ...comAjudantes(e, n, perfil.diariaAjudante), diasInformados: null };
-    return { n, v: calcular({ ...o, equipe, valorFinal: null }) };
+    return { n, equipe, v: calcular({ ...o, equipe, valorFinal: null }) };
   });
-  const preco = (v: Resultado): string =>
-    v.pendencias.some((p) => p.itemId.startsWith('equipe:'))
-      ? 'falta a diária'
-      : `${dinheiro(v.recomendado)}${v.total === null ? ' (parcial)' : ''}`;
 
   return (
     <fieldset>
@@ -304,12 +460,12 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
         }
       />
       <dl className="medidas">
-        {comparados.map(({ n, v }) => (
+        {comparados.map(({ n, equipe, v }) => (
           <div key={n}>
             <dt>{n === 0 ? 'Sem ajudante' : `Com ${String(n)} ajudante${n > 1 ? 's' : ''}`}</dt>
             <dd>
               {v.prazo ? `${emDias(v.prazo.dias)} · ` : ''}
-              {preco(v)}
+              {precoDaEquipe(equipe, v)}
             </dd>
           </div>
         ))}
@@ -326,28 +482,30 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
             )
           }
         />
-        {ajudante ? (
-          <CampoNumero
-            rotulo="Diária do ajudante (R$)"
-            valor={ajudante.diaria === null ? null : ajudante.diaria / 100}
-            casas={2}
-            reais
-            aoMudar={(v) =>
-              mudar((a) =>
-                a.equipe
-                  ? {
-                      ...a,
-                      equipe: {
-                        ...a.equipe,
-                        outros: a.equipe.outros.map((p) =>
-                          p.id === ajudante.id ? { ...p, diaria: emCentavos(v) } : p,
-                        ),
-                      },
-                    }
-                  : a,
-              )
-            }
-          />
+        {ajudante && quantos > 0 ? (
+          <div id="campo-diaria-ajudante">
+            <CampoNumero
+              rotulo="Diária do ajudante (R$)"
+              valor={ajudante.diaria === null ? null : ajudante.diaria / 100}
+              casas={2}
+              reais
+              aoMudar={(v) =>
+                mudar((a) =>
+                  a.equipe
+                    ? {
+                        ...a,
+                        equipe: {
+                          ...a.equipe,
+                          outros: a.equipe.outros.map((p) =>
+                            p.id === ajudante.id ? { ...p, diaria: emCentavos(v) } : p,
+                          ),
+                        },
+                      }
+                    : a,
+                )
+              }
+            />
+          </div>
         ) : null}
       </div>
     </fieldset>
@@ -357,17 +515,7 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
 function Valores({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
   const final = o.valorFinal ?? null;
   const efeito = efeitoDoValor(o, r, final ?? r.recomendado);
-  const pendente = gruposPendentes(o, r);
-  const linhas: [string, number | null][] = [
-    ['Materiais', pendente.materiais ? null : r.subtotalMateriais],
-    ['Mão de obra', pendente.maoDeObra ? null : r.subtotalMaoDeObra],
-    ['Extras', pendente.extras ? null : r.subtotalExtras],
-    ['Custo direto', r.custoDireto],
-    ['Despesas', r.despesas],
-    ['Reserva para imprevistos', r.reserva],
-    ['Lucro', r.lucro],
-    ['Imposto', r.imposto],
-  ];
+  const { linhas, falta } = composicaoDoPreco(o, r);
 
   return (
     <>
@@ -415,6 +563,7 @@ function Valores({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) 
           Usar o recomendado
         </button>
       ) : null}
+      {falta > 0 ? <p className="alerta">Falta {dinheiro(falta)} para cobrir o custo.</p> : null}
       {r.pendencias.length === 0 ? (
         <ul className="avisos-valor" aria-live="polite">
           {avisosDoValor(efeito).map((a) => (
@@ -431,18 +580,12 @@ function Valores({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) 
       <details>
         <summary>Composição do preço</summary>
         <dl className="totais">
-          {linhas.map(([nome, valor]) => (
+          {linhas.map(([nome, texto]) => (
             <div key={nome}>
               <dt>{nome}</dt>
-              <dd>{valor === null ? 'Pendente' : dinheiro(valor)}</dd>
+              <dd>{texto}</dd>
             </div>
           ))}
-          {r.pendencias.length === 0 && efeito.remuneracaoDia !== null ? (
-            <div>
-              <dt>Sua diária nesse valor</dt>
-              <dd>{dinheiro(efeito.remuneracaoDia)}</dd>
-            </div>
-          ) : null}
         </dl>
       </details>
     </>

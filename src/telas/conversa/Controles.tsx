@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import type { Opcao } from '../../guia/perguntas';
 import { Icone } from '../icones';
+import { tintaDe } from './cores';
 
 /** `marcadas` null: são ações, não escolhas com estado. */
 export function Escolhas({
@@ -35,6 +36,38 @@ export function Escolhas({
                 <Icone nome="check" />
               </span>
             ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Cores de parede: nome com amostra vira bolinha; o resto ("Definir depois"), botão. */
+export function Amostras({
+  nomes,
+  marcada,
+  aoTocar,
+}: {
+  nomes: readonly string[];
+  marcada: string;
+  aoTocar: (nome: string) => void;
+}) {
+  return (
+    <div className="paleta" role="group" aria-label="Cores de parede">
+      {nomes.map((nome) => {
+        const hex = tintaDe(nome);
+        return (
+          <button
+            key={nome}
+            type="button"
+            className={hex ? 'tom' : undefined}
+            aria-label={hex ? nome : undefined}
+            title={hex ? nome : undefined}
+            aria-pressed={marcada === nome}
+            onClick={() => aoTocar(nome)}
+          >
+            {hex ? <span className="amostra" style={{ background: hex }} /> : nome}
           </button>
         );
       })}

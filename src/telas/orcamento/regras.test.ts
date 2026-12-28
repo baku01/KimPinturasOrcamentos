@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { calcular } from '../../calculo';
-import { PRESETS, aplicarRegiao, novoOrcamento } from '../../padroes';
+import { vaosPadrao } from '../../guia/medidas';
+import { montar } from '../../guia/montar';
+import { novasRespostas } from '../../guia/perguntas';
+import type { Comodo } from '../../guia/tipos';
+import { PRESETS, aplicarRegiao, novoOrcamento, removerServico } from '../../padroes';
 import type { Ambiente, Orcamento, Preco } from '../../tipos';
+import { PERFIL_INICIAL } from '../perfil';
 import {
   TODOS,
   acharDeslocamento,
   alertaDeKm,
   aplicarPlano,
   calcularViagem,
+  composicaoDoPreco,
   custoDigitado,
+  definirCor,
   definirEmbalagem,
   detalheDoRascunho,
   editarDeslocamento,
   kmDesatualizado,
   kmEstimadoPara,
   gruposPendentes,
+  incluirDoAviso,
   mensagemDoPlano,
   mudancasDaViagem,
   nomeNovoAmbiente,
@@ -414,5 +422,94 @@ describe('piso e cômodo medido em m²', () => {
   it('trocar para m² deixa as duas áreas em branco', () => {
     const o = trocarMedida(com(comodo), 'sala', 'direto');
     expect(o.ambientes[0]?.medidas).toEqual({ tipo: 'direto', paredesM2: null, tetoM2: null });
+  });
+});
+
+describe('mudanças feitas no resultado da conversa', () => {
+  const perfil = { ...PERFIL_INICIAL, diaria: 20000 };
+  const quarto = (id: string): Comodo => ({
+    id,
+    tipo: 'quarto',
+    nome: id,
+    tamanho: { modo: 'medidas', comprimentoM: 3, larguraM: 4, alturaM: 2.5 },
+    ...vaosPadrao('quarto'),
+    azulejoAteM: null,
+  });
+  const montado = (...comodos: Comodo[]): Orcamento =>
+    montar(
+      novoOrcamento('2000-01-01'),
+      {
+        ...novasRespostas(),
+        elementos: ['paredes-internas'],
+        jeitoDeMedir: 'medidas',
+        comodos,
+        paredes: {
+          condicoes: [{ condicao: 'descascando', parte: 25 }],
+          brilho: false,
+          liso: false,
+          cor: 'parecida',
+        },
+      },
+      perfil,
+    );
+
+  it('o serviço incluído pelo aviso volta com a parte e o motivo do guia', () => {
+    const o = montado(quarto('quarto-1'));
+    const antes = o.servicos.find((s) => s.catalogoId === 'raspagem');
+    const sem = removerServico(o, antes?.id ?? '');
+    const com = incluirDoAviso(sem, 'raspagem', 'quarto-1', 'paredes', perfil);
+    expect(com.servicos).toHaveLength(o.servicos.length);
+    expect(com.servicos.find((s) => s.catalogoId === 'raspagem')).toMatchObject({
+      parteArea: 0.25,
+      motivo: antes?.motivo,
+      guia: antes?.guia,
+    });
+  });
+
+  it('a cor de um cômodo não vale para os outros, e ele segue o geral', () => {
+    const o = montado(quarto('quarto-1'), quarto('quarto-2'));
+    const pintado = definirCor(o, 'quarto-2', 'Areia');
+    expect(pintado.guia?.comodos.map((c) => c.corNova)).toEqual([undefined, 'Areia']);
+    expect(pintado.guia?.comodos[1]?.diagnostico).toBeUndefined();
+    expect(pintado.guia?.paredes).toBe(o.guia?.paredes);
+    expect(pintado.guia?.respondidas).toBe(o.guia?.respondidas);
+    expect(pintado.servicos).toBe(o.servicos);
+    expect(definirCor(pintado, 'quarto-2', '').guia?.comodos[1]?.corNova).toBe('');
+  });
+});
+
+describe('composição do valor cobrado', () => {
+  // 100,00 de extra, sem despesas nem imposto, 10% de reserva e 20% de lucro: 132,00.
+  const base: Orcamento = {
+    ...novoOrcamento('2000-01-01'),
+    extras: [
+      {
+        id: 'x',
+        descricao: 'Item fictício',
+        quantidade: 1,
+        preco: { centavos: 10000, origem: { tipo: 'digitado', data: '2000-01-01' } },
+      },
+    ],
+    percentuais: { despesasPct: 0, reservaPct: 10, lucroPct: 20, impostoPct: 0 },
+  };
+  const composicao = (valorFinal: number | null) => {
+    const o = { ...base, valorFinal };
+    const { linhas, falta } = composicaoDoPreco(o, calcular(o));
+    const texto = new Map(linhas.map(([nome, v]) => [nome, v.replace(/\s/g, ' ')]));
+    return { falta, texto };
+  };
+
+  it('lucro e margem são os do valor digitado, não os do recomendado', () => {
+    const { falta, texto } = composicao(12000);
+    expect(texto.get('Reserva para imprevistos')).toBe('R$ 10,00');
+    expect(texto.get('Lucro')).toBe('R$ 10,00');
+    expect(texto.get('Margem')).toBe('8,33%');
+    expect(falta).toBe(0);
+  });
+
+  it('abaixo do custo diz quanto falta', () => {
+    const { falta, texto } = composicao(8000);
+    expect(falta).toBe(2000);
+    expect(texto.get('Lucro')).toBe('R$ 0,00');
   });
 });

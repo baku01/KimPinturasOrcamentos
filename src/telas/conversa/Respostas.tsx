@@ -1,14 +1,17 @@
 // Um componente por tipo de pergunta. O valor entregue a `aoResponder` segue o cabeçalho de
 // src/guia/perguntas.ts.
 import { useState } from 'react';
+import { corDoComodo } from '../../guia/diagnostico';
 import { PECAS_PADRAO, PE_DIREITO_M, REFERENCIAS, vaosPadrao } from '../../guia/medidas';
-import { PARTES, type Pergunta } from '../../guia/perguntas';
+import { PARTES, marcadasDoEstado, type Pergunta } from '../../guia/perguntas';
 import type { Parte, Peca, RespostasGuia, Vaos } from '../../guia/tipos';
 import type { PerfilProfissional, Regiao } from '../../tipos';
 import { Localizar } from '../Localizar';
-import { CampoEscolha, CampoNumero } from '../campos';
+import { CampoEscolha, CampoNumero, CampoTexto } from '../campos';
 import { numero } from '../comum';
-import { Contador, Escolhas, Formulario } from './Controles';
+import { Amostras, Contador, Escolhas, Formulario } from './Controles';
+import { tintaDe } from './cores';
+import { Desenho } from './Desenho';
 
 export interface PropsDaPergunta {
   p: Pergunta;
@@ -17,7 +20,7 @@ export interface PropsDaPergunta {
   perfil: PerfilProfissional;
   respondida: boolean; // está sendo mudada: os campos começam com o que vale
   aoResponder: (valor: unknown) => void;
-  aoPerfil: (perfil: PerfilProfissional) => void;
+  aoPerfil: (mudanca: Partial<PerfilProfissional>) => void;
   aoRegiao: (regiao: Regiao) => void;
 }
 
@@ -27,14 +30,18 @@ const emCentavos = (reais: number | null): number | null =>
   reais === null ? null : Math.round(reais * 100);
 const positivo = (x: number | null): x is number => x !== null && x > 0;
 
+/** O diagnóstico do cômodo ou da área; sem alvo, o geral. */
+const diagnosticoDe = (g: RespostasGuia, alvo: string | undefined) =>
+  alvo === undefined
+    ? g.paredes
+    : (g.comodos.find((c) => c.id === alvo)?.diagnostico ??
+      g.externas.find((a) => a.id === alvo)?.diagnostico);
+
 /** O que está marcado hoje nas perguntas de escolha. */
 function marcadasDe(p: Pergunta, g: RespostasGuia): string[] {
   const [nome] = p.id.split(':');
   const comodo = g.comodos.find((c) => c.id === p.alvo);
-  const d =
-    p.alvo === undefined
-      ? g.paredes
-      : (comodo?.diagnostico ?? g.externas.find((a) => a.id === p.alvo)?.diagnostico);
+  const d = diagnosticoDe(g, p.alvo);
   const um = (valor: string | null | undefined): string[] => (valor ? [valor] : []);
 
   switch (nome) {
@@ -42,18 +49,12 @@ function marcadasDe(p: Pergunta, g: RespostasGuia): string[] {
       return um(g.imovel);
     case 'elementos':
       return g.elementos;
-    case 'medir':
-      return um(g.jeitoDeMedir);
     case 'azulejo':
       return comodo ? [String(comodo.azulejoAteM ?? 0)] : [];
     case 'estado':
-      return d?.condicoes.map((c) => c.condicao) ?? [];
-    case 'acabamento': {
-      const marcados = [...(d?.brilho ? ['brilho'] : []), ...(d?.liso ? ['liso'] : [])];
-      return marcados.length > 0 ? marcados : ['nenhum'];
-    }
+      return marcadasDoEstado(d);
     case 'teto':
-      return um(g.teto);
+      return um(p.alvo === undefined ? g.teto : comodo?.teto);
     case 'cor':
       return um(d?.cor);
     case 'diferente':
@@ -114,17 +115,17 @@ export function Resposta(props: PropsDaPergunta) {
       return <Pecas {...props} />;
     case 'regiao':
       return <Cidade {...props} />;
+    case 'cor':
+      return <CorNova {...props} />;
   }
 }
 
 function Varias({ p, g, respondida, aoResponder }: PropsDaPergunta) {
   const [marcadas, setMarcadas] = useState(() => (respondida ? marcadasDe(p, g) : []));
   const tocar = (valor: string) =>
-    setMarcadas((atuais) => {
-      if (atuais.includes(valor)) return atuais.filter((x) => x !== valor);
-      // "Nenhum dos dois" não anda junto com os outros.
-      return valor === 'nenhum' ? [valor] : [...atuais.filter((x) => x !== 'nenhum'), valor];
-    });
+    setMarcadas((atuais) =>
+      atuais.includes(valor) ? atuais.filter((x) => x !== valor) : [...atuais, valor],
+    );
   const naOrdem = p.opcoes.map((o) => o.valor).filter((v) => marcadas.includes(v));
   return (
     <Formulario
@@ -168,7 +169,7 @@ function Ajudante({ perfil, aoPerfil }: PropsDaPergunta) {
     <Formulario
       pode
       rotulo={quantos === 0 ? 'Trabalho sozinho' : 'Continuar'}
-      aoEnviar={() => aoPerfil({ ...perfil, ajudantes: quantos, diariaAjudante: diaria })}
+      aoEnviar={() => aoPerfil({ ajudantes: quantos, diariaAjudante: diaria })}
     >
       <Contador rotulo="Ajudante" icone="pintor" valor={quantos} aoMudar={setQuantos} maximo={10} />
       {quantos > 0 ? (
@@ -188,7 +189,7 @@ function Ajudante({ perfil, aoPerfil }: PropsDaPergunta) {
 function Diaria({ perfil, aoPerfil }: PropsDaPergunta) {
   const [diaria, setDiaria] = useState(perfil.diaria);
   return (
-    <Formulario pode={positivo(diaria)} aoEnviar={() => aoPerfil({ ...perfil, diaria })}>
+    <Formulario pode={positivo(diaria)} aoEnviar={() => aoPerfil({ diaria })}>
       <CampoNumero
         rotulo="Por dia de trabalho (R$)"
         valor={emReais(diaria)}
@@ -206,7 +207,7 @@ function Gastos({ perfil, aoPerfil }: PropsDaPergunta) {
   return (
     <Formulario
       pode
-      aoEnviar={() => aoPerfil({ ...perfil, transporteDia: conducao, alimentacaoDia: comida })}
+      aoEnviar={() => aoPerfil({ transporteDia: conducao, alimentacaoDia: comida })}
     >
       <div className="grade-curta">
         <CampoNumero
@@ -230,10 +231,35 @@ function Gastos({ perfil, aoPerfil }: PropsDaPergunta) {
   );
 }
 
+const JEITOS: [NonNullable<RespostasGuia['jeitoDeMedir']>, string][] = [
+  ['olho', 'No olho'],
+  ['medidas', 'Tenho as medidas'],
+  ['direto', 'Sei os m²'],
+];
+
 function TamanhoDoComodo(props: PropsDaPergunta) {
-  if (props.g.jeitoDeMedir === 'olho') return <NoOlho {...props} />;
-  if (props.g.jeitoDeMedir === 'direto') return <EmMetrosQuadrados {...props} />;
-  return <Medidas {...props} />;
+  const { p, g } = props;
+  const atual = g.comodos.find((c) => c.id === p.alvo)?.tamanho;
+  // O do cômodo; sem ele, o último usado; sem nenhum, no olho.
+  const [jeito, setJeito] = useState(atual?.modo ?? g.jeitoDeMedir ?? 'olho');
+  return (
+    <>
+      {jeito === 'olho' ? (
+        <NoOlho {...props} />
+      ) : jeito === 'direto' ? (
+        <EmMetrosQuadrados {...props} />
+      ) : (
+        <Medidas {...props} />
+      )}
+      <div className="atalhos" role="group" aria-label="Outro jeito de medir">
+        {JEITOS.filter(([valor]) => valor !== jeito).map(([valor, rotulo]) => (
+          <button key={valor} type="button" onClick={() => setJeito(valor)}>
+            {rotulo}
+          </button>
+        ))}
+      </div>
+    </>
+  );
 }
 
 function Medidas({ p, g, aoResponder }: PropsDaPergunta) {
@@ -298,7 +324,14 @@ function NoOlho({ p, g, aoResponder }: PropsDaPergunta) {
       <Escolhas
         opcoes={opcoes}
         marcadas={atual ? [atual.referencia] : null}
-        aoTocar={(valor) => aoResponder({ modo: 'olho', referencia: valor })}
+        aoTocar={(valor) =>
+          aoResponder({
+            modo: 'olho',
+            referencia: valor,
+            // Tocar de novo na mesma não desfaz o ajuste das medidas.
+            ...(valor === atual?.referencia && atual.ajuste ? { ajuste: atual.ajuste } : {}),
+          })
+        }
       />
       {referencia ? (
         <Ajuste
@@ -403,13 +436,17 @@ function PortasEJanelas({ p, g, aoResponder }: PropsDaPergunta) {
 
 function Partes({ p, g, respondida, aoResponder }: PropsDaPergunta) {
   const [escolhidas, setEscolhidas] = useState(() => {
-    const d =
-      p.alvo === undefined
-        ? g.paredes
-        : (g.comodos.find((c) => c.id === p.alvo)?.diagnostico ??
-          g.externas.find((a) => a.id === p.alvo)?.diagnostico);
     const atuais: Record<string, string> = {};
-    if (respondida) for (const c of d?.condicoes ?? []) atuais[c.condicao] = String(c.parte);
+    if (!respondida) return atuais;
+    if (p.id.startsWith('parte-teto')) {
+      const comodo = g.comodos.find((c) => c.id === p.alvo);
+      const parte = p.alvo === undefined ? g.tetoParte : comodo?.tetoParte;
+      if (parte !== undefined) for (const o of p.opcoes) atuais[o.valor] = String(parte);
+    } else {
+      for (const c of diagnosticoDe(g, p.alvo)?.condicoes ?? []) {
+        atuais[c.condicao] = String(c.parte);
+      }
+    }
     return atuais;
   });
   const enviar = () => {
@@ -636,6 +673,42 @@ function Pecas({ p, g, aoResponder }: PropsDaPergunta) {
           aoMudar={setAcabamento}
         />
       ) : null}
+    </Formulario>
+  );
+}
+
+function CorNova({ p, g, aoResponder }: PropsDaPergunta) {
+  const area = g.externas.find((a) => a.id === p.alvo);
+  // As paredes em geral aparecem no desenho do primeiro cômodo.
+  const comodo = p.alvo === undefined ? g.comodos[0] : g.comodos.find((c) => c.id === p.alvo);
+  const paredes = area !== undefined || g.elementos.includes('paredes-internas');
+  // `livre`: o nome foi escrito à mão, e fica no campo mesmo que seja o de uma amostra.
+  const [{ nome, livre }, setCor] = useState(() => {
+    // Do cômodo do alvo (ou do único que há) vale a cor que ele mostra hoje.
+    const dele = p.alvo !== undefined || g.comodos.length === 1;
+    const atual = (dele && comodo ? corDoComodo(g, comodo) : diagnosticoDe(g, p.alvo)?.corNova) ?? '';
+    return { nome: atual, livre: atual !== '' && tintaDe(atual) === undefined };
+  });
+  return (
+    <Formulario pode aoEnviar={() => aoResponder(nome)}>
+      <Desenho
+        fachada={area !== undefined}
+        parede={paredes ? 2 : 0}
+        teto={paredes ? 0 : 2}
+        portas={comodo?.portas.quantidade ?? 0}
+        janelas={comodo?.janelas.quantidade ?? 0}
+        cor={tintaDe(nome)}
+      />
+      <Amostras
+        nomes={p.opcoes.map((o) => o.valor)}
+        marcada={nome || 'Definir depois'}
+        aoTocar={(escolhida) => setCor({ nome: escolhida, livre: false })}
+      />
+      <CampoTexto
+        rotulo="Ou escreva o nome da cor"
+        valor={livre ? nome : ''}
+        aoMudar={(escrito) => setCor({ nome: escrito, livre: true })}
+      />
     </Formulario>
   );
 }
