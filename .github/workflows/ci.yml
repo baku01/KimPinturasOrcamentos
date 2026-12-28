@@ -45,7 +45,7 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
       - run: npm run build
       - run: npm run e2e
       - if: ${{ !cancelled() }}

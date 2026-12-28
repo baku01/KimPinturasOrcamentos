@@ -1,0 +1,385 @@
+// Simulação da rede, vigias (CSP, destinos, erros) e passos comuns das telas.
+// Todos os dados são fictícios; nenhum pedido sai da máquina.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test as base } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
+
+export { expect };
+
+// Cópia independente da lista do aplicativo: um destino novo lá precisa falhar aqui.
+export const ORIGEM = {
+  nominatim: 'https://nominatim.openstreetmap.org',
+  overpass: 'https://overpass.private.coffee',
+  overpassReserva: 'https://ovp.dresel.systems',
+  brasilapi: 'https://brasilapi.com.br',
+  anthropic: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com',
+} as const;
+
+export interface Pedido {
+  origem: string;
+  metodo: string;
+  url: URL;
+  cabecalhos: Record<string, string>;
+  corpo: string;
+}
+
+export interface Resposta {
+  status?: number;
+  tipo: string;
+  corpo: string;
+}
+
+type Responder = (pedido: Pedido) => Resposta | Promise<Resposta>;
+
+export interface Rede {
+  /** Troca a resposta de uma das origens permitidas. */
+  simular(origem: string, responder: Responder): void;
+  pedidos: Pedido[]; // só os de fora do site
+  urls: string[]; // todos
+  console: string[];
+  violacoesCsp: string[];
+  foraDaLista: string[];
+}
+
+export const json = (dados: unknown, status = 200): Resposta => ({
+  status,
+  tipo: 'application/json',
+  corpo: JSON.stringify(dados),
+});
+
+export const LOJAS = [
+  {
+    type: 'node',
+    id: 1,
+    lat: -23.501,
+    lon: -46.601,
+    tags: { shop: 'paint', name: 'Tintas Fictícias', website: 'https://tintas.exemplo.invalid/' },
+  },
+  {
+    type: 'way',
+    id: 2,
+    center: { lat: -23.51, lon: -46.61 },
+    tags: { shop: 'hardware', name: 'Depósito Fictício' },
+  },
+  {
+    type: 'node',
+    id: 3,
+    lat: -23.52,
+    lon: -46.62,
+    tags: { shop: 'doityourself', name: 'Loja Maliciosa Fictícia', website: 'javascript:alert(1)' },
+  },
+];
+
+const PADRAO: [string, Responder][] = [
+  [
+    ORIGEM.nominatim,
+    ({ url }) => {
+      if (url.pathname === '/reverse') {
+        return json({
+          address: { city: 'Cidade de Teste', 'ISO3166-2-lvl4': 'BR-SP', country_code: 'br' },
+        });
+      }
+      const city = url.searchParams.get('city') ?? '';
+      return json([{ lat: '-23.5', lon: '-46.6', address: { city } }]);
+    },
+  ],
+  [
+    ORIGEM.brasilapi,
+    () =>
+      json({
+        state: 'SP',
+        city: 'Cidade de Teste',
+        location: { coordinates: { latitude: '-23.5', longitude: '-46.6' } },
+      }),
+  ],
+  [ORIGEM.overpass, () => json({ elements: LOJAS })],
+  [ORIGEM.overpassReserva, () => json({ elements: LOJAS })],
+  // IA: cada teste define o que espera; sem isso, a chamada falha.
+  [ORIGEM.anthropic, () => json({ erro: 'sem simulação neste teste' }, 500)],
+  [ORIGEM.openai, () => json({ erro: 'sem simulação neste teste' }, 500)],
+];
+
+export const test = base.extend<{ rede: Rede }>({
+  rede: [
+    async ({ context }, use) => {
+      const respostas = new Map(PADRAO);
+      const erros: string[] = [];
+      const rede: Rede = {
+        simular: (origem, responder) => respostas.set(origem, responder),
+        pedidos: [],
+        urls: [],
+        console: [],
+        violacoesCsp: [],
+        foraDaLista: [],
+      };
+
+      await context.exposeFunction('__violacaoCsp', (texto: string) => {
+        rede.violacoesCsp.push(texto);
+      });
+      await context.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (e) => {
+          const janela = window as unknown as {
+            __violacaoCsp(texto: string): Promise<void>;
+            __capturando?: boolean;
+          };
+          // Ligado só por foto() no WebKit, onde o Playwright insere <style>body {}</style>.
+          const daCaptura =
+            janela.__capturando &&
+            e.violatedDirective.startsWith('style-src') &&
+            e.blockedURI === 'inline';
+          if (daCaptura) return;
+          const alvo = e.target instanceof Element ? e.target.tagName : 'documento';
+          void janela.__violacaoCsp(`${e.violatedDirective} ${e.blockedURI} em ${alvo}`);
+        });
+      });
+      context.on('request', (pedido) => rede.urls.push(pedido.url()));
+      context.on('console', (mensagem) => rede.console.push(mensagem.text()));
+      context.on('weberror', (erro) => erros.push(erro.error().message));
+
+      await context.route('**/*', async (route) => {
+        const pedido = route.request();
+        const url = new URL(pedido.url());
+        if (url.hostname === '127.0.0.1') return route.continue();
+        const responder = respostas.get(url.origin);
+        if (!responder) {
+          rede.foraDaLista.push(pedido.url());
+          return route.abort();
+        }
+        const cabecalhos = await pedido.allHeaders();
+        const cors = { 'access-control-allow-origin': '*' };
+        if (pedido.method() === 'OPTIONS') {
+          return route.fulfill({
+            status: 204,
+            headers: {
+              ...cors,
+              'access-control-allow-methods': 'GET, POST',
+              'access-control-allow-headers': cabecalhos['access-control-request-headers'] ?? '',
+            },
+          });
+        }
+        const lido: Pedido = {
+          origem: url.origin,
+          metodo: pedido.method(),
+          url,
+          cabecalhos,
+          corpo: pedido.postData() ?? '',
+        };
+        rede.pedidos.push(lido);
+        const resposta = await responder(lido);
+        return route.fulfill({
+          status: resposta.status ?? 200,
+          headers: cors,
+          contentType: resposta.tipo,
+          body: resposta.corpo,
+        });
+      });
+
+      await use(rede);
+
+      expect(rede.violacoesCsp, 'violações de CSP').toEqual([]);
+      expect(rede.foraDaLista, 'destinos de rede fora da lista').toEqual([]);
+      expect(erros, 'erros não tratados na página').toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+// --- localizadores -------------------------------------------------------------------
+
+export const PINTURA = 'Pintura de parede interna (premium)';
+export const TINTA = 'Tinta acrílica premium branca fosca';
+export const PRECO_POR_LITRO = 'Preço por L (R$)';
+/** Endereço de um orçamento que já tem id (salvo ou em rascunho). */
+export const ENDERECO_COM_ID = /#\/orcamento\/[0-9a-f-]{36}$/;
+
+export const secao = (page: Page, nome: string) =>
+  page.getByRole('region', { name: nome, exact: true });
+export const grupo = (page: Page, nome: string) =>
+  page.getByRole('group', { name: nome, exact: true });
+export const campo = (escopo: Page | Locator, rotulo: string) =>
+  escopo.getByLabel(rotulo, { exact: true });
+export const botao = (escopo: Page | Locator, nome: string) =>
+  escopo.getByRole('button', { name: nome, exact: true });
+export const barra = (page: Page) => secao(page, 'Total do orçamento');
+export const titulo = (page: Page, nome: string) =>
+  page.getByRole('heading', { level: 1, name: nome, exact: true });
+export const menu = (page: Page, nome: string) =>
+  page
+    .getByRole('navigation', { name: 'Principal' })
+    .getByRole('link', { name: nome, exact: true });
+export const doResumo = (page: Page, nome: string) =>
+  secao(page, 'Resumo')
+    .locator('dl > div')
+    .filter({ has: page.getByText(nome, { exact: true }) })
+    .locator('dd');
+
+// --- passos ---------------------------------------------------------------------------
+
+export async function novoOrcamento(page: Page, inicio = './'): Promise<void> {
+  await page.goto(inicio);
+  await botao(page, 'Novo orçamento').click();
+  await expect(titulo(page, 'Novo orçamento')).toBeVisible();
+}
+
+export async function usarCidade(page: Page): Promise<void> {
+  const regiao = secao(page, 'Cliente e região');
+  await campo(regiao, 'Cidade').fill('Cidade de Teste');
+  await campo(regiao, 'Estado (UF)').selectOption('SP');
+  await botao(regiao, 'Usar cidade').click();
+  await expect(regiao).toContainText('Região: Cidade de Teste - SP.');
+}
+
+/** Cômodo 4 × 3 × 2,5 m com uma porta 0,9 × 2,1 m: 33,11 m² de parede. */
+export async function adicionarComodo(page: Page): Promise<void> {
+  await botao(page, 'Adicionar ambiente').click();
+  const ambiente = grupo(page, 'Ambiente 1');
+  await campo(ambiente, 'Comprimento (m)').fill('4');
+  await campo(ambiente, 'Largura (m)').fill('3');
+  await campo(ambiente, 'Pé-direito (m)').fill('2,5');
+  await botao(ambiente, 'Descontar porta ou janela').click();
+  await campo(ambiente, 'Largura do vão (m)').fill('0,9');
+  await campo(ambiente, 'Altura do vão (m)').fill('2,1');
+}
+
+export async function adicionarServico(page: Page, nome = PINTURA): Promise<void> {
+  const formulario = page.getByRole('form', { name: 'Adicionar serviço' });
+  await campo(formulario, 'Serviço ou conjunto pronto').selectOption({ label: nome });
+  await botao(formulario, 'Adicionar serviço').click();
+}
+
+export async function adicionarLata(
+  page: Page,
+  tamanho: string,
+  preco: string,
+  loja: string,
+): Promise<void> {
+  const tinta = grupo(page, TINTA);
+  const formulario = tinta.getByRole('form', { name: `Nova lata de ${TINTA}` });
+  await campo(formulario, 'Tamanho da lata (L)').fill(tamanho);
+  await campo(formulario, 'Preço da lata (R$)').fill(preco);
+  await campo(formulario, 'Loja (opcional)').fill(loja);
+  await botao(formulario, 'Informar preço da lata').click();
+  await expect(formulario).toContainText(`Preço da lata de ${tamanho} L incluído.`);
+}
+
+/** Extra digitado, com quantidade 1 e ainda sem preço (os sugeridos nascem sem quantidade). */
+export async function adicionarExtra(page: Page, descricao = 'Andaime'): Promise<void> {
+  await botao(page, 'Adicionar outro extra').click();
+  const extra = grupo(page, 'Extra 1');
+  await campo(extra, 'Descrição do extra').fill(descricao);
+  await campo(extra, 'Quantidade do extra').fill('1');
+}
+
+export async function salvar(page: Page): Promise<void> {
+  await botao(page, 'Salvar orçamento').click();
+  await expect(page.getByText('Orçamento salvo neste aparelho.')).toBeVisible();
+}
+
+/** Orçamento mínimo, só com um extra de R$ 100,00: total R$ 111,70 (4% e 7,4%). */
+export async function salvarSimples(page: Page, cliente: string): Promise<void> {
+  await novoOrcamento(page);
+  await campo(page, 'Nome do cliente').fill(cliente);
+  await adicionarExtra(page);
+  await campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)').fill('100');
+  await expect(barra(page)).toContainText('R$ 111,70');
+  await salvar(page);
+}
+
+/** Responde ao próximo `window.confirm` e devolve o tipo e o texto dele. */
+export function confirmacao(page: Page, aceitar: boolean): Promise<string> {
+  return new Promise((resolver) => {
+    page.once('dialog', (dialogo) => {
+      const visto = `${dialogo.type()}: ${dialogo.message()}`;
+      void (aceitar ? dialogo.accept() : dialogo.dismiss()).then(() => resolver(visto));
+    });
+  });
+}
+
+/** O campo inteiro fica dentro da tela e acima da barra fixa do total. */
+export async function naoEncoberto(page: Page, alvo: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const c = await alvo.boundingBox();
+        const b = await barra(page).boundingBox();
+        if (!c || !b) return 'sem caixa';
+        if (c.y >= 0 && c.y + c.height <= b.y) return 'visível';
+        return `campo de ${c.y} a ${c.y + c.height}, barra em ${b.y}`;
+      },
+      { message: 'campo em foco escondido pela barra fixa' },
+    )
+    .toBe('visível');
+}
+
+// --- chave de API (textos fictícios) --------------------------------------------------
+
+export type Provedor = 'anthropic' | 'openai';
+
+export const CHAVE: Record<Provedor, string> = {
+  anthropic: 'chave-ficticia-anthropic-000',
+  openai: 'chave-ficticia-openai-000',
+};
+export const ROTULO_CHAVE: Record<Provedor, string> = {
+  anthropic: 'Chave de API da Anthropic',
+  openai: 'Chave de API da OpenAI',
+};
+
+export async function guardarChave(
+  page: Page,
+  provedor: Provedor,
+  lembrar = false,
+  inicio = './',
+): Promise<void> {
+  await page.goto(`${inicio}#/config`);
+  await campo(page, 'Provedor de IA').selectOption(provedor);
+  await campo(page, ROTULO_CHAVE[provedor]).fill(CHAVE[provedor]);
+  await page.getByLabel('Lembrar neste aparelho').setChecked(lembrar);
+  await botao(page, 'Guardar chave').click();
+  await expect(
+    page.getByText(
+      lembrar ? 'Chave guardada neste aparelho.' : 'Chave guardada até fechar esta aba.',
+    ),
+  ).toBeVisible();
+  await expect(campo(page, ROTULO_CHAVE[provedor])).toHaveValue('');
+}
+
+// --- artefatos do CI ------------------------------------------------------------------
+
+export const artefato = (info: TestInfo, nome: string): string =>
+  join(info.project.outputDir, 'artefatos', info.project.name, nome);
+
+export async function foto(page: Page, info: TestInfo, nome: string): Promise<void> {
+  const webkit = page.context().browser()?.browserType().name() === 'webkit';
+  if (webkit) await marcarCaptura(page, true);
+  await page.screenshot({ path: artefato(info, `${nome}.png`), fullPage: true });
+  if (webkit) await marcarCaptura(page, false);
+}
+
+/** A violação é enfileirada pelo navegador: a marca só muda depois de a fila andar. */
+const marcarCaptura = (page: Page, ligada: boolean): Promise<void> =>
+  page.evaluate(
+    (valor) =>
+      new Promise<void>((pronto) => {
+        setTimeout(() => {
+          (window as unknown as { __capturando?: boolean }).__capturando = valor;
+          pronto();
+        }, 100);
+      }),
+    ligada,
+  );
+
+/** Gera, baixa e guarda o PDF da tela atual. */
+export async function baixarPdf(
+  page: Page,
+  destino: string,
+): Promise<{ bytes: Buffer; nome: string }> {
+  await botao(page, 'Gerar PDF').click();
+  await expect(page.getByText('PDF pronto.')).toBeVisible();
+  const espera = page.waitForEvent('download');
+  await botao(page, 'Baixar PDF').click();
+  const baixado = await espera;
+  await baixado.saveAs(destino);
+  return { bytes: await readFile(destino), nome: baixado.suggestedFilename() };
+}
