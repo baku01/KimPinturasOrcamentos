@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pedirSugestao, type PedidoIA } from './index';
+
+// Todos os dados são fictícios; `fetch` é simulado.
+const CHAVE = 'chave-ficticia-openai';
+const URL_LOJA = 'https://loja-ficticia.example/lata';
+const fetchFalso = vi.fn<typeof fetch>();
+
+const pedido: PedidoIA = {
+  cidade: '',
+  uf: 'SP',
+  descricaoServico: 'pintar um quarto',
+  ambientes: [],
+  catalogo: [],
+  servicosAtuais: [],
+  insumos: [],
+  funcoes: [],
+  lojas: [],
+};
+
+const resposta = JSON.stringify({
+  servicos: [],
+  embalagens: [
+    { insumoId: 'i', tamanho: 18, precoReais: 111.11, loja: null, fonteUrl: URL_LOJA },
+  ],
+  funcoes: [],
+  extras: [],
+  avisos: [],
+});
+
+const buscaCom = (action: object) => ({ type: 'web_search_call', status: 'completed', action });
+const busca = buscaCom({
+  type: 'search',
+  sources: [{ type: 'url', url: `${URL_LOJA}?utm_source=openai` }],
+});
+const mensagem = (...content: object[]) => ({ type: 'message', role: 'assistant', content });
+const texto = (t: string) => ({ type: 'output_text', text: t, annotations: [] });
+
+const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
+const ok = (output: object[], resto: object = {}) =>
+  json({
+    status: 'completed',
+    output: [{ type: 'reasoning', summary: [] }, ...output],
+    usage: { input_tokens: 100, output_tokens: 20 },
+    ...resto,
+  });
+
+const pedir = (sinal = new AbortController().signal) =>
+  pedirSugestao({ provedor: 'openai', chave: CHAVE, modelo: 'gpt-6.2-sol', pedido, sinal });
+
+async function falha(codigo: string) {
+  const e: unknown = await pedir().then(
+    () => null,
+    (motivo: unknown) => motivo,
+  );
+  expect(e).toMatchObject({ name: 'ErroIA', codigo });
+  const tudo = `${String(e)} ${JSON.stringify(e)} ${(e as Error).stack}`;
+  expect(tudo).not.toContain(CHAVE);
+}
+
+beforeEach(() => {
+  fetchFalso.mockReset();
+  vi.stubGlobal('fetch', fetchFalso);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('OpenAI', () => {
+  it('devolve a sugestão e o consumo, com a chave só no cabeçalho da OpenAI', async () => {
+    fetchFalso.mockResolvedValueOnce(ok([busca, mensagem(texto(resposta))]));
+    const r = await pedir();
+    expect(r.sugestao.embalagens[0]?.fonteUrl).toBe(URL_LOJA);
+    expect(r).toMatchObject({ buscas: 1, tokensEntrada: 100, tokensSaida: 20 });
+
+    expect(fetchFalso).toHaveBeenCalledTimes(1);
+    const [url, opcoes] = fetchFalso.mock.calls[0]!;
+    expect(url).toBe('https://api.openai.com/v1/responses');
+    const cabecalhos = new Headers(opcoes?.headers);
+    expect(cabecalhos.get('authorization')).toBe(`Bearer ${CHAVE}`);
+    expect(cabecalhos.get('x-api-key')).toBeNull();
+    expect(String(opcoes?.body)).not.toContain(CHAVE);
+    const corpo = JSON.parse(String(opcoes?.body));
+    expect(corpo).toMatchObject({
+      store: false,
+      max_tool_calls: 6,
+      include: ['web_search_call.action.sources'],
+      tools: [{ type: 'web_search', user_location: { country: 'BR', region: 'SP' } }],
+      text: { format: { type: 'json_schema', strict: true } },
+    });
+    expect(corpo.tools[0].user_location).not.toHaveProperty('city');
+  });
+
+  it('aceita URL de página aberta e rejeita URL não consultada', async () => {
+    fetchFalso.mockResolvedValueOnce(
+      ok([buscaCom({ type: 'open_page', url: URL_LOJA }), mensagem(texto(resposta))]),
+    );
+    expect((await pedir()).sugestao.embalagens[0]?.fonteUrl).toBe(URL_LOJA);
+
+    fetchFalso.mockResolvedValueOnce(ok([mensagem(texto(resposta))]));
+    expect((await pedir()).sugestao.embalagens[0]?.fonteUrl).toBeNull();
+  });
+
+  it('lê a última mensagem', async () => {
+    fetchFalso.mockResolvedValueOnce(
+      ok([mensagem(texto('Vou pesquisar.')), busca, mensagem(texto(resposta))]),
+    );
+    await expect(pedir()).resolves.toMatchObject({ buscas: 1 });
+  });
+
+  it.each([
+    [401, {}, 'chave'],
+    [403, {}, 'permissao'],
+    [429, { type: 'rate_limit_error', code: 'rate_limit_exceeded' }, 'limite'],
+    [429, { type: 'insufficient_quota' }, 'saldo'],
+    [429, { code: 'credit_balance_exhausted' }, 'saldo'],
+    [429, { code: 'project_spend_limit_exceeded' }, 'saldo'],
+    [400, { type: 'invalid_request_error' }, 'indisponivel'],
+    [500, {}, 'indisponivel'],
+    [503, {}, 'indisponivel'],
+  ])('erro %i %o', async (status, detalhes, codigo) => {
+    fetchFalso.mockImplementation(async () =>
+      json({ error: { message: `eco ${CHAVE}`, ...detalhes } }, status),
+    );
+    await falha(codigo);
+    expect(fetchFalso).toHaveBeenCalledTimes(1); // sem repetição automática
+  });
+
+  it('erro que não é JSON', async () => {
+    fetchFalso.mockResolvedValueOnce(new Response('<html>erro</html>', { status: 502 }));
+    await falha('indisponivel');
+  });
+
+  it('falha de conexão não repassa o erro original', async () => {
+    fetchFalso.mockRejectedValue(new TypeError(`cabeçalho Bearer ${CHAVE}`));
+    await falha('rede');
+  });
+
+  it.each([
+    ['recusa', ok([mensagem({ type: 'refusal', refusal: 'não' })]), 'recusa'],
+    [
+      'truncada',
+      ok([mensagem(texto(resposta))], {
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+      }),
+      'resposta_invalida',
+    ],
+    ['com falha', ok([], { status: 'failed' }), 'indisponivel'],
+    ['sem mensagem', ok([busca]), 'resposta_invalida'],
+    ['com JSON inválido', ok([mensagem(texto('{'))]), 'resposta_invalida'],
+    ['fora do formato', json({ inesperado: true }), 'resposta_invalida'],
+  ])('resposta %s', async (_nome, simulada, codigo) => {
+    fetchFalso.mockResolvedValueOnce(simulada);
+    await falha(codigo);
+  });
+
+  it('cancelamento', async () => {
+    const controle = new AbortController();
+    fetchFalso.mockImplementation(async () => {
+      controle.abort();
+      throw new DOMException('abortado', 'AbortError');
+    });
+    await expect(pedir(controle.signal)).rejects.toMatchObject({ codigo: 'cancelado' });
+  });
+});
