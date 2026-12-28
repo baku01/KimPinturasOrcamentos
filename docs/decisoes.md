@@ -72,6 +72,10 @@ O resto daqueles documentos continua valendo.
     posição é aproximada, e o deslocamento pede os km digitados se saída e obra coincidirem.
     A rua vem do CEP, nunca do endereço da obra digitado, e o aviso de privacidade cita isso.
 
+21. **Orçamento guiado (R16 a R20):** contrato em `orcamento-guiado.md`, que prevalece sobre este
+    documento. Substitui a decisão 4 ("sem diária") quando o orçamento tem equipe, e a decisão 7:
+    o PDF padrão vira proposta, sem custos internos e sem origem dos preços.
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`
