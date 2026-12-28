@@ -72,24 +72,59 @@ describe('lerSugestao', () => {
     ['JSON inválido', 'isto não é JSON'],
     ['JSON truncado', '{"servicos":['],
     ['outro formato', '{"total": 10}'],
+    ['lista faltando', JSON.stringify({ ...vazia, avisos: undefined })],
+    ['lista que não é lista', JSON.stringify({ ...vazia, servicos: {} })],
+    ['campo a mais na raiz', JSON.stringify({ ...vazia, percentuais: { lucroPct: 99 } })],
   ])('rejeita %s', (_nome, resposta) => {
     expect(() => lerSugestao(resposta, [])).toThrow(
       expect.objectContaining({ codigo: 'resposta_invalida' }),
     );
   });
 
+  const ignorados = (n: number) =>
+    `Itens da resposta da IA ignorados por estarem fora do formato ou passarem de 30 por lista: ${n}.`;
+
   it.each([
-    ['preço negativo', { embalagens: [{ ...embalagem, precoReais: -1 }] }],
-    ['preço zero', { embalagens: [{ ...embalagem, precoReais: 0 }] }],
-    ['preço enorme', { embalagens: [{ ...embalagem, precoReais: 1e12 }] }],
-    ['preço como texto', { embalagens: [{ ...embalagem, precoReais: '10' }] }],
-    ['tamanho zero', { embalagens: [{ ...embalagem, tamanho: 0 }] }],
-    ['demãos demais', { servicos: [{ ...servico, demaos: 500 }] }],
-    ['demãos fracionadas', { servicos: [{ ...servico, demaos: 1.5 }] }],
-    ['lista longa demais', { servicos: Array.from({ length: 31 }, () => servico) }],
-    ['texto longo demais', { avisos: ['a'.repeat(1001)] }],
-    ['campo a mais', { percentuais: { lucroPct: 99 } }],
-  ])('rejeita %s', (_nome, parte) => {
-    expect(() => ler(parte)).toThrow(expect.objectContaining({ codigo: 'resposta_invalida' }));
+    ['preço negativo', { precoReais: -1 }],
+    ['preço zero', { precoReais: 0 }],
+    ['preço enorme', { precoReais: 1e12 }],
+    ['preço como texto', { precoReais: '10' }],
+    ['tamanho zero', { tamanho: 0 }],
+    ['campo a mais', { extra: 'x' }],
+  ])('descarta só a embalagem com %s', (_nome, defeito) => {
+    const lida = ler({ embalagens: [{ ...embalagem, ...defeito }, embalagem] });
+    expect(lida.embalagens).toEqual([embalagem]);
+    expect(lida.avisos).toEqual([ignorados(1)]);
+  });
+
+  it.each([
+    ['demãos demais', { demaos: 500 }],
+    ['demãos fracionadas', { demaos: 1.5 }],
+    ['superfície inexistente', { superficie: 'piso' }],
+  ])('descarta só o serviço com %s', (_nome, defeito) => {
+    const lida = ler({ servicos: [servico, { ...servico, ...defeito }] });
+    expect(lida.servicos).toEqual([servico]);
+    expect(lida.avisos).toEqual([ignorados(1)]);
+  });
+
+  it('soma os itens ignorados de todas as listas e mantém os avisos válidos', () => {
+    const lida = ler({
+      funcoes: [null],
+      extras: [{ descricao: 'Andaime' }],
+      avisos: ['a'.repeat(1001), 'Confira o preço.'],
+    });
+    expect(lida.funcoes).toEqual([]);
+    expect(lida.extras).toEqual([]);
+    expect(lida.avisos).toEqual(['Confira o preço.', ignorados(3)]);
+  });
+
+  it('corta cada lista em 30 itens válidos e conta o resto', () => {
+    const lida = ler({
+      servicos: [{ ...servico, demaos: 500 }, ...Array.from({ length: 31 }, () => servico)],
+      avisos: Array.from({ length: 32 }, (_, i) => `aviso ${i}`),
+    });
+    expect(lida.servicos).toHaveLength(30);
+    expect(lida.avisos).toHaveLength(31);
+    expect(lida.avisos.at(-1)).toBe(ignorados(4));
   });
 });

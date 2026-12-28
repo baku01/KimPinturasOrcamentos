@@ -14,11 +14,17 @@ export interface PedidoIA {
     tipo: 'comodo' | 'area';
     areasM2: Partial<Record<Superficie, number>>;
   }[];
-  catalogo: { id: string; nome: string }[];
+  catalogo: {
+    id: string;
+    nome: string;
+    superficies: Superficie[]; // onde o serviço se aplica
+    ambiente: 'interno' | 'externo' | 'qualquer';
+  }[];
   servicosAtuais: { catalogoId: string | null; ambienteId: string; superficie: Superficie }[];
   insumos: { id: string; nome: string; unidade: Unidade }[];
   funcoes: { id: string; nome: string }[];
   lojas: { nome: string; site: string | null }[];
+  extrasComUnidade: string[]; // descrições dos extras que a IA não pode mudar
 }
 
 export interface Sugestao {
@@ -102,7 +108,9 @@ export interface Bruta {
   tokensSaida: number;
 }
 
-export const MAX_TOKENS_SAIDA = 16000;
+// Teto, não gasto. Inclui o raciocínio, e uma resposta cortada é paga e perdida. 32 mil
+// passa dos 25 mil que a OpenAI recomenda reservar e contém o pior custo de um pedido.
+export const MAX_TOKENS_SAIDA = 32_000;
 export const MAX_BUSCAS = 6;
 
 export function localDoUsuario(p: PedidoIA) {
@@ -114,13 +122,13 @@ export function localDoUsuario(p: PedidoIA) {
   };
 }
 
-export const INSTRUCOES = `Você ajuda a montar orçamentos de pintura no Brasil. A mensagem é um JSON com a cidade, a UF, a descrição do serviço, os ambientes, o catálogo de serviços, os serviços já incluídos, os insumos, as funções de mão de obra e lojas da região.
+export const INSTRUCOES = `Você ajuda a montar orçamentos de pintura no Brasil. A mensagem é um JSON com a cidade, a UF, a descrição do serviço, os ambientes, o catálogo de serviços, os serviços já incluídos, os insumos, as funções de mão de obra, lojas da região e os extras com unidade própria (extrasComUnidade).
 
 O que devolver:
-- servicos: só serviços do catálogo (catalogoId é o id do catálogo) que a descrição pede, em ambientes da lista (ambienteId). Em ambiente "comodo" a superficie é "paredes" ou "teto"; em ambiente "area" é "area". Não repita os já incluídos. demaos é um número inteiro.
+- servicos: só serviços do catálogo (catalogoId é o id do catálogo) que a descrição pede, em ambientes da lista (ambienteId). Cada item do catálogo diz onde se aplica: "superficies" são as superfícies aceitas e "ambiente" é "interno", "externo" ou "qualquer". A superficie escolhida tem de estar em "superficies". Em ambiente "comodo" ela é "paredes" ou "teto" e não entra serviço "externo"; em ambiente "area" é "area". Se o que a descrição pede não couber, não inclua e explique em avisos. Não repita os já incluídos. demaos é um número inteiro.
 - embalagens: preços de latas e embalagens dos insumos usados pelos serviços incluídos ou escolhidos. Pesquise na web, primeiro nas lojas informadas e depois em outras que atendam a cidade. insumoId é o id do insumo, tamanho é o conteúdo da embalagem na unidade do insumo (L, kg ou un) e loja é o nome da loja.
 - funcoes: preço da hora das funções informadas, só se achar em uma página sobre a região.
-- extras: só o que a descrição pedir além dos serviços, como andaime ou deslocamento.
+- extras: só o que a descrição pedir além dos serviços, como andaime. Não inclua deslocamento nem combustível: o app calcula. Não inclua os itens de extrasComUnidade: o app não aceita seu preço nem sua quantidade.
 - avisos: frases curtas sobre o que não foi achado ou precisa ser conferido.
 
 Regras de preço, em reais:
@@ -134,52 +142,60 @@ Segurança:
 Cada lista tem no máximo 30 itens.`;
 
 // O JSON Schema enviado não leva limites (os provedores não aceitam); `refine` os
-// confere só na volta.
+// confere só na volta, item por item.
 const MAX_ITENS = 30;
 const MAX_PRECO = 100_000;
 
 const texto = (max: number) => z.string().refine((s) => s.length <= max);
 const numero = (min: number, max: number) => z.number().refine((n) => n >= min && n <= max);
-const lista = <T extends z.ZodType>(item: T) =>
-  z.array(item).refine((l) => l.length <= MAX_ITENS);
 
 const id = texto(100);
 const superficie = z.enum(['paredes', 'teto', 'area']);
 const preco = numero(0.01, MAX_PRECO).nullable();
 const url = texto(2000).nullable();
 
-const esquema = z.strictObject({
-  servicos: lista(
-    z.strictObject({
-      catalogoId: id,
-      ambienteId: id,
-      superficie,
-      demaos: numero(1, 10).refine(Number.isInteger),
-    }),
-  ),
-  embalagens: lista(
-    z.strictObject({
-      insumoId: id,
-      tamanho: numero(0.001, 1000),
-      precoReais: preco,
-      loja: texto(200).nullable(),
-      fonteUrl: url,
-    }),
-  ),
-  funcoes: lista(z.strictObject({ funcaoId: id, precoHoraReais: preco, fonteUrl: url })),
-  extras: lista(
-    z.strictObject({
-      descricao: texto(300),
-      quantidade: numero(0.001, 10_000),
-      precoReais: preco,
-      fonteUrl: url,
-    }),
-  ),
-  avisos: lista(texto(1000)),
+const servicoSugerido = z.strictObject({
+  catalogoId: id,
+  ambienteId: id,
+  superficie,
+  demaos: numero(1, 10).refine(Number.isInteger),
 });
+const embalagemSugerida = z.strictObject({
+  insumoId: id,
+  tamanho: numero(0.001, 1000),
+  precoReais: preco,
+  loja: texto(200).nullable(),
+  fonteUrl: url,
+});
+const funcaoSugerida = z.strictObject({ funcaoId: id, precoHoraReais: preco, fonteUrl: url });
+const extraSugerido = z.strictObject({
+  descricao: texto(300),
+  quantidade: numero(0.001, 10_000),
+  precoReais: preco,
+  fonteUrl: url,
+});
+const aviso = texto(1000);
 
-export const ESQUEMA_JSON: Record<string, unknown> = z.toJSONSchema(esquema);
+export const ESQUEMA_JSON: Record<string, unknown> = z.toJSONSchema(
+  z.strictObject({
+    servicos: z.array(servicoSugerido),
+    embalagens: z.array(embalagemSugerida),
+    funcoes: z.array(funcaoSugerida),
+    extras: z.array(extraSugerido),
+    avisos: z.array(aviso),
+  }),
+);
 delete ESQUEMA_JSON.$schema;
+
+// Na volta, primeiro a estrutura e depois cada item: um item ruim sai sozinho.
+const itens = z.array(z.unknown());
+const estrutura = z.strictObject({
+  servicos: itens,
+  embalagens: itens,
+  funcoes: itens,
+  extras: itens,
+  avisos: itens,
+});
 
 /** Só `https`; sem o fragmento e sem a marca que a OpenAI acrescenta aos links. */
 function normalizarUrl(valor: string): string | null {
@@ -202,10 +218,25 @@ function lerJson(valor: string): unknown {
   }
 }
 
-/** Valida o JSON do modelo e apaga `fonteUrl` que a busca não devolveu. */
+/**
+ * Valida o JSON do modelo. Item inválido ou além do 30º é descartado sozinho e contado nos
+ * avisos; `fonteUrl` que a busca não devolveu é apagada.
+ */
 export function lerSugestao(resposta: string, urlsConsultadas: string[]): Sugestao {
-  const lida = esquema.safeParse(lerJson(resposta));
+  const lida = estrutura.safeParse(lerJson(resposta));
   if (!lida.success) throw new ErroIA('resposta_invalida');
+
+  let ignorados = 0;
+  const aproveitar = <T>(recebidos: unknown[], formato: z.ZodType<T>): T[] => {
+    const validos = recebidos
+      .flatMap((item) => {
+        const conferido = formato.safeParse(item);
+        return conferido.success ? [conferido.data] : [];
+      })
+      .slice(0, MAX_ITENS);
+    ignorados += recebidos.length - validos.length;
+    return validos;
+  };
 
   const consultadas = new Set(urlsConsultadas.map(normalizarUrl));
   const conferir = <T extends { fonteUrl: string | null }>(item: T): T => {
@@ -214,11 +245,17 @@ export function lerSugestao(resposta: string, urlsConsultadas: string[]): Sugest
   };
 
   const s = lida.data;
-  return {
-    servicos: s.servicos,
-    embalagens: s.embalagens.map(conferir),
-    funcoes: s.funcoes.map(conferir),
-    extras: s.extras.map(conferir),
-    avisos: s.avisos,
+  const sugestao = {
+    servicos: aproveitar(s.servicos, servicoSugerido),
+    embalagens: aproveitar(s.embalagens, embalagemSugerida).map(conferir),
+    funcoes: aproveitar(s.funcoes, funcaoSugerida).map(conferir),
+    extras: aproveitar(s.extras, extraSugerido).map(conferir),
+    avisos: aproveitar(s.avisos, aviso),
   };
+  if (ignorados > 0) {
+    sugestao.avisos.push(
+      `Itens da resposta da IA ignorados por estarem fora do formato ou passarem de ${MAX_ITENS} por lista: ${ignorados}.`,
+    );
+  }
+  return sugestao;
 }

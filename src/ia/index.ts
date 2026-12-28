@@ -1,7 +1,21 @@
 // IA opcional: monta o pedido (sem dados do cliente), chama o provedor escolhido e
 // aplica a sugestão que o usuário aceitar.
-import { adicionarServico, CATALOGO, novoOrcamento } from '../padroes';
-import type { Ambiente, Loja, Orcamento, Preco, Provedor, Superficie } from '../tipos';
+import {
+  adicionarServico,
+  CATALOGO,
+  EXTRAS_SUGERIDOS,
+  novoOrcamento,
+  superficiesDoServico,
+} from '../padroes';
+import type {
+  Ambiente,
+  Extra,
+  Loja,
+  Orcamento,
+  Preco,
+  Provedor,
+  Superficie,
+} from '../tipos';
 import { pedirAnthropic } from './anthropic';
 import { ErroIA, lerSugestao, type PedidoIA, type Sugestao } from './esquema';
 import { pedirOpenAI } from './openai';
@@ -35,10 +49,17 @@ function areasDoAmbiente({ medidas, vaos }: Ambiente): Partial<Record<Superficie
   };
 }
 
+const PALAVRA = /[\p{L}\p{M}\p{N}]+/gu;
+const PREPOSICOES = ['das', 'dos', 'del', 'der', 'van', 'von']; // as de 2 letras nem contam
+
+const semAcento = (s: string) =>
+  s.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+
 /** Tira do texto livre o nome, o contato e o endereço do cliente, se foram repetidos nele. */
 function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string {
   let limpo = texto;
-  for (const dado of [cliente.nome, cliente.contato, cliente.enderecoObra]) {
+  // Contato e endereço antes do nome, que pode fazer parte deles.
+  for (const dado of [cliente.contato, cliente.enderecoObra, cliente.nome]) {
     const trecho = dado.trim();
     if (trecho.length < 3) continue;
     const literal = trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -47,7 +68,74 @@ function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string
       '[removido]',
     );
   }
-  return limpo;
+  // Depois cada parte do nome ("dona Ana" para "Ana Souza"), só como palavra inteira.
+  const partes = new Set(
+    semAcento(cliente.nome)
+      .match(PALAVRA)
+      ?.filter((parte) => parte.length >= 3 && !PREPOSICOES.includes(parte)),
+  );
+  return limpo.replace(PALAVRA, (palavra) =>
+    partes.has(semAcento(palavra)) ? '[removido]' : palavra,
+  );
+}
+
+/** Cômodo recebe paredes ou teto, nunca serviço externo; ambiente medido por área, só 'area'. */
+function servicoCabe(
+  catalogoId: string,
+  superficie: Superficie,
+  tipo: Ambiente['medidas']['tipo'],
+): boolean {
+  const { superficies, ambiente } = superficiesDoServico(catalogoId);
+  if ((tipo === 'area') !== (superficie === 'area')) return false;
+  if (tipo === 'comodo' && ambiente === 'externo') return false;
+  return superficies.includes(superficie);
+}
+
+/** Tira os serviços que `aplicarSugestao` ignoraria e conta isso nos avisos da prévia. */
+function semServicosQueNaoCabem(s: Sugestao, pedido: PedidoIA): Sugestao {
+  const servicos = s.servicos.filter((item) => {
+    const ambiente = pedido.ambientes.find((a) => a.id === item.ambienteId);
+    return ambiente !== undefined && servicoCabe(item.catalogoId, item.superficie, ambiente.tipo);
+  });
+  const fora = s.servicos.filter((item) => !servicos.includes(item));
+  if (fora.length === 0) return s;
+  // Só nomes do catálogo do app: id inventado pela IA não é repetido.
+  const nomes = new Set(
+    fora.flatMap((item) => CATALOGO.find((c) => c.id === item.catalogoId)?.nome ?? []),
+  );
+  const lista = nomes.size > 0 ? ` ${[...nomes].join('; ')}.` : '';
+  const texto = `Serviços sugeridos que não servem ao ambiente ou à superfície e ficaram de fora: ${fora.length}.${lista}`;
+  return { ...s, servicos, avisos: [...s.avisos, texto] };
+}
+
+const chaveDe = (descricao: string) => descricao.trim().toLocaleLowerCase('pt-BR');
+
+// Ida à obra é calculada pelo app: a IA não cria nem muda.
+const ehDeslocamento = (descricao: string) =>
+  /\b(deslocamentos?|combustivel|gasolina)\b/.test(semAcento(descricao));
+
+/** Quantidade e preço estão na unidade do próprio extra, que a IA não conhece. */
+const temUnidadePropria = (e: Extra) => e.unidade !== undefined || e.deslocamento !== undefined;
+
+function extrasComUnidade({ extras, cliente }: Orcamento): string[] {
+  const doApp = new Set(EXTRAS_SUGERIDOS.map((e) => e.nome));
+  return extras
+    .filter(temUnidadePropria)
+    .map(({ descricao }) =>
+      doApp.has(descricao) ? descricao : semDadosDoCliente(descricao, cliente),
+    );
+}
+
+/** Tira os extras que a IA não pode criar nem mudar e conta isso nos avisos da prévia. */
+function semExtrasDoApp(s: Sugestao, pedido: PedidoIA): Sugestao {
+  const protegidos = new Set(pedido.extrasComUnidade.map(chaveDe));
+  const extras = s.extras.filter(
+    (e) => !ehDeslocamento(e.descricao) && !protegidos.has(chaveDe(e.descricao)),
+  );
+  const fora = s.extras.length - extras.length;
+  if (fora === 0) return s;
+  const texto = `Extras sugeridos que ficaram de fora, porque o app calcula o deslocamento e a IA não muda extra com unidade própria: ${fora}.`;
+  return { ...s, extras, avisos: [...s.avisos, texto] };
 }
 
 /**
@@ -68,15 +156,18 @@ function itensComPreco(o: Orcamento) {
   const porId = <T extends { id: string; nome: string }>(itens: T[]) => [
     ...new Map(itens.map((i) => [i.id, i])).values(),
   ];
+  // Nome que veio do catálogo não é limpo: um cliente "Branca" cortaria a "tinta branca".
+  const doApp = new Set([...completo.insumos, ...completo.funcoes].map((i) => i.nome));
+  const limpar = (nome: string) => (doApp.has(nome) ? nome : semDadosDoCliente(nome, o.cliente));
   return {
     insumos: porId([...completo.insumos, ...o.insumos]).map(({ id, nome, unidade }) => ({
       id,
-      nome: semDadosDoCliente(nome, o.cliente),
+      nome: limpar(nome),
       unidade,
     })),
     funcoes: porId([...completo.funcoes, ...o.funcoes]).map(({ id, nome }) => ({
       id,
-      nome: semDadosDoCliente(nome, o.cliente),
+      nome: limpar(nome),
     })),
   };
 }
@@ -91,7 +182,7 @@ export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: stri
       tipo: a.medidas.tipo,
       areasM2: areasDoAmbiente(a),
     })),
-    catalogo: CATALOGO.map(({ id, nome }) => ({ id, nome })),
+    catalogo: CATALOGO.map(({ id, nome }) => ({ id, nome, ...superficiesDoServico(id) })),
     servicosAtuais: o.servicos.map(({ catalogoId, ambienteId, superficie }) => ({
       catalogoId,
       ambienteId,
@@ -101,6 +192,7 @@ export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: stri
     lojas: lojas
       .flatMap(({ nome, site }) => (nome ? [{ nome, site }] : []))
       .slice(0, MAX_LOJAS),
+    extrasComUnidade: extrasComUnidade(o),
   };
 }
 
@@ -119,7 +211,8 @@ export async function pedirSugestao(a: {
 
   const pedir = provedor === 'anthropic' ? pedirAnthropic : pedirOpenAI;
   const { texto, urls, ...consumo } = await pedir({ chave, modelo, pedido, sinal });
-  return { sugestao: lerSugestao(texto, urls), ...consumo };
+  const cabem = semServicosQueNaoCabem(lerSugestao(texto, urls), pedido);
+  return { sugestao: semExtrasDoApp(cabem, pedido), ...consumo };
 }
 
 /** Preço nulo ou de tabela de referência pode ser trocado; os demais ficam. */
@@ -144,8 +237,9 @@ export function aplicarSugestao(
   // Serviços primeiro: são eles que trazem os insumos e as funções a precificar.
   for (const item of s.servicos) {
     const ambiente = novo.ambientes.find((a) => a.id === item.ambienteId);
-    if (!ambiente || !CATALOGO.some((c) => c.id === item.catalogoId)) continue;
-    if ((ambiente.medidas.tipo === 'area') !== (item.superficie === 'area')) continue;
+    if (!ambiente || !servicoCabe(item.catalogoId, item.superficie, ambiente.medidas.tipo)) {
+      continue;
+    }
     const repetido = novo.servicos.some(
       (x) =>
         x.catalogoId === item.catalogoId &&
@@ -196,15 +290,15 @@ export function aplicarSugestao(
     };
   }
 
-  const chaveDe = (descricao: string) => descricao.trim().toLocaleLowerCase('pt-BR');
   for (const item of s.extras) {
     const descricao = item.descricao.trim();
-    if (!descricao) continue;
+    if (!descricao || ehDeslocamento(descricao)) continue;
     const preco: Preco =
       item.precoReais === null
         ? { centavos: null, origem: null }
         : precoIA(item.precoReais, item.fonteUrl);
     const atual = novo.extras.find((e) => chaveDe(e.descricao) === chaveDe(descricao));
+    if (atual && temUnidadePropria(atual)) continue;
     novo = {
       ...novo,
       extras: atual

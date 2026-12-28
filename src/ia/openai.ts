@@ -68,7 +68,12 @@ function erroHttp(status: number, corpo: unknown): ErroIA {
 }
 
 export async function pedirOpenAI({ chave, modelo, pedido, sinal }: Chamada): Promise<Bruta> {
-  const limite = AbortSignal.timeout(LIMITE_MS);
+  // Sem `AbortSignal.any`, que falta no Safari anterior ao 17.4: um controle só para o
+  // cancelamento e o tempo limite. Sinal já abortado é barrado em `pedirSugestao`.
+  const controle = new AbortController();
+  const abortar = () => controle.abort();
+  sinal.addEventListener('abort', abortar);
+  const temporizador = setTimeout(abortar, LIMITE_MS);
   let status: number;
   let texto: string;
   try {
@@ -88,15 +93,21 @@ export async function pedirOpenAI({ chave, modelo, pedido, sinal }: Chamada): Pr
         instructions: INSTRUCOES,
         input: JSON.stringify(pedido),
       }),
-      signal: AbortSignal.any([sinal, limite]),
+      signal: controle.signal,
     });
     status = resposta.status;
     texto = await resposta.text();
   } catch {
     // O erro original não é repassado: pode conter o cabeçalho com a chave.
     if (sinal.aborted) throw new ErroIA('cancelado');
-    if (limite.aborted) throw new ErroIA('indisponivel', 'A IA demorou demais para responder.');
+    // Abortado sem cancelamento do usuário: foi o temporizador.
+    if (controle.signal.aborted) {
+      throw new ErroIA('indisponivel', 'A IA demorou demais para responder.');
+    }
     throw new ErroIA('rede');
+  } finally {
+    clearTimeout(temporizador);
+    sinal.removeEventListener('abort', abortar);
   }
 
   const corpo = lerJson(texto);

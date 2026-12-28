@@ -16,6 +16,7 @@ const pedido: PedidoIA = {
   insumos: [],
   funcoes: [],
   lojas: [],
+  extrasComUnidade: [],
 };
 
 const resposta = JSON.stringify({
@@ -148,6 +149,7 @@ describe('Anthropic', () => {
     expect(corpo).not.toHaveProperty('fallbacks');
     expect(corpo).toMatchObject({
       model: 'claude-sonnet-5-6',
+      max_tokens: 32000,
       stream: true,
       output_config: { format: { type: 'json_schema' } },
       tools: [

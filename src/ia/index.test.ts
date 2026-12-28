@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calcular } from '../calculo';
-import { adicionarServico, novoOrcamento } from '../padroes';
+import { adicionarServico, novoExtra, novoOrcamento } from '../padroes';
 import type { Loja, Orcamento, Preco } from '../tipos';
-import { aplicarSugestao, MODELOS, montarPedido, type Sugestao } from './index';
+import {
+  aplicarSugestao,
+  MODELOS,
+  montarPedido,
+  pedirSugestao,
+  type Sugestao,
+} from './index';
 
 // Todos os dados são fictícios.
 const HOJE = '2026-01-02';
@@ -93,6 +99,75 @@ describe('montarPedido', () => {
     expect(pedido.funcoes.length).toBeGreaterThan(0);
   });
 
+  it('remove cada parte do nome, sem distinguir maiúsculas nem acentos', () => {
+    const o: Orcamento = {
+      ...orcamento(),
+      cliente: { nome: 'Ána Souza dos Testes', contato: '', enderecoObra: '' },
+    };
+    const descrever = (texto: string) => montarPedido(o, [], texto).descricaoServico;
+    expect(descrever('casa da dona Ana, portão do SOUZA e varanda dos fundos')).toBe(
+      'casa da dona [removido], portão do [removido] e varanda dos fundos',
+    );
+    expect(descrever('DONA ÂNA'.normalize('NFD'))).toBe('DONA [removido]');
+    // "ana" dentro de outra palavra fica.
+    const comum = 'lixar a persiana e a veneziana da varanda na semana que vem, com a Anabela';
+    expect(descrever(comum)).toBe(comum);
+  });
+
+  it('remove o contato inteiro mesmo quando ele contém o nome', () => {
+    const o: Orcamento = {
+      ...orcamento(),
+      cliente: { nome: 'Ana Souza', contato: 'ana@exemplo.invalid', enderecoObra: '' },
+    };
+    const pedido = montarPedido(o, [], 'falar em ana@exemplo.invalid');
+    expect(pedido.descricaoServico).toBe('falar em [removido]');
+  });
+
+  it('não corta os nomes do catálogo que coincidem com o nome do cliente', () => {
+    const o: Orcamento = {
+      ...orcamento(),
+      cliente: { nome: 'Branca Pintor', contato: '', enderecoObra: '' },
+      insumos: [
+        { id: 'meu', nome: 'Tinta da Branca', unidade: 'L', perdaPct: 0, embalagens: [] },
+      ],
+    };
+    const pedido = montarPedido(o, [], 'parede da Branca');
+    expect(pedido.descricaoServico).toBe('parede da [removido]');
+    const nomes = pedido.insumos.map((i) => i.nome);
+    expect(nomes).toContain('Tinta acrílica premium branca fosca');
+    expect(nomes).toContain('Tinta da [removido]');
+    expect(pedido.funcoes.map((f) => f.nome)).toContain('Pintor');
+  });
+
+  it('diz onde cada serviço do catálogo se aplica', () => {
+    const { catalogo } = montarPedido(orcamento(), [], '');
+    expect(catalogo.find((c) => c.id === 'pintura-teto')).toMatchObject({
+      superficies: ['teto'],
+      ambiente: 'interno',
+    });
+    expect(catalogo.find((c) => c.id === 'pintura-parede-externa')).toMatchObject({
+      superficies: ['area'],
+      ambiente: 'externo',
+    });
+  });
+
+  it('manda só as descrições dos extras com unidade própria, sem dados do cliente', () => {
+    const semPreco: Preco = { centavos: null, origem: null };
+    const o: Orcamento = {
+      ...orcamento(),
+      cliente: { nome: 'Fachada Fictícia', contato: '', enderecoObra: '' },
+      extras: [
+        novoExtra('andaime-fachada-aluguel', 'SP'),
+        { id: 'x1', descricao: 'Caçamba da Fictícia', quantidade: 1, preco: semPreco, unidade: 'un' },
+        { id: 'x2', descricao: 'Lona', quantidade: 1, preco: semPreco },
+      ],
+    };
+    expect(montarPedido(o, [], '').extrasComUnidade).toEqual([
+      'Aluguel de andaime de fachada', // nome do app, não é cortado
+      'Caçamba da [removido]',
+    ]);
+  });
+
   it('manda no máximo 15 lojas com nome, só com nome e site', () => {
     const lojas = [loja(0, null), ...Array.from({ length: 20 }, (_, i) => loja(i + 1, `L${i}`))];
     const pedido = montarPedido(orcamento(), lojas, '');
@@ -143,6 +218,109 @@ describe('aplicarSugestao', () => {
         funcoes: [{ funcaoId: 'nao-existe', precoHoraReais: 10, fonteUrl: null }],
       },
       'anthropic',
+      HOJE,
+    );
+    expect(novo).toEqual(base);
+  });
+
+  it('ignora serviço em superfície que ele não aceita', () => {
+    const base = orcamento();
+    const novo = aplicarSugestao(
+      base,
+      {
+        ...vazia,
+        servicos: [
+          { ...servico, superficie: 'teto' }, // pintura de parede no teto
+          { ...servico, catalogoId: 'pintura-teto' }, // pintura de teto na parede
+        ],
+      },
+      'openai',
+      HOJE,
+    );
+    expect(novo).toEqual(base);
+  });
+
+  it('ignora serviço externo em cômodo e o aceita em ambiente por área', () => {
+    const externo = { catalogoId: 'pintura-parede-externa', demaos: 2 };
+    const base = orcamento();
+    const noComodo = aplicarSugestao(
+      base,
+      {
+        ...vazia,
+        servicos: [
+          { ...externo, ambienteId: 'amb1', superficie: 'paredes' },
+          { ...externo, ambienteId: 'amb1', superficie: 'teto' },
+        ],
+      },
+      'openai',
+      HOJE,
+    );
+    expect(noComodo).toEqual(base);
+
+    const naArea = aplicarSugestao(
+      base,
+      { ...vazia, servicos: [{ ...externo, ambienteId: 'amb2', superficie: 'area' }] },
+      'openai',
+      HOJE,
+    );
+    expect(naArea.servicos).toHaveLength(1);
+  });
+
+  const extraDaIA = (descricao: string) => ({
+    descricao,
+    quantidade: 5,
+    precoReais: 12.34,
+    fonteUrl: null,
+  });
+  const semPreco: Preco = { centavos: null, origem: null };
+
+  it('não altera preço nem quantidade de extra com unidade própria ou de deslocamento', () => {
+    const base: Orcamento = {
+      ...orcamento(),
+      extras: [
+        novoExtra('andaime-fachada-aluguel', 'SP'),
+        {
+          id: 'x1',
+          descricao: 'Ida à obra',
+          quantidade: 3,
+          preco: semPreco,
+          deslocamento: {
+            kmIdaVolta: 10,
+            kmEstimado: false,
+            consumoKmPorL: 10,
+            precoLitro: 500,
+            outrosPorDia: 0,
+          },
+        },
+        { id: 'x2', descricao: 'Lona', quantidade: 2, preco: semPreco },
+      ],
+    };
+    const novo = aplicarSugestao(
+      base,
+      {
+        ...vazia,
+        extras: ['aluguel de andaime de fachada', 'Ida à obra', 'lona'].map(extraDaIA),
+      },
+      'openai',
+      HOJE,
+    );
+    expect(novo.extras.slice(0, 2)).toEqual(base.extras.slice(0, 2));
+    expect(novo.extras).toHaveLength(3);
+    // Controle: sem unidade, o preço pendente é preenchido e a quantidade fica.
+    expect(novo.extras[2]).toMatchObject({ quantidade: 2, preco: { centavos: 1234 } });
+  });
+
+  it('não cria extra de deslocamento nem de combustível', () => {
+    const base = orcamento();
+    const novo = aplicarSugestao(
+      base,
+      {
+        ...vazia,
+        extras: ['Deslocamento', 'DESLOCAMENTOS da equipe', 'Combustível', 'Gasolina'].map(
+          extraDaIA,
+        ),
+      },
+      'openai',
       HOJE,
     );
     expect(novo).toEqual(base);
@@ -261,7 +439,7 @@ describe('aplicarSugestao', () => {
         ...vazia,
         extras: [
           { descricao: ' andaime ', quantidade: 9, precoReais: 1, fonteUrl: null },
-          { descricao: 'Deslocamento', quantidade: 1, precoReais: null, fonteUrl: null },
+          { descricao: 'Caçamba', quantidade: 1, precoReais: null, fonteUrl: null },
         ],
       },
       'openai',
@@ -270,8 +448,74 @@ describe('aplicarSugestao', () => {
     expect(novo.extras).toHaveLength(2);
     expect(novo.extras[0]).toEqual(base.extras[0]);
     expect(novo.extras[1]).toMatchObject({
-      descricao: 'Deslocamento',
+      descricao: 'Caçamba',
       preco: { centavos: null, origem: null },
     });
+  });
+});
+
+describe('pedirSugestao', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Simula a OpenAI devolvendo `sugestao`. */
+  async function sugerir(o: Orcamento, sugestao: Sugestao) {
+    const content = [{ type: 'output_text', text: JSON.stringify(sugestao) }];
+    const corpo = { status: 'completed', output: [{ type: 'message', content }] };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(corpo))),
+    );
+    const resposta = await pedirSugestao({
+      provedor: 'openai',
+      chave: 'chave-ficticia',
+      modelo: 'gpt-6.2-sol',
+      pedido: montarPedido(o, [], 'pintar'),
+      sinal: new AbortController().signal,
+    });
+    return resposta.sugestao;
+  }
+
+  it('tira os extras que a IA não pode criar ou mudar e conta nos avisos', async () => {
+    const o: Orcamento = { ...orcamento(), extras: [novoExtra('andaime-fachada-aluguel', 'SP')] };
+    const extra = (descricao: string) => ({
+      descricao,
+      quantidade: 1,
+      precoReais: null,
+      fonteUrl: null,
+    });
+    const lida = await sugerir(o, {
+      ...vazia,
+      extras: ['aluguel de andaime de fachada', 'Deslocamento', 'Lona'].map(extra),
+    });
+    expect(lida.extras).toEqual([extra('Lona')]);
+    expect(lida.avisos).toEqual([
+      'Extras sugeridos que ficaram de fora, porque o app calcula o deslocamento e a IA não muda extra com unidade própria: 2.',
+    ]);
+  });
+
+  it('tira os serviços que não cabem no ambiente e conta nos avisos', async () => {
+    const valido = {
+      catalogoId: SERVICO,
+      ambienteId: 'amb1',
+      superficie: 'paredes' as const,
+      demaos: 2,
+    };
+    const sugestao = await sugerir(orcamento(), {
+      ...vazia,
+      servicos: [
+        valido,
+        { ...valido, catalogoId: 'pintura-parede-externa' },
+        { ...valido, catalogoId: 'pintura-teto' },
+        { ...valido, catalogoId: 'id-inventado' },
+      ],
+      avisos: ['Confira.'],
+    });
+    expect(sugestao.servicos).toEqual([valido]);
+    expect(sugestao.avisos).toEqual([
+      'Confira.',
+      'Serviços sugeridos que não servem ao ambiente ou à superfície e ficaram de fora: 3. Pintura de parede externa de casa (premium); Pintura de teto (premium).',
+    ]);
   });
 });

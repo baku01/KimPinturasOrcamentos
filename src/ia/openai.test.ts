@@ -16,6 +16,7 @@ const pedido: PedidoIA = {
   insumos: [],
   funcoes: [],
   lojas: [],
+  extrasComUnidade: [],
 };
 
 const resposta = JSON.stringify({
@@ -64,6 +65,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -84,6 +87,7 @@ describe('OpenAI', () => {
     const corpo = JSON.parse(String(opcoes?.body));
     expect(corpo).toMatchObject({
       store: false,
+      max_output_tokens: 32000,
       max_tool_calls: 6,
       include: ['web_search_call.action.sources'],
       tools: [{ type: 'web_search', user_location: { country: 'BR', region: 'SP' } }],
@@ -156,12 +160,56 @@ describe('OpenAI', () => {
     await falha(codigo);
   });
 
-  it('cancelamento', async () => {
+  /** `fetch` que só termina quando o sinal recebido é abortado. */
+  const pendurar = () =>
+    fetchFalso.mockImplementation(
+      (_url, opcoes) =>
+        new Promise<Response>((_resolve, reject) => {
+          opcoes?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('abortado', 'AbortError')),
+          );
+        }),
+    );
+  const sinalEnviado = () => fetchFalso.mock.calls[0]?.[1]?.signal;
+
+  it('cancelamento aborta o pedido em andamento', async () => {
+    pendurar();
     const controle = new AbortController();
-    fetchFalso.mockImplementation(async () => {
-      controle.abort();
-      throw new DOMException('abortado', 'AbortError');
+    const espera = expect(pedir(controle.signal)).rejects.toMatchObject({ codigo: 'cancelado' });
+    controle.abort();
+    await espera;
+    expect(sinalEnviado()?.aborted).toBe(true);
+  });
+
+  it('desiste depois de 5 minutos', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    pendurar();
+    const espera = expect(pedir()).rejects.toMatchObject({
+      codigo: 'indisponivel',
+      message: 'A IA demorou demais para responder.',
     });
-    await expect(pedir(controle.signal)).rejects.toMatchObject({ codigo: 'cancelado' });
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+    expect(sinalEnviado()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await espera;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('limpa o temporizador e o ouvinte, sem usar AbortSignal.any', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const combinar = vi.spyOn(AbortSignal, 'any');
+    const controle = new AbortController();
+    const por = vi.spyOn(controle.signal, 'addEventListener');
+    const tirar = vi.spyOn(controle.signal, 'removeEventListener');
+
+    fetchFalso.mockResolvedValueOnce(ok([mensagem(texto(resposta))]));
+    await pedir(controle.signal);
+    fetchFalso.mockRejectedValueOnce(new TypeError('sem rede'));
+    await expect(pedir(controle.signal)).rejects.toMatchObject({ codigo: 'rede' });
+
+    expect(por).toHaveBeenCalledTimes(2);
+    expect(tirar.mock.calls.map((c) => c[1])).toEqual(por.mock.calls.map((c) => c[1]));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(combinar).not.toHaveBeenCalled();
   });
 });
