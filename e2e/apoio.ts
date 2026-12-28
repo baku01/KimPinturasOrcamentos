@@ -301,6 +301,27 @@ export async function salvarSimples(page: Page, cliente: string): Promise<void> 
   await salvar(page);
 }
 
+/**
+ * Aparelho sem espaço: o `localStorage` passa a recusar gravação quando o teste manda.
+ * Chamar antes de abrir a página.
+ */
+export async function aparelhoSemEspaco(page: Page): Promise<(cheio: boolean) => Promise<void>> {
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (this: Storage, chave: string, valor: string) {
+      const cheio = (window as unknown as { __cheio?: boolean }).__cheio;
+      if (cheio && this === window.localStorage) {
+        throw new DOMException('cheio', 'QuotaExceededError');
+      }
+      original.call(this, chave, valor);
+    };
+  });
+  return (cheio) =>
+    page.evaluate((valor) => {
+      (window as unknown as { __cheio?: boolean }).__cheio = valor;
+    }, cheio);
+}
+
 /** Responde ao próximo `window.confirm` e devolve o tipo e o texto dele. */
 export function confirmacao(page: Page, aceitar: boolean): Promise<string> {
   return new Promise((resolver) => {

@@ -5,6 +5,7 @@ import {
   adicionarExtra,
   adicionarLata,
   adicionarServico,
+  aparelhoSemEspaco,
   barra,
   botao,
   campo,
@@ -176,6 +177,60 @@ test('campo em foco não fica atrás da barra fixa, inclusive com o teclado aber
       await page.setViewportSize(tamanho);
     }
   }
+});
+
+test('em 320 px, sem espaço e com o salvar falhando, o campo em foco continua à vista', async ({
+  page,
+}) => {
+  const encher = await aparelhoSemEspaco(page);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await novoOrcamento(page);
+  await adicionarExtra(page);
+  const observacoes = campo(page, 'Observações');
+  const mensagens = barra(page).getByRole('status').filter({ hasText: /\S/ });
+  await expect(mensagens).toHaveCount(0);
+
+  // A barra cresce com o campo já em foco, encostado nela.
+  await observacoes.evaluate((e) => {
+    const fita = document.querySelector('.barra')?.getBoundingClientRect().top ?? 0;
+    window.scrollBy(0, e.getBoundingClientRect().bottom - fita);
+  });
+  await observacoes.focus();
+  await encher(true);
+  await page.keyboard.type('a');
+  await expect(mensagens).toHaveText(['Rascunho não guardado. Gere o PDF antes de sair.']);
+  await naoEncoberto(page, observacoes);
+
+  // O salvar também falha: o erro toma o lugar do aviso, sem empilhar os dois.
+  await botao(page, 'Salvar orçamento').click();
+  await expect(mensagens).toHaveText([
+    'Não foi possível gravar neste aparelho (sem espaço ou bloqueado).',
+  ]);
+
+  // Focar não apaga a mensagem: a barra está na altura maior.
+  const campos: Locator[] = [
+    campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)'),
+    campo(page, 'Condições de pagamento'),
+    observacoes,
+  ];
+  for (const alvo of campos) {
+    // Sem foco: a barra medida de novo não traz o campo anterior de volta no meio da rolagem.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await alvo.evaluate((e) =>
+      window.scrollBy(0, e.getBoundingClientRect().bottom - window.innerHeight),
+    );
+    const antes = await alvo.boundingBox();
+    const fita = await barra(page).boundingBox();
+    expect((antes?.y ?? 0) + (antes?.height ?? 0)).toBeGreaterThan(fita?.y ?? Infinity);
+    await alvo.focus();
+    await naoEncoberto(page, alvo);
+
+    // Teclado aberto.
+    await page.setViewportSize({ width: 320, height: 380 });
+    await naoEncoberto(page, alvo);
+    await page.setViewportSize({ width: 320, height: 568 });
+  }
+  await expect(mensagens).toHaveCount(1);
 });
 
 async function tabAte(page: Page, alvo: Locator): Promise<void> {

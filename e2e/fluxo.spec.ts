@@ -26,6 +26,7 @@ import {
   adicionarExtra,
   adicionarLata,
   adicionarServico,
+  aparelhoSemEspaco,
   artefato,
   baixarPdf,
   barra,
@@ -139,7 +140,7 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
 
   const conferirPdf = async (arquivo: string) => {
     const pdf = await baixarPdf(page, artefato(info, arquivo));
-    expect(pdf.nome).toMatch(/^orcamento-joao-conceicao-teste-\d{4}-\d{2}-\d{2}\.pdf$/);
+    expect(pdf.nome).toMatch(/^orcamento-joao-conceicao-teste-\d{4}-\d{2}-\d{2}-\d{6}\.pdf$/);
     expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
     const texto = textoDoPdf(pdf.bytes);
     for (const trecho of [
@@ -184,21 +185,7 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
 });
 
 test('sem espaço no aparelho, o orçamento em edição não se perde', async ({ page }) => {
-  // Armazenamento que recusa gravar quando o teste manda.
-  await page.addInitScript(() => {
-    const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (this: Storage, chave: string, valor: string) {
-      const cheio = (window as unknown as { __cheio?: boolean }).__cheio;
-      if (cheio && this === window.localStorage) {
-        throw new DOMException('cheio', 'QuotaExceededError');
-      }
-      original.call(this, chave, valor);
-    };
-  });
-  const encher = (cheio: boolean) =>
-    page.evaluate((valor) => {
-      (window as unknown as { __cheio?: boolean }).__cheio = valor;
-    }, cheio);
+  const encher = await aparelhoSemEspaco(page);
   const aviso = page.getByText(/O rascunho não está sendo guardado neste aparelho/);
   const nome = campo(page, 'Nome do cliente');
 

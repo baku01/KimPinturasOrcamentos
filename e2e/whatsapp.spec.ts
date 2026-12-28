@@ -16,7 +16,10 @@ import {
 const CONTATO = '(11) 90000-0000';
 const ENDERECO = 'Rua Fictícia, 123';
 const FALHA = 'Não foi possível compartilhar. Use Baixar PDF.';
-const ARQUIVO = /^orcamento-cliente-envio-\d{4}-\d{2}-\d{2}\.pdf$/;
+const ARQUIVO = /^orcamento-cliente-envio-\d{4}-\d{2}-\d{2}-\d{6}\.pdf$/;
+const NUMERO_USADO = 'Número usado: +55 (11) 90000-0000. Confira antes de abrir.';
+const SEM_NUMERO =
+  'Não há um número reconhecível em “Contato do cliente”: o WhatsApp abre sem número e você escolhe a conversa.';
 
 interface Compartilhado {
   nome: string;
@@ -53,6 +56,15 @@ const conversa = (page: Page) =>
 const destino = async (page: Page) => new URL((await conversa(page).getAttribute('href')) ?? '');
 // O espaço depois de "R$" é não separável.
 const texto = (url: URL) => url.searchParams.get('text')?.replace(/\u00a0/g, ' ') ?? '';
+
+/** A pessoa confere o número antes de chegar ao link. */
+async function numeroAntesDoLink(page: Page): Promise<void> {
+  const numero = page.getByText(NUMERO_USADO);
+  await expect(numero).toBeVisible();
+  const acima = await numero.boundingBox();
+  const link = await conversa(page).boundingBox();
+  expect(acima?.y ?? Infinity).toBeLessThan(link?.y ?? 0);
+}
 
 /** O que não pode acontecer sem toque: baixar arquivo ou abrir janela. */
 function vigiar(page: Page, context: BrowserContext) {
@@ -101,7 +113,7 @@ test('com compartilhamento de arquivo, o PDF vai anexado, sem download nem link'
   expect(rede.whatsapp).toEqual([]);
 });
 
-test('fechar a lista de compartilhar não é erro; outra falha avisa e não abre o WhatsApp', async ({
+test('fechar a lista ou falhar oferece a conversa sem baixar; envio concluído não mostra link', async ({
   page,
   context,
   rede,
@@ -114,18 +126,30 @@ test('fechar a lista de compartilhar não é erro; outra falha avisa e não abre
       (window as unknown as Janela).__falhaDaFolha = valor;
     }, nome);
 
+  // Fechar a lista não é erro.
   await falharCom('AbortError');
   await enviar(page).click();
-  await expect.poll(async () => (await envios(page)).length).toBe(1);
-  // Dá tempo de a recusa chegar à tela antes de afirmar que nada apareceu.
-  await page.waitForTimeout(500);
+  await expect(conversa(page)).toBeVisible();
+  const [compartilhado] = await envios(page);
+  const orientacao = page.getByText(
+    `Para mandar pela conversa, toque em Baixar PDF e anexe o arquivo ${compartilhado?.nome ?? ''}.`,
+  );
+  await expect(orientacao).toBeVisible();
+  await numeroAntesDoLink(page);
   await expect(page.getByText(FALHA)).toHaveCount(0);
-  await expect(page.getByText('PDF pronto.')).toBeVisible();
+
+  await falharCom(''); // agora o envio se conclui
+  await enviar(page).click();
+  await expect.poll(async () => (await envios(page)).length).toBe(2);
+  await expect(conversa(page)).toHaveCount(0);
+  await expect(orientacao).toHaveCount(0);
+  await expect(page.getByText(NUMERO_USADO)).toHaveCount(0);
 
   await falharCom('NotAllowedError');
   await enviar(page).click();
   await expect(page.getByText(FALHA)).toBeVisible();
-  await expect(conversa(page)).toHaveCount(0);
+  await expect(conversa(page)).toBeVisible();
+  await expect(orientacao).toBeVisible();
   expect(visto).toEqual({ downloads: [], janelas: 0 });
   expect(rede.whatsapp).toEqual([]);
 });
@@ -153,11 +177,11 @@ test('sem compartilhar arquivo, baixa o PDF e oferece a conversa com total e val
   const nome = (await baixado).suggestedFilename();
   expect(nome).toMatch(ARQUIVO);
   await expect(
-    page.getByText(`PDF baixado. Abra a conversa e anexe o arquivo ${nome}.`),
+    page.getByText(`PDF baixado agora. Abra a conversa e anexe o arquivo ${nome}.`),
   ).toBeVisible();
 
   // Baixou e mostrou o link, mas o WhatsApp só abre com outro toque.
-  await expect(conversa(page)).toBeVisible();
+  await numeroAntesDoLink(page);
   expect(await envios(page)).toEqual([]);
   expect(visto.janelas).toBe(0);
   expect(rede.whatsapp).toEqual([]);
@@ -170,7 +194,7 @@ test('sem compartilhar arquivo, baixa o PDF e oferece a conversa com total e val
     'Olá! Segue o orçamento de pintura.\nPintor Fictício\nTotal: R$ 111,70\n' +
       'Validade: 15 dias a contar do recebimento.',
   );
-  await expect(page.getByText(/Não há um número reconhecível/)).toHaveCount(0);
+  await expect(page.getByText(SEM_NUMERO)).toHaveCount(0);
   expect((await conversa(page).boundingBox())?.height).toBeGreaterThanOrEqual(43.5);
 
   const nova = context.waitForEvent('page');
@@ -180,26 +204,39 @@ test('sem compartilhar arquivo, baixa o PDF e oferece a conversa com total e val
   expect(visto.janelas).toBe(1);
 });
 
-test('contato sem telefone: a conversa abre sem número e a tela avisa', async ({ page }) => {
+test('telefone sem DDD, mesmo com outro número ao lado: conversa sem número e aviso', async ({
+  page,
+}) => {
   await folha(page, false);
-  // Oito dígitos, sem DDD: não dá para saber o número.
-  await orcamentoPronto(page, 'Recado no portão, 9000-0000');
-  await enviar(page).click();
+  await salvarSimples(page, 'Cliente Envio');
+  // Os dígitos do apartamento não podem completar um número.
+  for (const contato of ['9000-0000 ap 12', '98765-4321 ap 12']) {
+    await campo(page, 'Contato do cliente').fill(contato);
+    await gerar(page);
+    await enviar(page).click();
 
-  const url = await destino(page);
-  expect(`${url.origin}${url.pathname}`).toBe('https://wa.me/');
-  expect(texto(url)).toContain('Total: R$ 111,70');
-  await expect(
-    page.getByText(
-      'Não há um número reconhecível em “Contato do cliente”: o WhatsApp abre sem número e você escolhe a conversa.',
-    ),
-  ).toBeVisible();
+    const url = await destino(page);
+    expect(`${url.origin}${url.pathname}`, contato).toBe('https://wa.me/');
+    expect(texto(url)).toContain('Total: R$ 111,70');
+    await expect(page.getByText(SEM_NUMERO)).toBeVisible();
+    await expect(page.getByText(/^Número usado:/)).toHaveCount(0);
+  }
 });
 
-test('mudar o orçamento depois de gerar retira o envio antigo', async ({ page }) => {
+test('mudar o orçamento retira o envio antigo, e a versão nova sai com outro nome', async ({
+  page,
+}) => {
   await folha(page, false);
+  // Relógio parado: o segundo só muda quando o teste manda.
+  await page.clock.setFixedTime('2026-12-28T10:00:00-03:00');
   await orcamentoPronto(page, CONTATO);
-  await enviar(page).click();
+  const enviarEBaixar = async () => {
+    const espera = page.waitForEvent('download');
+    await enviar(page).click();
+    return (await espera).suggestedFilename();
+  };
+  const primeiro = await enviarEBaixar();
+  expect(primeiro).toBe('orcamento-cliente-envio-2026-12-28-100000.pdf');
   await expect(conversa(page)).toBeVisible();
 
   await campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)').fill('200');
@@ -208,9 +245,15 @@ test('mudar o orçamento depois de gerar retira o envio antigo', async ({ page }
   await expect(botao(page, 'Baixar PDF')).toHaveCount(0);
   await expect(conversa(page)).toHaveCount(0);
 
-  // O link só volta depois de um novo toque, já com o total novo.
+  // O link só volta depois de um novo toque, já com o total e o arquivo novos.
+  await page.clock.setFixedTime('2026-12-28T10:00:01-03:00');
   await gerar(page);
   await expect(conversa(page)).toHaveCount(0);
-  await enviar(page).click();
+  const segundo = await enviarEBaixar();
+  expect(segundo).toBe('orcamento-cliente-envio-2026-12-28-100001.pdf');
+  await expect(
+    page.getByText(`PDF baixado agora. Abra a conversa e anexe o arquivo ${segundo}.`),
+  ).toBeVisible();
+  await expect(page.getByText(primeiro)).toHaveCount(0);
   expect(texto(await destino(page))).toContain('Total: R$ 223,39');
 });
