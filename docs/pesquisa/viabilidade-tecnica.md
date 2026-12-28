@@ -26,13 +26,16 @@ genérico. "Não confirmado" marca o que não foi possível verificar.
 | `ovp.dresel.systems/api-sa` | lojas (reserva) | `*` (testado, 200) | Gratuito, sem chave; até 4 consultas paralelas por IP; exige User-Agent ou Referer [2] | OpenStreetMap | link para o mapa |
 | `overpass-api.de` | **não usar** | não confirmado | A wiki diz que apps e sites são desencorajados e uso comercial é contra a política [2]. Não respondeu daqui (4 tentativas, timeout) | — | — |
 | `nominatim.openstreetmap.org` | cidade → coordenadas e reverso | `*` (testado, 200) | Máx. 1 req/s **somando todos os usuários**; proibido autocompletar; exige Referer ou User-Agent; o app deve poder trocar de serviço [3] | OpenStreetMap (ODbL) | Photon (`photon.komoot.io`, CORS `*` testado; termos não confirmados) |
-| `brasilapi.com.br/api/cep/v2` | CEP → cidade e coordenadas | `*` (testado, 200 e 400) | Termos de uso **não confirmados** (a página de documentação não carregou) | não confirmada | usuário digita a cidade; ViaCEP exigiria mudar código e CSP |
+| `brasilapi.com.br/api/cep/v2` | CEP → cidade, UF e rua (as coordenadas são do centro da cidade) | `*` (testado, 200 e 400) | Termos de uso **não confirmados** (a página de documentação não carregou) | não confirmada | usuário digita a cidade; ViaCEP exigiria mudar código e CSP |
 | `viacep.com.br` | alternativa de CEP | `*` (testado, 200) | Gratuito; uso em massa pode ser bloqueado; CEP inexistente devolve `erro` [4]. Não devolve coordenadas | — | — |
 
 Observações dos testes:
 
-- BrasilAPI devolveu coordenadas em 4 de 4 CEPs de centros urbanos. Em CEPs de
-  outras áreas, não confirmado: o app deve tratar `location` vazio e geocodificar a cidade.
+- Correção de 28/12/2026: as coordenadas da BrasilAPI são as do centro da cidade, iguais para
+  CEPs diferentes (01001-000 e 04094-050). Não servem como posição do CEP: ver a decisão 20.
+- Nominatim, em 28/12/2026: a busca por rua achou 3 de 4 ruas testadas; a busca por código
+  postal achou 8 de 10 CEPs, mas um deles (07010-000) caiu a cerca de 7 km do centro de
+  Guarulhos, onde fica a rua.
 - O navegador não permite definir User-Agent. A identificação é o `Referer`, então o
   site não pode usar `no-referrer`.
 - Geolocalização por GPS exige HTTPS (o Pages fornece) e permissão. Negada, o fluxo

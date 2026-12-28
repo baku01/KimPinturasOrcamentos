@@ -62,9 +62,11 @@ export function Deslocamento({
       ? 'Escolha a região da obra para estimar os km.'
       : !base || !obra
         ? 'Sem a posição dos dois lugares no mapa, digite os km.'
-        : estimado === null
-          ? 'Os dois pontos estão perto demais para estimar: digite os km.'
-          : null;
+        : estimado !== null
+          ? null
+          : config.base.centroDaCidade || o.regiao.centroDaCidade
+            ? 'Posição pelo centro da cidade: digite os km.'
+            : 'Os dois pontos estão perto demais para estimar: digite os km.';
 
   const editar = (parte: Parameters<typeof editarDeslocamento>[1]) =>
     mudar((a) => editarDeslocamento(a, parte, hoje));

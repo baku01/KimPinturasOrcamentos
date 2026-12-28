@@ -50,6 +50,7 @@ export interface Regiao {
   cidade: string;
   uf: string;
   coords: Coordenadas | null;
+  centroDaCidade?: boolean; // posição aproximada; ausente em dados gravados antes
 }
 
 export interface Loja {

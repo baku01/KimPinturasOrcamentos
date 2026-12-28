@@ -13,7 +13,7 @@ import type { Regiao } from '../tipos';
 import { CampoEscolha, CampoTexto } from './campos';
 import { mensagemDeErro, useOnline } from './comum';
 
-/** 'cep' pode ser o ponto do CEP ou, sem ele, o centro da cidade. */
+/** 'cep' pode ter caído no centro da cidade: quem diz é `regiao.centroDaCidade`. */
 export type OrigemDaPosicao = 'gps' | 'cep' | 'cidade';
 
 export function Localizar({

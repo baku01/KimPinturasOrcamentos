@@ -45,6 +45,10 @@ export function ClienteRegiao({
         <p>Escolha a região para preencher os preços de referência.</p>
       )}
 
+      {o.regiao?.coords && o.regiao.centroDaCidade ? (
+        <p className="nota">Posição aproximada, pelo centro da cidade.</p>
+      ) : null}
+
       {kmVelho ? (
         <p className="alerta">
           Atenção: os km do deslocamento são da região ou do local de saída anterior. Confira o

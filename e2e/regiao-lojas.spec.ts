@@ -1,6 +1,7 @@
 // Região (GPS, CEP, cidade) e lojas próximas, com os serviços simulados.
 import {
   ORIGEM,
+  RUA_DO_CEP,
   adicionarComodo,
   adicionarServico,
   barra,
@@ -32,7 +33,17 @@ test('GPS negado não bloqueia: o CEP define a região e os preços', async ({
   await campo(regiao, 'CEP').fill('00000-000');
   await botao(regiao, 'Buscar CEP').click();
   await expect(regiao).toContainText('Região: Cidade de Teste - SP.');
-  expect(rede.pedidos.map((p) => p.url.href)).toEqual([`${ORIGEM.brasilapi}/api/cep/v2/00000000`]);
+  // A BrasilAPI dá a cidade e a rua; a posição vem do mapa, pela rua.
+  expect(rede.pedidos.map((p) => `${p.origem}${p.url.pathname}`)).toEqual([
+    `${ORIGEM.brasilapi}/api/cep/v2/00000000`,
+    `${ORIGEM.nominatim}/search`,
+  ]);
+  expect(Object.fromEntries(rede.pedidos[1]?.url.searchParams ?? [])).toMatchObject({
+    street: RUA_DO_CEP,
+    city: 'Cidade de Teste',
+    state: 'São Paulo',
+  });
+  await expect(regiao.getByText('Posição aproximada, pelo centro da cidade.')).toHaveCount(0);
 
   await adicionarComodo(page);
   await adicionarServico(page);
