@@ -1,0 +1,26 @@
+# Requisitos e critérios de aceite
+
+Aplicação web de orçamentos de pintura por região. Site estático em React,
+publicado no GitHub Pages, sem backend próprio.
+
+## Requisitos
+
+| ID | Requisito | Critério de aceite |
+|---|---|---|
+| R1 | Site estático no GitHub Pages | Build gera só arquivos estáticos; funciona sob o subcaminho `/<repositório>/`; recarregar qualquer tela não dá 404 |
+| R2 | Nenhum dado salvo no site | Orçamentos, clientes e configurações ficam só no navegador do usuário; sem analytics, telemetria ou backend; os destinos de rede são uma lista explícita e verificada por teste |
+| R3 | Composição de custos de pintura | Cálculo cobre área com descontos de vãos, rendimento por demão, perdas, embalagens inteiras, materiais, mão de obra, encargos, custos indiretos, impostos e lucro/BDI; fórmulas documentadas com fonte e cobertas por testes com valores conferidos à mão |
+| R4 | Orçamento por região | Localização por GPS (com permissão) ou por CEP/cidade digitados; negar o GPS não bloqueia o uso |
+| R5 | Lojas da região | Lista lojas de tinta e material de construção próximas, com distância e site quando a fonte informar; ausência de site é mostrada como tal, nunca inventada |
+| R6 | Preços com procedência | Todo preço exibe origem (loja/URL, tabela de referência, IA ou digitado) e data; nenhum preço de exemplo é apresentado como real; o usuário pode editar qualquer preço |
+| R7 | IA opcional, Anthropic e OpenAI (Codex) | O usuário escolhe o provedor e informa a própria chave; a IA monta o orçamento a partir da região, das lojas e dos preços achados; a resposta é validada por esquema e os totais são recalculados pela aplicação; sem chave, o app continua útil |
+| R8 | Segurança da chave | A chave só é enviada ao provedor escolhido; não vai para PDF, exportação, URL ou logs; por padrão dura só a sessão, guardar no aparelho é opção explícita; há botão de apagar e aviso de risco |
+| R9 | Salvar ou excluir | Depois de gerado, o orçamento pode ser salvo ou descartado; os salvos podem ser reabertos, editados e excluídos com confirmação |
+| R10 | PDF com detalhamento | PDF gerado no navegador com cliente, ambientes, quantidades, preços unitários, subtotais, total, validade e condições; totais idênticos aos da tela; acentos corretos |
+| R11 | Uso fluido e simples | Funciona a partir de 360 px de largura; fluxo em poucas etapas; carregamento e erros visíveis; navegável por teclado; textos em português do Brasil |
+
+## Restrições de desenvolvimento
+
+- Compilação, testes, lint e verificação de tipos só no CI remoto.
+- Só o Maestro altera o estado do Git.
+- Dependências com versão exata.
