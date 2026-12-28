@@ -191,6 +191,7 @@ export interface PedidoIA {
   insumos: { id: string; nome: string; unidade: Unidade }[];
   funcoes: { id: string; nome: string }[];
   lojas: { nome: string; site: string | null }[];     // no máximo 15
+  extrasComUnidade: string[];                         // descrições que a IA não pode mudar, sem dados do cliente
 }
 export interface Sugestao {
   servicos: { catalogoId: string; ambienteId: string; superficie: Superficie; demaos: number }[];
