@@ -43,7 +43,10 @@ function useCampoVisivel() {
   useEffect(() => {
     const revelar = () => {
       const campo = document.activeElement;
-      if (campo instanceof HTMLElement && campo.matches('input, select, textarea')) {
+      // Caixa de marcar, opção e arquivo ficam fora: o mousedown já dá o foco, e rolar no meio
+      // do clique faz o mouseup cair em outro elemento, perdendo a marcação (visto no WebKit).
+      const seletor = 'textarea, select, input:not([type="checkbox"], [type="radio"], [type="file"])';
+      if (campo instanceof HTMLElement && campo.matches(seletor)) {
         campo.scrollIntoView({ block: 'nearest' });
       }
     };
