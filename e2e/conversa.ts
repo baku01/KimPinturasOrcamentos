@@ -1,7 +1,7 @@
 // Passos da conversa guiada. A ordem das perguntas não importa: responde-se pela que está na
 // tela, a partir de um roteiro "pergunta -> resposta".
 import type { Locator, Page } from '@playwright/test';
-import { barra, botao, campo, expect, grupo, secao } from './apoio';
+import { PRIMEIRA_PERGUNTA_DA_OBRA, barra, botao, campo, expect, grupo, secao } from './apoio';
 
 export type Responder = (turno: Locator) => Promise<void>;
 /** Vale a primeira entrada que casar com o texto: a troca de um teste vem antes da base. */
@@ -75,8 +75,8 @@ export const BASE: Roteiro = [
   [/quer ganhar por dia/, preencher({ 'Por dia de trabalho (R$)': '200' })],
   [/ajudante/i, (turno) => botao(turno, 'Trabalho sozinho').click()],
   [/gasta/i, preencher({ 'Condução por dia (R$)': '12', 'Comida por dia (R$)': '25' })],
-  [/tipo de imóvel/, tocar('Casa')],
   [/O que vai pintar/, marcar('Paredes de dentro')],
+  [/tipo de imóvel/, tocar('Casa')],
   [/Quais cômodos/, mais('Quarto')],
   [/Como quer medir/, tocar('No olho')],
   [/qual o tamanho/, tocar('Quarto médio')],
@@ -120,6 +120,33 @@ export const resultado = (page: Page) =>
 /** O turno da pergunta que espera resposta. */
 export const perguntaAtiva = (page: Page) =>
   page.getByRole('listitem').filter({ has: page.locator('h2[id^="pergunta-"]') });
+
+/** Responde à seleção inicial e confere o id acordado para a pergunta. */
+export async function escolherElementos(page: Page, ...nomes: string[]): Promise<void> {
+  const turno = perguntaAtiva(page);
+  const pergunta = turno.getByRole('heading', { name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true });
+  await expect(pergunta).toHaveAttribute('id', 'pergunta-elementos');
+  await marcar(...nomes)(turno);
+}
+
+const portaoDeFerro: Responder = async (turno) => {
+  // Exercita o contador e volta a uma peça. Acabamento em esmalte é próprio do ferro.
+  await botao(turno, 'Mais: Quantidade').click();
+  await botao(turno, 'Menos: Quantidade').click();
+  await campo(turno, 'Largura (m)').fill('3');
+  await campo(turno, 'Altura (m)').fill('2');
+  await turno.getByRole('radio', { name: 'Ferro', exact: true }).check();
+  await campo(turno, 'Formato').selectOption({ label: 'Chapa fechada' });
+  await turno.getByRole('radio', { name: 'Com ferrugem', exact: true }).check();
+  await continuar(turno);
+};
+
+export const PORTAO: Roteiro = [
+  [/O que vai pintar/, marcar('Portões')],
+  [/^Port(?:ão|ões): como /i, portaoDeFerro],
+  [/Como é para trabalhar lá/, tocar('Normal')],
+  [/Quem compra o material/, tocar('O cliente compra')],
+];
 
 /**
  * Responde até não sobrar pergunta, ou até a primeira que casar com `ate`. `antes` vê cada

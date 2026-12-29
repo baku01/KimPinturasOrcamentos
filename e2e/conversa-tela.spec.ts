@@ -1,13 +1,13 @@
 // A conversa como tela: recarregar e ficar sem internet, larguras, alvos de toque e teclado.
 import type { Locator, Page } from '@playwright/test';
 import {
+  PRIMEIRA_PERGUNTA_DA_OBRA,
   aguardarControle,
   artefato,
   baixarPdf,
   botao,
   campo,
   expect,
-  grupo,
   menoresQue44,
   menu,
   naoEncoberto,
@@ -22,6 +22,7 @@ import {
   MEDIDO,
   comPerfil,
   conversar,
+  escolherElementos,
   marcar,
   opcao,
   perguntaAtiva,
@@ -87,7 +88,13 @@ test.describe('com o service worker', () => {
 test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({ page, context }) => {
   const outra = await context.newPage();
   const pergunta = 'Qual o tipo de imóvel?';
-  const inicio = (aba: Page) => grupo(aba, pergunta);
+  const inicio = (aba: Page) => perguntaAtiva(aba).getByRole('heading', {
+    name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true,
+  });
+  const responderImovel = async (aba: Page, nome: string) => {
+    await escolherElementos(aba, 'Paredes de dentro');
+    await opcao(perguntaAtiva(aba), nome).click();
+  };
   const resposta = (aba: Page, nome: string) =>
     aba.getByRole('listitem')
       .filter({ has: botao(aba, `Mudar: ${pergunta}`) })
@@ -96,7 +103,7 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await page.goto('./');
   await expect(inicio(page)).toBeVisible();
   await outra.goto('./');
-  await botao(inicio(outra), 'Apartamento').click();
+  await responderImovel(outra, 'Apartamento');
   await expect(resposta(outra, 'Apartamento')).toBeVisible();
 
   const novaAba = await context.newPage();
@@ -107,7 +114,7 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await page.reload();
   await expect(inicio(page)).toBeVisible();
   await expect(resposta(page, 'Apartamento')).toHaveCount(0);
-  await botao(inicio(page), 'Casa').click();
+  await responderImovel(page, 'Casa');
   await expect(resposta(page, 'Casa')).toBeVisible();
 
   await outra.reload();
@@ -219,8 +226,8 @@ test('só com o teclado, e cada pergunta nova recebe o foco', async ({ page }, i
     [/quer ganhar por dia/, digitar({ 'Por dia de trabalho (R$)': '200' })],
     [/ajudante/i, (turno) => acionar(botao(turno, 'Trabalho sozinho'))],
     [/gasta/i, digitar({ 'Condução por dia (R$)': '12', 'Comida por dia (R$)': '25' })],
-    [/tipo de imóvel/, escolher('Casa')],
     [/O que vai pintar/, marcarCom('Paredes de dentro')],
+    [/tipo de imóvel/, escolher('Casa')],
     [/Quais cômodos/, somar('Quarto')],
     [/Como quer medir/, escolher('No olho')],
     [/qual o tamanho/, escolher('Quarto médio')],

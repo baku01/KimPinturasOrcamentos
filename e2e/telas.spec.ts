@@ -24,6 +24,8 @@ import {
 import {
   BASE,
   ESTADO,
+  PORTAO,
+  cidade,
   comPerfil,
   conversar,
   mais,
@@ -198,14 +200,17 @@ for (const width of LARGURAS) {
     await comPerfil(page);
     await salvarSimples(page, 'Cliente Foto');
     await guardarChave(page, 'openai');
-    const texto = 'Quero pintar a sala da minha casa';
-    const resposta = 'Anotei que é uma casa.';
+    const texto = 'Quero pintar as paredes de uma casa';
+    const resposta = 'Anotei as paredes da casa.';
     rede.simular(ORIGEM.openai, () => fluxoOpenAI({
       status: 'completed',
       usage: { input_tokens: 100, output_tokens: 50 },
       output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
         texto: resposta,
-        mudancas: [{ tipo: 'imovel', imovel: 'casa' }],
+        mudancas: [
+          { tipo: 'elementos', comodo: null, nome: null, incluir: ['paredes-internas'], tirar: [] },
+          { tipo: 'imovel', imovel: 'casa' },
+        ],
         suposicoes: [],
         pergunta: '',
         respostas: [],
@@ -238,3 +243,23 @@ for (const width of LARGURAS) {
     await fotografar(page, info, '13-privacidade');
   });
 }
+
+test('fotos do roteiro de um portão por botões em 390 px', async ({ page }, info) => {
+  test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await comPerfil(page);
+  await page.goto('./');
+  const roteiro: Roteiro = [
+    [/Quem compra o material/, tocar('Eu compro')],
+    [/Em que cidade/, cidade],
+    ...PORTAO,
+  ];
+  await conversar(page, roteiro, {
+    antes: async (id, turno) => {
+      await expect(turno).toBeVisible();
+      await fotografar(page, info, `portao-${id.replaceAll(':', '-')}`, { inteira: id.startsWith('peca:') });
+    },
+  });
+  await expect(resultado(page)).toBeVisible();
+  await fotografar(page, info, 'portao-resultado', { inteira: true });
+});

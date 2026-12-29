@@ -22,8 +22,10 @@ import {
   BASE,
   ESTADO,
   MEDIDO,
+  PORTAO,
   comPerfil,
   conversar,
+  escolherElementos,
   mais,
   marcar,
   medida,
@@ -212,44 +214,43 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
   await expect(servicos).toHaveCount(3);
 });
 
-test('em apartamento não há área de fora, e trocar para ele tira o muro', async ({
+test('acrescentar portão ao apartamento preserva a obra e volta a perguntar o imóvel', async ({
   page,
 }, info) => {
   test.slow();
   await comPerfil(page);
   await page.goto('./');
-  const comMuro: Roteiro = [
-    [/O que vai pintar/, marcar('Paredes de dentro', 'Muro')],
-    [/^Muro: qual o tamanho/, preencher({ 'Largura (m)': '6', 'Altura (m)': '2' })],
-    ...MEDIDO,
-    ...BASE,
-  ];
-  await conversar(page, comMuro);
-  const sobreOMuro = page.getByRole('button', { name: /^Mudar: Muro: / });
-  await expect(sobreOMuro).not.toHaveCount(0);
-  await expect(total(page)).not.toHaveText('R$ 457,91');
-
-  // Sem o muro sobra o quarto medido: 457,91.
-  await mudar(page, 'Qual o tipo de imóvel');
-  await conversar(page, [[/tipo de imóvel/, tocar('Apartamento')], ...comMuro]);
-  await expect(sobreOMuro).toHaveCount(0);
+  const apartamento: Roteiro = [[/tipo de imóvel/, tocar('Apartamento')], ...MEDIDO, ...BASE];
+  await conversar(page, apartamento);
   await expect(total(page)).toHaveText('R$ 457,91');
-  const pdf = await baixarPdf(page, artefato(info, 'proposta-apartamento.pdf'));
-  const texto = textoDoPdf(pdf.bytes);
-  expect(texto).toContain('Pinturadeapartamento');
-  expect(texto).not.toContain('Muro');
+  const original = await baixarPdf(page, artefato(info, 'proposta-apartamento.pdf'));
+  expect(textoDoPdf(original.bytes)).toContain('Pinturadeapartamento');
 
   await mudar(page, 'O que vai pintar');
-  const opcoes = perguntaAtiva(page);
-  for (const nome of ['Paredes de dentro', 'Tetos', 'Portas', 'Janelas', 'Grades']) {
-    await expect(opcao(opcoes, nome)).toBeVisible();
-  }
-  for (const nome of ['Paredes de fora', 'Fachada', 'Muro', 'Portões']) {
-    await expect(opcao(opcoes, nome)).toHaveCount(0);
-  }
+  await escolherElementos(page, 'Portões');
+  const imovel = perguntaAtiva(page);
+  await expect(imovel.getByRole('heading', { name: 'Qual o tipo de imóvel?' }))
+    .toHaveAttribute('id', 'pergunta-imovel');
+  await expect(opcao(imovel, 'Apartamento')).toHaveCount(0);
+  for (const nome of ['Casa', 'Comércio', 'Outro']) await expect(opcao(imovel, nome)).toBeVisible();
+  const elementos = page.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: /^Mudar: O que vai pintar/ }),
+  });
+  await expect(elementos).toContainText('Paredes de dentro');
+  await expect(elementos).toContainText('Portões');
+  const novas = await conversar(page, [...PORTAO, ...MEDIDO, ...BASE]);
+  expect(novas[0]).toBe('Qual o tipo de imóvel?');
+  expect(novas.join(' ')).not.toMatch(/quais cômodos|quarto: qual o tamanho/i);
+  await expect(total(page)).not.toHaveText('R$ 457,91');
+  const pdf = await baixarPdf(page, artefato(info, 'proposta-quarto-e-portao.pdf'));
+  const texto = textoDoPdf(pdf.bytes);
+  expect(texto).toMatch(/Port(?:ão|ões)/i);
+  expect(texto).toContain('Quarto');
+  expect(texto).not.toContain('Pinturadeapartamento');
+
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
   await expect(page.getByRole('group', { name: /: Quarto, (paredes|piso)$/ })).toHaveCount(3);
-  await expect(page.getByRole('group', { name: /: Muro, / })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: /Repintura de metal.*Portões/i })).toBeVisible();
 });
 
 // Descascando em um quarto de 35 m²: raspagem, fundo e massa em 8,75 m², pintura em 35 m².
@@ -486,3 +487,76 @@ test('histórico mostra a última tinta como amostra decorativa antes do nome', 
   })).toBe(true);
   if (isMobile) await botao(page, 'Fechar menu').click();
 });
+
+// Versão 1, com mão de obra por hora e guia antigo. A mesma área de 33,11 m² usa
+// os mesmos preços de ANTIGO. "Outra área" ainda não tinha campo de material.
+const rascunhoAntigo = {
+  ...(JSON.parse(ANTIGO) as { servicos: object[] }),
+  ambientes: [{
+    id: 'a1', nome: 'Outra área', medidas: { tipo: 'area', areaM2: 33.11 }, vaos: [],
+  }],
+  guia: {
+    imovel: 'casa',
+    elementos: ['outros'],
+    jeitoDeMedir: null,
+    comodos: [],
+    paredes: null,
+    teto: null,
+    externas: [{
+      id: 'outros', elemento: 'outros', nome: 'Outra área',
+      larguraM: null, alturaM: null, areaM2: 33.11,
+      diagnostico: {
+        condicoes: [{ condicao: 'conservada', parte: 100 }],
+        brilho: false, liso: false, cor: 'parecida',
+      },
+    }],
+    pecas: [],
+    pisoM2: null,
+    moveis: null,
+    horasMoveis: null,
+    consertoAntes: false,
+    horasBuracos: null,
+    protegerPiso: null,
+    execucao: 'normal',
+    andaime: 'nao',
+    materiais: 'profissional',
+    respondidas: ['imovel', 'elementos', 'area:outros', 'estado:outros', 'cor:outros', 'execucao',
+      'andaime', 'materiais', 'regiao'],
+    descartados: [],
+  },
+};
+const legadoSemMaterial = {
+  ...rascunhoAntigo,
+  regiao: { cidade: 'Cidade de Teste', uf: 'SP', coords: null },
+  servicos: rascunhoAntigo.servicos.map((s) => ({ ...s, superficie: 'area' })),
+};
+
+for (const origem of ['rascunho', 'orcamento'] as const) {
+  test(`guia antigo em ${origem} preserva respostas e total de Outra área sem material`, async ({ page }) => {
+    await comPerfil(page);
+    await page.goto('./#/orcamentos');
+    const id = '00000000-0000-4000-8000-000000000002';
+    const chave = `orc:v1:${origem}:${id}`;
+    const valor = JSON.stringify({
+      ...legadoSemMaterial,
+      id,
+      cliente: { nome: 'Cliente do guia antigo', contato: '', enderecoObra: '' },
+    });
+    await page.evaluate(([chave, valor]) => localStorage.setItem(chave, valor), [chave, valor]);
+
+    await page.goto(`./#/conversa/${id}`);
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(resultado(page)).toBeVisible();
+    await expect(total(page)).toHaveText('R$ 556,25');
+    await expect(page.getByRole('button', { name: /^Mudar: Outra área: qual o tamanho/ })).toBeVisible();
+    const medidas = page.getByRole('listitem').filter({
+      has: page.getByRole('button', { name: /^Mudar: Outra área: qual o tamanho/ }),
+    });
+    await expect(medidas).toContainText('33,11');
+    await expect(page.getByRole('button', { name: /Mudar:.*Outra área: como está/ })).toBeVisible();
+    expect(JSON.parse(await page.evaluate((k) => localStorage.getItem(k) ?? '{}', chave)))
+      .toMatchObject({
+        guia: { imovel: 'casa', elementos: ['outros'], externas: legadoSemMaterial.guia.externas },
+      });
+  });
+}

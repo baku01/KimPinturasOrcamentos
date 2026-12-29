@@ -12,7 +12,6 @@ import {
   botao,
   campo,
   expect,
-  grupo,
   guardarChave,
   menu,
   novoOrcamento,
@@ -428,7 +427,8 @@ test.describe('com servidor próprio', () => {
     await guardarChave(page, 'anthropic', false, servidor.url);
     await page.goto(`${servidor.url}#/`);
     // Aqui o pedido e o toque seguram a troca juntos; o pedido sozinho fica no teste unitário.
-    await botao(grupo(page, 'Qual o tipo de imóvel?'), 'Casa').click();
+    await campo(page, 'Conte a obra do seu jeito').fill('Quero pintar um portão');
+    await botao(page, 'Enviar').click();
     await expect
       .poll(() => rede.pedidos.filter((p) => p.origem === ORIGEM.anthropic).length)
       .toBe(1);

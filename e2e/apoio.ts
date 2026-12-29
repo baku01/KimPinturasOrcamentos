@@ -264,6 +264,11 @@ export const TINTA = 'Tinta acrílica premium branca fosca';
 export const PRECO_POR_LITRO = 'Preço por L (R$)';
 /** Título da tela inicial, que é a conversa. */
 export const TITULO_CONVERSA = 'Que pintura vamos orçar?';
+export const PRIMEIRA_PERGUNTA_DA_OBRA = 'O que vai pintar?';
+export const ELEMENTOS_DA_OBRA = [
+  'Paredes de dentro', 'Tetos', 'Paredes de fora', 'Fachada', 'Muro',
+  'Portas', 'Janelas', 'Grades', 'Portões', 'Pisos', 'Outra coisa',
+] as const;
 /** Endereço de um orçamento que já tem id (salvo ou em rascunho). */
 export const ENDERECO_COM_ID = /#\/orcamento\/[0-9a-f-]{36}$/;
 
