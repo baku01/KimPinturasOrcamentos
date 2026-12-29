@@ -72,7 +72,10 @@ const orcamento = (): Orcamento => ({
 function textosBrutos(no: unknown): string[] {
   if (typeof no === 'string') return [no];
   if (Array.isArray(no)) return no.flatMap(textosBrutos);
-  if (typeof no === 'object' && no !== null) return Object.values(no).flatMap(textosBrutos);
+  if (typeof no === 'object' && no !== null) {
+    // O desenho do logo é código, não texto que a pessoa lê.
+    return Object.entries(no).flatMap(([chave, x]) => (chave === 'svg' ? [] : textosBrutos(x)));
+  }
   return [];
 }
 
@@ -876,6 +879,33 @@ describe('proposta ao cliente', () => {
       },
     };
   };
+
+  it('traz o logo no alto da proposta, do detalhado e da lista', () => {
+    const o = comQuarto({ imovel: 'casa' });
+    const r = calcular(o);
+    for (const d of [
+      montarDocumento(o, r, HOJE),
+      montarDocumento(o, r, HOJE, { detalhado: true }),
+      montarLista(o, r, HOJE),
+    ]) {
+      const logos = comChave(d.content, 'svg');
+      expect(logos).toHaveLength(1);
+      expect(logos[0]?.svg).toContain('<svg');
+    }
+  });
+
+  it('o lixamento do brilho no resto da parede não aparece como conserto', () => {
+    const o = quarto();
+    const [base] = o.servicos;
+    if (!base) throw new Error('sem serviço');
+    o.servicos = [
+      { ...base, id: 'm', catalogoId: 'massa-corrida', superficie: 'paredes', parteArea: 0.25 },
+      { ...base, id: 'l', catalogoId: 'lixamento-parede', superficie: 'paredes', parteArea: 0.75 },
+    ];
+    const t = documento(o);
+    expect(t).toContain('Lixamento em cerca de 75% da parede');
+    expect(t).toContain('Massa e lixamento nos pontos com defeito (cerca de 25% da parede)');
+  });
 
   it('destaca o profissional e reúne o título menor com o tipo de imóvel', () => {
     const o = comQuarto({ imovel: 'casa' });

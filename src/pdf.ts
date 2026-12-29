@@ -9,6 +9,7 @@ import {
   quantidadeDe,
   quantoPrecisa,
 } from './compras';
+import logo from '../docs/marca/icone.svg?raw';
 import { exclusoesPorUmidade } from './guia/consistencia';
 import { pinturaDoComodo } from './guia/diagnostico';
 import { tudoAzulejado } from './guia/medidas';
@@ -65,6 +66,7 @@ interface Frase {
   demaos?: true;
   semDemao?: true; // no detalhado, "1 demão" não diz nada
   semLocal?: true; // o texto já diz onde
+  semDefeito?: true; // em parte da área, mas não é conserto
 }
 
 const PREPARO_ATE = 9;
@@ -91,7 +93,7 @@ const FRASES: Record<string, Frase> = {
   'remocao-madeira': { ordem: 3, texto: 'Remoção do esmalte ou verniz antigo' },
   'remocao-metal': { ordem: 3, texto: 'Remoção da tinta antiga e da ferrugem' },
   'tratamento-mofo': { ordem: 4, texto: 'Tratamento do mofo' },
-  'lixamento-parede': lixamento,
+  'lixamento-parede': { ...lixamento, semDefeito: true },
   'lixamento-madeira': lixamento,
   'lixamento-metal': lixamento,
   'selador-interno': selador,
@@ -171,7 +173,8 @@ function frases(servicos: Servico[]): string[] {
     itens.set(chave, item);
   }
   const emOrdem = [...itens.values()].sort((a, b) => a.frase.ordem - b.frase.ordem);
-  const ehPreparoParcial = (x: Item) => x.pct < 100 && x.frase.ordem <= PREPARO_ATE;
+  const ehPreparoParcial = (x: Item) =>
+    x.pct < 100 && x.frase.ordem <= PREPARO_ATE && !x.frase.semDefeito;
 
   return emOrdem.flatMap((item): string[] => {
     const { frase, demaos, pct } = item;
@@ -191,7 +194,7 @@ function frases(servicos: Servico[]): string[] {
     let texto = frase.texto;
     if (pct < 100) {
       texto +=
-        frase.ordem <= PREPARO_ATE ? ` nos pontos com defeito (${trecho})` : ` em ${trecho}`;
+        ehPreparoParcial(item) ? ` nos pontos com defeito (${trecho})` : ` em ${trecho}`;
     } else if (!frase.semLocal) {
       const locais = onde.map((x) => EM[x]).filter(Boolean).join(' e ');
       if (locais) texto += ` ${locais}`;
@@ -258,6 +261,18 @@ const pincelada = (): Content => ({
     { type: 'line', lineColor: LARANJA_CLARO, lineWidth: 0.8, x1: 268, y1: 6, x2: 347, y2: 6 },
   ],
   margin: [0, 0, 0, 7],
+});
+
+const LOGO = 44;
+const LARGURA_AO_LADO_DO_LOGO = LARGURA - LOGO - ESPACO.grande;
+
+/** A marca à esquerda e, ao lado, de quem é e o que é o documento. */
+const comLogo = (linhas: Content[]): Content => ({
+  columns: [
+    { width: LOGO, svg: logo, fit: [LOGO, LOGO] },
+    { width: LARGURA_AO_LADO_DO_LOGO, stack: linhas },
+  ],
+  columnGap: ESPACO.grande,
 });
 
 const layoutLinhas = {
@@ -768,7 +783,7 @@ export function montarDocumento(
   ].filter(Boolean);
   const exclusoes = exclusoesPorUmidade(o);
   const tituloDoArquivo = 'Orçamento de pintura';
-  const contatoDoPrestador: Content = { ...copiavel(contato, LARGURA, DETALHE), style: 'detalhe' };
+  const contatoDoPrestador: Content = { ...copiavel(contato, LARGURA_AO_LADO_DO_LOGO, DETALHE), style: 'detalhe' };
   const cabecalho: Content[] = prestador ? [
     { text: prestador, style: 'prestador' },
     ...(contato ? [contatoDoPrestador] : []),
@@ -784,8 +799,7 @@ export function montarDocumento(
 
   return pagina(tituloDoArquivo, id, [
     pincelada(),
-    ...cabecalho,
-    { text: `Nº ${id} · ${data(hoje)}`, style: 'detalhe' },
+    comLogo([...cabecalho, { text: `Nº ${id} · ${data(hoje)}`, style: 'detalhe' }]),
     resumo(o, r, prazo, validade, detalhado),
     ...(r.total === null ? [aviso('ORÇAMENTO INCOMPLETO: há itens pendentes.', true)] : []),
     ...(r.incertezaPct > 0 || vistas.has('nao-sei')
@@ -845,10 +859,12 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
   }));
   return pagina('Lista de compras', o.id.slice(0, 8), [
     pincelada(),
-    { text: 'Lista de compras', style: 'titulo' },
-    ...areas,
-    { text: data(hoje), style: 'detalhe' },
-    ...(metadados ? [{ text: metadados }] : []),
+    comLogo([
+      { text: 'Lista de compras', style: 'titulo' },
+      ...areas,
+      { text: data(hoje), style: 'detalhe' },
+      ...(metadados ? [{ text: metadados }] : []),
+    ]),
     ...(grupos.length ? grupos : ['Não há materiais para comprar.']),
   ]);
 }
