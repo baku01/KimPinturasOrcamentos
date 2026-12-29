@@ -86,12 +86,11 @@ describe('endereço da conversa', () => {
     expect(obterConversa(false, 'outra')?.id).toBe('outra');
   });
 
-  it.each(['', '#/', '#/nova'])('adota a conversa em %j com replaceState e preserva a posição', (hash) => {
+  it.each(['', '#/', '#/nova'])('adota o endereço da conversa em %j com replaceState', (hash) => {
     const replaceState = vi.fn();
-    const state = { posicaoOrcamento: 3 };
-    vi.stubGlobal('window', { location: { hash }, history: { state, replaceState } });
+    vi.stubGlobal('window', { location: { hash }, history: { replaceState } });
     adotarEnderecoDaConversa(hash, 'sala / café');
-    expect(replaceState).toHaveBeenCalledExactlyOnceWith(state, '', '#/conversa/sala%20%2F%20caf%C3%A9');
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '#/conversa/sala%20%2F%20caf%C3%A9');
   });
 
   it('não troca um endereço canônico nem desfaz uma navegação por chegar', () => {

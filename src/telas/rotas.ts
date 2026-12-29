@@ -25,39 +25,14 @@ export const enderecoDeEdicao = (id: string): string =>
 
 export const enderecoDaConversa = (id: string): string => `/conversa/${encodeURIComponent(id)}`;
 
-/** Conserva a entrada original quando a pessoa cancela Voltar, Avançar ou um novo link. */
+/** Ao recusar, a entrada visitada passa a apontar para a tela que ficou aberta. */
 export function observarRota(podeSair: () => boolean, abrir: (endereco: string) => void): () => void {
-  const { history } = window;
-  const posicaoDaEntrada = (): number | undefined => {
-    const estado = history.state as { posicaoOrcamento?: number } | null;
-    return estado?.posicaoOrcamento;
-  };
-  const marcar = (posicaoOrcamento: number) => history.replaceState({ posicaoOrcamento }, '');
-  let atual = posicaoDaEntrada() ?? 0;
-  let comprimento = history.length;
-  if (posicaoDaEntrada() === undefined) marcar(atual);
-  let voltando = false;
-
   const ler = (evento: HashChangeEvent) => {
-    if (voltando) {
-      voltando = false;
-      return;
-    }
-    const marcada = posicaoDaEntrada();
-    const destino = marcada ?? atual + 1;
     if (!podeSair()) {
-      const retorno = atual - destino;
-      if (retorno !== 0 && (marcada !== undefined || history.length > comprimento)) {
-        voltando = true;
-        history.go(retorno);
-      } else {
-        history.replaceState({ posicaoOrcamento: atual }, '', evento.oldURL);
-      }
+      // O endereço antes da navegação já inclui qualquer id adotado na tela aberta.
+      window.history.replaceState(null, '', evento.oldURL);
       return;
     }
-    atual = destino;
-    comprimento = history.length;
-    if (marcada === undefined) marcar(atual);
     abrir(window.location.hash);
   };
   window.addEventListener('hashchange', ler);

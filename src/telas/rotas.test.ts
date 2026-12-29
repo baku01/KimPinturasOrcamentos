@@ -1,37 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { adotarEnderecoDaConversa } from './conversa/atual';
 import { enderecoDaConversa, enderecoDeEdicao, observarRota, paginaDe } from './rotas';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function navegador() {
-  type Entrada = { hash: string; state: unknown };
-  const entradas: Entrada[] = [{ hash: '#/conversa/a', state: null }];
-  let posicao = 0;
+const BASE = 'https://example.test/app/';
+
+function navegador(inicial: number, ...enderecos: string[]) {
+  const entradas = enderecos.map((hash) => new URL(hash, BASE));
+  let posicao = inicial;
   let ouvinte: ((evento: { oldURL: string }) => void) | undefined;
-  const irPara = (i: number, antes: string) => {
-    posicao = i;
-    ouvinte?.({ oldURL: antes });
-  };
-  const history = {
-    get state() { return entradas[posicao].state; },
-    get length() { return entradas.length; },
-    replaceState: (state: unknown, _: string, hash = entradas[posicao].hash) => {
-      entradas[posicao] = { state, hash };
-    },
-    go: vi.fn((delta: number) => irPara(posicao + delta, entradas[posicao].hash)),
-  };
+  const replaceState = vi.fn((_estado: unknown, _titulo: string, url: string) => {
+    entradas[posicao] = new URL(url, entradas[posicao]);
+  });
   vi.stubGlobal('window', {
-    history,
     location: { get hash() { return entradas[posicao].hash; } },
+    history: { replaceState },
     addEventListener: (_: string, evento: typeof ouvinte) => { ouvinte = evento; },
     removeEventListener: () => { ouvinte = undefined; },
   });
-  const abrirLink = (hash: string) => {
-    const antes = entradas[posicao].hash;
-    entradas.splice(posicao + 1, entradas.length, { hash, state: null });
-    irPara(posicao + 1, antes);
+  const navegar = (deslocamento: number) => {
+    const antes = entradas[posicao];
+    posicao += deslocamento;
+    if (antes.hash !== entradas[posicao].hash) ouvinte?.({ oldURL: antes.href });
   };
-  return { history, abrirLink };
+  return { navegar, replaceState };
 }
 
 describe('rotas dos orçamentos', () => {
@@ -44,29 +37,52 @@ describe('rotas dos orçamentos', () => {
     expect(paginaDe(`#${enderecoDeEdicao('novo')}`).parametro).toBe('novo');
   });
 
-  it('restaura a conversa certa ao voltar e avançar mesmo após recusar a saída', () => {
-    const { abrirLink, history } = navegador();
+  it('abre a conversa da entrada visitada ao voltar e avançar', () => {
+    const { navegar, replaceState } = navegador(1, '#/conversa/a', '#/conversa/b');
     const abrir = vi.fn();
-    const podeSair = vi.fn(() => true);
+    const parar = observarRota(() => true, abrir);
+
+    navegar(-1);
+    navegar(1);
+
+    expect(abrir.mock.calls).toEqual([['#/conversa/a'], ['#/conversa/b']]);
+    expect(replaceState).not.toHaveBeenCalled();
+    parar();
+  });
+
+  it.each([
+    ['Voltar', 2, -1, '#/conversa/c'],
+    ['Avançar', 0, 1, '#/conversa/a'],
+    ['salto de duas entradas', 2, -2, '#/conversa/c'],
+  ] as const)('mantém a tela e o endereço ao recusar %s', (_, inicial, deslocamento, atual) => {
+    const { navegar, replaceState } = navegador(inicial, '#/conversa/a', '#/conversa/b', '#/conversa/c');
+    const abrir = vi.fn();
+    const podeSair = vi.fn(() => false);
     const parar = observarRota(podeSair, abrir);
 
-    abrirLink('#/conversa/b');
-    expect(abrir).toHaveBeenLastCalledWith('#/conversa/b');
+    navegar(deslocamento);
 
-    podeSair.mockReturnValueOnce(false);
-    history.go(-1);
-    expect(podeSair).toHaveBeenCalledTimes(2);
-    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(podeSair).toHaveBeenCalledTimes(1);
+    expect(abrir).not.toHaveBeenCalled();
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', `${BASE}${atual}`);
+    expect(window.location.hash).toBe(atual);
+    parar();
+  });
+
+  it('restaura o endereço adotado depois da primeira resposta se a saída for recusada', () => {
+    const { navegar, replaceState } = navegador(1, '#/conversa/a', '#/nova');
+    const abrir = vi.fn();
+    const parar = observarRota(() => false, abrir);
+
+    adotarEnderecoDaConversa('#/nova', 'b');
     expect(window.location.hash).toBe('#/conversa/b');
+    expect(abrir).not.toHaveBeenCalled();
 
-    history.go(-1);
-    expect(abrir).toHaveBeenLastCalledWith('#/conversa/a');
-    podeSair.mockReturnValueOnce(false);
-    history.go(1);
-    expect(window.location.hash).toBe('#/conversa/a');
-    expect(abrir).toHaveBeenCalledTimes(2);
-    history.go(1);
-    expect(abrir).toHaveBeenLastCalledWith('#/conversa/b');
+    navegar(-1);
+
+    expect(abrir).not.toHaveBeenCalled();
+    expect(replaceState).toHaveBeenLastCalledWith(null, '', `${BASE}#/conversa/b`);
+    expect(window.location.hash).toBe('#/conversa/b');
     parar();
   });
 });
