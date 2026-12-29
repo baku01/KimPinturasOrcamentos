@@ -341,7 +341,7 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
   await gastos.fill('20');
   await expect(gastos).toHaveValue('20');
   await menu(page, 'Orçamentos');
-  await expect(secao(page, 'Rascunhos não salvos')).toHaveCount(0);
+  await expect(secao(page, 'Em andamento')).toHaveCount(0);
   await botao(page, `Abrir orçamento de ${CLIENTE}`).click();
   await expect(porDia(page)).toHaveValue('36,50');
   await expect(doResumo(page, 'Total')).toHaveText('R$ 625,25');

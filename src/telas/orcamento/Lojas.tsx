@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { buscarLojas, linkBuscaPreco } from '../../lojas';
 import type { Loja, Orcamento } from '../../tipos';
 import { CampoEscolha } from '../campos';
-import { dominio, focar, mensagemDeErro, numero, useOnline } from '../comum';
+import { ContatoLoja } from '../ContatoLoja';
+import { focar, mensagemDeErro, numero, useOnline } from '../comum';
 import type { OrigemDaPosicao } from '../Localizar';
 import { CreditoMapa } from '../Privacidade';
+import { EsqueletoLojas } from '../Skeleton';
 
 const RAIOS_KM = [5, 10, 20];
 
@@ -102,6 +104,7 @@ export function Lojas({
       </div>
       <p className="nota">A busca de lojas envia a localização ao Overpass, serviço de mapas.</p>
       <p role="status" className="nota">{buscando ? 'Buscando lojas…' : aviso}</p>
+      {buscando ? <EsqueletoLojas /> : null}
 
       {lojas && lojas.length > 0 ? (
         <>
@@ -129,14 +132,8 @@ export function Lojas({
                     {numero(loja.distanciaM / 1000, 1)} km
                   </p>
                   {loja.endereco ? <p className="nota">{loja.endereco}</p> : null}
-                  {loja.telefone ? <p className="nota">Telefone: {loja.telefone}</p> : null}
-                  {loja.site ? null : <p className="nota">Site não informado</p>}
+                  <ContatoLoja {...loja} />
                   <p className="links">
-                    {loja.site ? (
-                      <a href={loja.site} target="_blank" rel="noopener noreferrer" aria-label={`Abrir site de ${nome}`}>
-                        Site: {dominio(loja.site)}
-                      </a>
-                    ) : null}
                     <a href={linkBuscaPreco(loja, termoAtual, o.regiao?.cidade ?? '')} target="_blank" rel="noopener noreferrer" aria-label={`Buscar preço em ${nome}`}>
                       Buscar preço
                     </a>

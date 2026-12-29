@@ -1,3 +1,4 @@
+import { Cobranca } from '../Cobranca';
 import { useId, useState } from 'react';
 import { avisosDaProposta } from '../../guia/consistencia';
 import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar, podeDetalhar } from '../../pdf';
@@ -77,6 +78,7 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
   return (
     <section id="sec-resumo" className="bloco" tabIndex={-1} aria-labelledby="titulo-resumo">
       <h2 id="titulo-resumo">Resumo</h2>
+      <Cobranca o={o} r={r} />
 
       <dl className="totais">
         {linhas.map(([nome, valor]) => (
@@ -224,11 +226,19 @@ export function Pdf({ o, r, pdf, curto, avisosVisiveis = [] }: {
       ))}
       <button
         type="button"
-        className={arquivo || curto?.destaque === false ? 'largo' : 'principal largo'}
+        className={arquivo || curto?.destaque === false ? 'largo com-icone' : 'principal largo com-icone'}
         disabled={bloqueado || gerando}
+        aria-busy={gerando || undefined}
         onClick={() => void gerar(o, Boolean(curto))}
       >
-        {gerando ? 'Gerando…' : 'Gerar PDF'}
+        {gerando ? (
+          <>
+            <span className="spinner" aria-hidden="true" />
+            Gerando…
+          </>
+        ) : (
+          'Gerar PDF'
+        )}
       </button>
       {arquivo && total !== null ? (
         <Envio

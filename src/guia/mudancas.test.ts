@@ -2122,3 +2122,9 @@ describe('outra coisa por área', () => {
     expect(lida).toEqual({ mudancas: [muro], ignoradas: 0 });
   });
 });
+
+it('mantém as diárias individuais ao alterar apenas a condução', () => {
+  const base = aplicar([{ tipo: 'diarias-ajudantes', valores: [150, 180] }]).orcamento;
+  const depois = aplicar([equipe({ transporteReais: 25 })], base).orcamento;
+  expect(depois.equipe?.outros.map(p => p.diaria)).toEqual([15000, 18000]);
+});

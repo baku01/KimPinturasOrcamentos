@@ -45,7 +45,7 @@ const NOME: Record<Provedor, string> = {
 /** A única opção que o seletor "Modelo" mostra, travado. */
 const OPCAO_DO_MODELO: Record<Provedor, string> = {
   anthropic: 'Sonnet 5.6, esforço alto',
-  openai: 'GPT-6.2 Sol, esforço alto',
+  openai: 'GPT-6.2 Sol, esforço médio',
 };
 
 const PAGINA_DA_LATA = 'https://tintas.exemplo.invalid/lata';
@@ -230,7 +230,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     expect(comoFoiPedido(enviado)).toEqual({
       fluxo: true,
       modelo: MODELO[provedor],
-      esforco: 'high',
+      esforco: provedor === 'openai' ? 'medium' : 'high',
       teto: TETO.pesquisa,
     });
     expect(enviado.corpo).toContain('web_search');
@@ -359,7 +359,8 @@ for (const provedor of ['anthropic', 'openai'] as const) {
 
     const enviados = rede.pedidos.filter((p) => p.origem === ORIGEM[provedor]);
     expect(enviados.map(comoFoiPedido)).toEqual([
-      { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa },
+      { fluxo: true, modelo: provedor === 'openai' ? 'gpt-5.4-mini' : MODELO[provedor],
+        esforco: provedor === 'openai' ? 'low' : 'high', teto: TETO.conversa },
     ]);
   });
 }

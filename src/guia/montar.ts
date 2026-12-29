@@ -1,3 +1,4 @@
+import { diariasDoPerfil, linhasAjudantes } from '../ajudantes';
 // (orçamento, respostas) -> orçamento. Repetível: recria só o que tem `guia`, mantém o que a
 // pessoa incluiu e o que ela editou num item do guia. As respostas anteriores vêm de `o.guia`,
 // então só `montar` grava esse campo com um orçamento já montado.
@@ -399,18 +400,9 @@ function comFita(o: Orcamento): Orcamento {
 export function equipeDoPerfil(p: PerfilProfissional): Equipe {
   const { ferramentas, equipamentos, outras } = p.despesasMes;
   return {
+    ...(p.modalidade && { modalidade: p.modalidade }),
     voce: diariaDoPerfil(p),
-    outros:
-      p.ajudantes > 0
-        ? [
-            {
-              id: 'ajudante',
-              funcao: 'ajudante',
-              quantidade: p.ajudantes,
-              diaria: p.diariaAjudante,
-            },
-          ]
-        : [],
+    outros: linhasAjudantes(diariasDoPerfil(p)),
     transporteDia: p.transporteDia,
     alimentacaoDia: p.alimentacaoDia,
     despesasDia:

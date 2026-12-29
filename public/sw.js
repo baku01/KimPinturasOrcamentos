@@ -90,3 +90,14 @@ self.addEventListener('fetch', (evento) => {
   // Os arquivos do app só são gravados na instalação.
   evento.respondWith(buscar(pedido, inicio));
 });
+
+self.addEventListener('notificationclick', (evento) => {
+  evento.notification.close();
+  const pagina = evento.notification.data?.pagina;
+  evento.waitUntil((async () => {
+    const abas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const aba = abas.find((item) => item.url === pagina) ??
+      abas.find((item) => item.url.startsWith(ESCOPO.href));
+    if (aba) await aba.focus();
+  })());
+});

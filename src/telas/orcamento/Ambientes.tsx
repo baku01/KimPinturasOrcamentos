@@ -1,6 +1,8 @@
 import type { Ambiente, Medidas, Orcamento, Vao } from '../../tipos';
 import { CampoNumero, CampoTexto } from '../campos';
 import { NOME_SUPERFICIE, anunciar, focar } from '../comum';
+import { confirmar } from '../Dialogo';
+import { animarSaida } from '../movimento';
 import {
   nomeNovoAmbiente,
   precosPerdidos,
@@ -80,15 +82,20 @@ function CartaoAmbiente({
     .map((s) => `${s.nome} (${NOME_SUPERFICIE[s.superficie]})`);
 
   // Só troca sem perguntar quando não há nada a perder.
-  const trocarTipo = (tipo: Medidas['tipo']) => {
+  const trocarTipo = async (tipo: Medidas['tipo']) => {
     const perde = [
       servicos.length > 0 ? `Serão removidos os serviços: ${servicos.join('; ')}.` : '',
       temMedidas(ambiente) ? 'As medidas digitadas serão apagadas.' : '',
     ].filter(Boolean);
     if (perde.length > 0) {
       const aviso = avisoDePerdas(trocarMedida(o, id, tipo));
-      const pergunta = `Trocar o jeito de medir "${ambiente.nome}"?\n\n${perde.join('\n')}${aviso}`;
-      if (!window.confirm(pergunta)) return;
+      const aceitou = await confirmar({
+        titulo: `Trocar o jeito de medir "${ambiente.nome}"?`,
+        texto: `${perde.join(' ')}${aviso}`,
+        acao: 'Trocar',
+        perigo: true,
+      });
+      if (!aceitou) return;
     }
     mudar((atual) => trocarMedida(atual, id, tipo));
     if (perde.length > 0) {
@@ -97,9 +104,17 @@ function CartaoAmbiente({
     }
   };
 
-  const remover = () => {
+  const remover = async () => {
     const aviso = avisoDePerdas(removerAmbiente(o, id));
-    if (!window.confirm(`Remover "${ambiente.nome}" e os serviços dele?${aviso}`)) return;
+    const aceitou = await confirmar({
+      titulo: `Remover "${ambiente.nome}"?`,
+      texto: `Os serviços desse ambiente também serão removidos.${aviso}`,
+      acao: 'Remover',
+      perigo: true,
+    });
+    if (!aceitou) return;
+    const el = document.getElementById(`item-${id}`);
+    if (el) await animarSaida(el);
     mudar((atual) => removerAmbiente(atual, id));
     anunciar(`"${ambiente.nome}" removido.`);
     focar('titulo-ambientes');
@@ -114,18 +129,18 @@ function CartaoAmbiente({
         aoMudar={(nome) => alterar((a) => ({ ...a, nome }))}
       />
 
-      <div className="opcoes" role="radiogroup" aria-label="Como medir">
+      <div className="segmentado" role="radiogroup" aria-label="Como medir">
         <label>
-          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'comodo'} onChange={() => trocarTipo('comodo')} />
-          Medidas do cômodo
+          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'comodo'} onChange={() => void trocarTipo('comodo')} />
+          <span>Medidas do cômodo</span>
         </label>
         <label>
-          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'area'} onChange={() => trocarTipo('area')} />
-          Área direta
+          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'area'} onChange={() => void trocarTipo('area')} />
+          <span>Área direta</span>
         </label>
         <label>
-          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'direto'} onChange={() => trocarTipo('direto')} />
-          m² de parede e teto
+          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'direto'} onChange={() => void trocarTipo('direto')} />
+          <span>m² de parede e teto</span>
         </label>
       </div>
 
@@ -183,7 +198,7 @@ function CartaoAmbiente({
             Descontar porta ou janela
           </button>
         )}
-        <button type="button" className="discreto" onClick={remover}>
+        <button type="button" className="discreto" onClick={() => void remover()}>
           Remover ambiente
         </button>
       </div>

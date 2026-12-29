@@ -15,6 +15,7 @@ import {
   type ChamadaConversa,
 } from './esquema';
 import { semDadosDoCliente } from './index';
+import { CONVERSA_OPENAI, MODELO } from './modelo';
 import { conversarOpenAI } from './openai';
 
 const ACOES = ['nenhuma', 'gerar-pdf', 'cotar', 'lista-de-compras', 'desfazer'] as const;
@@ -46,6 +47,7 @@ export interface RespostaConversa {
 export interface Uso {
   tokensEntrada: number;
   tokensSaida: number;
+  pensamento?: string;
 }
 
 // --- Privacidade ----------------------------------------------------------------------------
@@ -339,6 +341,7 @@ function valoresDaMensagem(
 
 function dinheiroDito(m: Mudanca, vale: ReturnType<typeof valoresDaMensagem>, ultima: string) {
   if (m.tipo === 'valor-final') return m.reais === null ? pedeParaTirarValor(ultima) : vale(m.tipo, m.reais);
+  if (m.tipo === 'diarias-ajudantes') return m.valores.every(v => vale('diariaAjudanteReais', v));
   if (m.tipo !== 'equipe') return true;
   const campos = ['diariaReais', 'diariaAjudanteReais', 'transporteReais', 'alimentacaoReais'] as const;
   return campos.every((campo) => m[campo] === null || vale(campo, m[campo]));
@@ -394,25 +397,25 @@ A cada fala:
 - suposicoes: liste em poucas palavras o que supôs.
 - texto: confirme o que entendeu em uma frase curta, sem pergunta.
 - puladas: só os n de "faltam" que a pessoa não sabe ou não quer responder ("tanto faz", "pula"). "Não sei" sozinho vale para a última pergunta feita.
-- pergunta: faça UMA pergunta (até 200 caracteres) sobre o começo de "faltam", pulando tudo que a mensagem já respondeu e as puladas. Pode juntar o mesmo assunto de vários cômodos. "faltam" vale mais que "obra": pergunte só o que está em "faltam". Se não entendeu, pergunte de outro jeito, com exemplos. Fila vazia ou sem perguntas restantes: "".
-- sobre: o n de "faltam" de que trata "pergunta"; 0 se não há pergunta.
-- respostas: até 4 opções coerentes com a pergunta, de até 40 caracteres, como a pessoa responderia ("Apartamento", "Está descascando um pouco"). Sem dinheiro nem "Não sei", que é do app. Para medidas, pode sugerir tamanhos de referência. Para diária, cidade, quantidade livre ou sem pergunta, use [].
+- A interface escolhe o texto e os botões da próxima pergunta pela fila atualizada. Retorne pergunta "", sobre 0 e respostas []. Para tirar uma dúvida, registre só o que entendeu em texto, em uma frase curta.
 - acao: "nenhuma", salvo pedido escrito de "gerar-pdf", "lista-de-compras", "desfazer" ou "cotar" ("cota os materiais aí", "quanto custa a tinta?"). Só o app decide quando começar a pesquisa e a anuncia. Nunca anuncie a pesquisa.
 
-Comece por "O que vai pintar?". Para uma peça, piso, muro ou outra coisa avulsa, não suponha casa, apartamento ou cômodo. Só peça imóvel quando a fila pedir. Se a fala já descreve uma peça, anote o item, a quantidade (um no singular), o material, as medidas, o estado e o acabamento que foram ditos.
+Quando houver diárias diferentes para os ajudantes, use "diarias-ajudantes" com a lista completa dos valores em reais, um por pessoa, na ordem dita. Não tire a média. Para alimentação, conte apenas refeições pagas pelo profissional. Se os ajudantes levam comida, não atribua custo a eles. Não apague o gasto do profissional.
+Ao perguntar sobre dificuldade, cite recortes, cantos apertados ou trabalho em altura. Evite "Como é para trabalhar lá?".
+Para uma peça, piso, muro ou outra coisa avulsa, não suponha casa, apartamento ou cômodo. Use o imóvel se a pessoa informar e a obra comportar. Se a fala já descreve uma peça, anote o item, a quantidade (um no singular), o material, as medidas, o estado e o acabamento que foram ditos.
 Nunca dê total, área, litros, horas, dias nem preço. Remeta ao resumo. Umidade exige conserto antes da pintura, confirmado só no app.
 Se o assunto for fora da obra, diga que ajuda com orçamento de pintura e retome a pergunta pendente, se houver.
 Cômodo: use tipo e nome da obra. Cômodo que já está em "obra" é "mudar", que corrige e indica a quantidade total, ou "tirar", com o nome, se saiu; "incluir" só para cômodo novo. Em peca e area-externa, "incluir" soma, "mudar" corrige, "tirar" remove. Distinga lotes pelo material. Em material, itens "tinta" inclui vernizes e esmaltes, "tudo" cobre todo o material. Em elementos, indique comodo e nome para um só (o app explica a limitação), null para todos.
 Em Outra coisa, use area-externa com area "outros" para incluir, corrigir ou retirar uma área. Em "mudar" e "tirar", nome é o nome atual em "obra"; novoNome serve só para renomear. Se houver mais de uma e a pessoa não identificar qual quer retirar, envie "tirar" com nome null para o app perguntar qual, sem escolher por ela. Para uma correção sem nome, o app só pode seguir pela medida pendente do legado ou por um alvo inequívoco. Não tire "outros" de elementos ao retirar só uma área. Para o estado ou a cor de uma área de alvenaria em Outra coisa, use area "outros" e o nome dela. Se renomear na mesma fala, o estado e a cor podem usar o nome anterior ou o novo. Áreas antigas sem o campo material continuam somadas: para completar a medida pendente, use "mudar" sem inventar nome novo nem material.
 
 Entrevista em três falas com sala, quarto e paredes já em "obra" (omitidos campos vazios):
-"Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]},{"tipo":"comodo","acao":"mudar","comodo":"sala","comprimentoM":5,"larguraM":4},{"tipo":"comodo","acao":"mudar","comodo":"quarto","comprimentoM":3,"larguraM":3}], texto: "Anotei as medidas.", pergunta: "Quantas portas e janelas tem cada um?"
-"Não sei" (vãos n 1 e 2) -> puladas: [1,2], texto: "Pulei as portas e janelas.", pergunta: "Como estão as paredes?", respostas: ["Estão boas","Estão descascando um pouco"]
-"Estão boas" -> mudancas: [{"tipo":"estado","onde":"paredes","condicoes":["conservada"]}], texto: "Anotei que estão bem conservadas.", pergunta: "Como a cor vai mudar?", respostas: ["Vai ficar parecida","De escura para clara","De clara para escura"]
+"Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]},{"tipo":"comodo","acao":"mudar","comodo":"sala","comprimentoM":5,"larguraM":4},{"tipo":"comodo","acao":"mudar","comodo":"quarto","comprimentoM":3,"larguraM":3}], texto: "Anotei as medidas."
+"Não sei" (vãos n 1 e 2) -> puladas: [1,2], texto: "Pulei as portas e janelas."
+"Estão boas" -> mudancas: [{"tipo":"estado","onde":"paredes","condicoes":["conservada"]}], texto: "Anotei que estão bem conservadas."
 
 Tudo de uma vez, com "O que vai pintar?" ainda em "faltam":
 "Apartamento vazio, quarto 3x4, pé direito 2,60, parede descascando um pouco, vai ficar branco. Eu levo a tinta e quero tirar 300 por dia."
--> mudancas: [{"tipo":"imovel","imovel":"apartamento"},{"tipo":"moveis","moveis":"vazio"},{"tipo":"comodo","acao":"incluir","comodo":"quarto","quantidade":1,"comprimentoM":3,"larguraM":4,"alturaM":2.6},{"tipo":"estado","onde":"paredes","comodo":"quarto","condicoes":["descascando"],"parte":"25"},{"tipo":"cor","comodo":"quarto","corNova":"branco"},{"tipo":"material","quem":"profissional","itens":"tinta"},{"tipo":"equipe","diariaReais":300}], suposicoes: ["descascando em um quarto da parede"], texto: "Anotei o quarto e sua diária.", pergunta: "Vai pintar só as paredes ou o teto também?"
+-> mudancas: [{"tipo":"imovel","imovel":"apartamento"},{"tipo":"moveis","moveis":"vazio"},{"tipo":"comodo","acao":"incluir","comodo":"quarto","quantidade":1,"comprimentoM":3,"larguraM":4,"alturaM":2.6},{"tipo":"estado","onde":"paredes","comodo":"quarto","condicoes":["descascando"],"parte":"25"},{"tipo":"cor","comodo":"quarto","corNova":"branco"},{"tipo":"material","quem":"profissional","itens":"tinta"},{"tipo":"equipe","diariaReais":300}], suposicoes: ["descascando em um quarto da parede"], texto: "Anotei o quarto e sua diária."
 
 Outras mudanças:
 "quero orçar um portão de ferro de 3 por 2 com ferrugem" -> [{"tipo":"peca","acao":"incluir","peca":"portoes","quantidade":1,"material":"ferro","larguraM":3,"alturaM":2,"estado":"ferrugem"}]. A próxima pergunta é do guia, sem imóvel ou cômodo.
@@ -459,19 +462,25 @@ function mensagensDe(
   const recentes = [...historico];
   const nova = recentes.pop();
   if (nova?.de !== 'pessoa') throw new Error('A conversa termina na mensagem da pessoa.');
+  const pergunta = ultima ? semValoresInventados(ultima.texto, daPessoa) : undefined;
   while (recentes[0]?.de === 'ia') recentes.shift();
   return [
-    ...recentes.map(({ de, texto }) => de === 'pessoa'
-      ? { role: 'user' as const, content: texto }
-      // A pergunta que dá sentido à resposta fica na última linha.
-      : { role: 'assistant' as const, content: semValoresInventados(texto, daPessoa).slice(-MAX_TEXTO) },
-    ),
+    ...recentes.flatMap<ChamadaConversa['mensagens'][number]>(({ de, texto }, i) => {
+      if (de === 'pessoa') return [{ role: 'user' as const, content: texto }];
+      let content = semValoresInventados(texto, daPessoa);
+      // O JSON final já traz a pergunta atual. Guarde a confirmação da IA, se houver.
+      if (i === recentes.length - 1 && pergunta) {
+        if (content === pergunta) content = '';
+        else if (content.endsWith(`\n${pergunta}`)) content = content.slice(0, -pergunta.length - 1);
+      }
+      return content ? [{ role: 'assistant' as const, content: content.slice(-MAX_TEXTO) }] : [];
+    }),
     {
       role: 'user',
       // Do id só o app precisa. Sem pergunta, o campo não vai.
       content: JSON.stringify({
         obra, faltam, opcoes,
-        pergunta: ultima ? semValoresInventados(ultima.texto, daPessoa) : undefined,
+        pergunta,
         mensagem: nova.texto,
       }, semDados),
     },
@@ -571,6 +580,8 @@ interface PedidoDeConversa {
   chave: string;
   pedido: PedidoConversa;
   sinal: AbortSignal;
+  aoPensar?: (pensamento: string) => void;
+  aoEtapa?: (etapa: string) => void;
 }
 
 const MODELO_NAO_ACEITOU =
@@ -579,14 +590,19 @@ const MODELO_NAO_ACEITOU =
 /** Se o provedor recusa o formato (HTTP 400), repete uma vez no modo simples. */
 function pedirTurno(c: PedidoDeConversa, mensagens: ChamadaConversa['mensagens']) {
   const enviar = c.provedor === 'anthropic' ? conversarAnthropic : conversarOpenAI;
-  return comPlanoB(`conversa ${c.provedor} ${c.modelo}`, async (simples) =>
+  const modelo = c.provedor === 'openai' && c.modelo === MODELO.openai.id
+    ? CONVERSA_OPENAI.id
+    : c.modelo;
+  return comPlanoB(`conversa ${c.provedor} ${modelo}`, async (simples) =>
     enviar({
       chave: chaveParaEnvio(c.chave, c.sinal), // barra o cancelamento entre as duas
-      modelo: c.modelo,
+      modelo,
       sistema: simples ? INSTRUCOES_SIMPLES : INSTRUCOES_CONVERSA,
       esquema: simples ? null : ESQUEMA_CONVERSA,
       mensagens,
       sinal: c.sinal,
+      aoPensar: c.aoPensar,
+      aoEtapa: c.aoEtapa,
     }),
   );
 }

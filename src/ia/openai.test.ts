@@ -89,7 +89,7 @@ describe('OpenAI', () => {
     const corpo = JSON.parse(String(opcoes?.body));
     expect(corpo).toMatchObject({
       model: 'gpt-6.2-sol',
-      reasoning: { effort: 'high' },
+      reasoning: { effort: 'medium' },
       stream: true,
       store: false,
       max_output_tokens: 64000,
@@ -327,5 +327,43 @@ describe('OpenAI', () => {
     expect(tirar.mock.calls.map((c) => c[1])).toEqual(por.mock.calls.map((c) => c[1]));
     expect(vi.getTimerCount()).toBe(0);
     expect(combinar).not.toHaveBeenCalled();
+  });
+
+  it('transmite os pensamentos e etapas do modelo durante o streaming', async () => {
+    const pensamentos: string[] = [];
+    const etapas: string[] = [];
+    fetchFalso.mockResolvedValueOnce(
+      sseDeEventos([
+        { type: 'response.output_item.added', item: { type: 'reasoning' } },
+        { type: 'response.reasoning_summary_text.delta', delta: 'Calculando ' },
+        { type: 'response.reasoning_summary_text.delta', delta: 'a tinta.' },
+        { type: 'response.output_item.added', item: { type: 'web_search_call' } },
+        { type: 'response.output_item.added', item: { type: 'message' } },
+        {
+          type: 'response.completed',
+          response: {
+            status: 'completed',
+            output: [{ type: 'reasoning', summary: [] }, mensagem(texto(resposta))],
+            usage: { input_tokens: 100, output_tokens: 20 },
+          },
+        },
+      ]),
+    );
+    const r = await pedirSugestao({
+      provedor: 'openai',
+      chave: CHAVE,
+      modelo: 'gpt-6.2-sol',
+      pedido,
+      sinal: new AbortController().signal,
+      aoPensar: (t) => pensamentos.push(t),
+      aoEtapa: (e) => etapas.push(e),
+    });
+    expect(pensamentos).toEqual(['Calculando ', 'Calculando a tinta.']);
+    expect(etapas).toEqual([
+      'Analisando detalhes da obra…',
+      'Pesquisando preços na internet…',
+      'Organizando a resposta…',
+    ]);
+    expect(r.pensamento).toBe('Calculando a tinta.');
   });
 });

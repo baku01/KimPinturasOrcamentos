@@ -55,7 +55,9 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
     const topo = page.locator('header.topo');
     if (isMobile || nome === TITULO_CONVERSA) {
       await expect(topo).toBeVisible();
-      await expect(topo).toContainText('Kim Pinturas');
+      if (nome === TITULO_CONVERSA) {
+        await expect(topo.getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
+      } else await expect(topo).toContainText('Kim Pinturas');
       await expect(topo.getByRole('heading', { level: 1 })).toHaveCount(0);
       await expect(topo.getByRole('link', { name: 'Nova conversa', exact: true }))
         .toHaveAttribute('href', '#/nova');
@@ -105,7 +107,7 @@ async function percorrerTelas(page: Page, verificar: (tela: string) => Promise<v
   await expect(titulo(page, 'Configurações')).toBeVisible();
   await verificar('configurações');
   await menu(page, 'Orçamentos');
-  await expect(secao(page, 'Rascunhos não salvos')).toBeVisible();
+  await expect(secao(page, 'Em andamento')).toBeVisible();
   await verificar('lista');
 }
 

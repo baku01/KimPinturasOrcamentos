@@ -58,6 +58,8 @@ export interface Regiao {
 }
 
 export interface Loja {
+  whatsapp?: string | null;
+  fonteContato?: string;
   id: string; // "node/123"
   nome: string | null;
   categoria: 'tinta' | 'material';
@@ -167,6 +169,7 @@ export interface Pessoa {
 }
 
 export interface Equipe {
+  modalidade?: 'empreita' | 'diaria';
   voce: Centavos | null; // quanto o profissional quer ganhar por dia
   outros: Pessoa[];
   transporteDia: Centavos; // gasto do dia, da equipe toda
@@ -179,6 +182,8 @@ export interface Equipe {
 
 /** Custo do profissional, guardado na configuração. */
 export interface PerfilProfissional {
+  modalidade?: 'empreita' | 'diaria';
+  equipeConfirmada?: boolean;
   diaria: Centavos | null;
   rendaMensal: Centavos | null;
   diasMes: number; // 20 (hipótese)
@@ -186,6 +191,7 @@ export interface PerfilProfissional {
   alimentacaoDia: Centavos;
   ajudantes: number;
   diariaAjudante: Centavos | null;
+  diariasAjudantes?: (Centavos | null)[];
   jornadaH: number; // 8
   despesasMes: { ferramentas: Centavos; equipamentos: Centavos; outras: Centavos };
   reservaPct: number; // 10
@@ -226,6 +232,7 @@ export interface MensagemConversa {
 }
 
 export interface Orcamento extends EntradaCalculo {
+  tituloChat?: string;
   versao: 1 | 2; // 2: usa algum campo do orçamento guiado
   id: string;
   criadoEm: string;

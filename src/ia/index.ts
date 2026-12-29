@@ -39,6 +39,7 @@ export interface RespostaIA {
   buscas: number;
   tokensEntrada: number;
   tokensSaida: number;
+  pensamento?: string;
 }
 
 export const MAX_LOJAS = 15;
@@ -224,7 +225,7 @@ function semExtrasDoApp(s: Sugestao, pedido: PedidoIA): Sugestao {
  * Insumos e funções dos serviços do catálogo, além dos que o orçamento já tem: sem eles a
  * IA não teria o que precificar para um serviço que ela mesma escolher.
  */
-function itensComPreco(o: Orcamento) {
+function itensComPreco(o: Orcamento, catalogo: PedidoIA['catalogo']) {
   const ambiente: Ambiente = {
     id: 'catalogo',
     nome: '',
@@ -232,7 +233,7 @@ function itensComPreco(o: Orcamento) {
     vaos: [],
   };
   let completo: Orcamento = { ...novoOrcamento('2000-01-01'), ambientes: [ambiente] };
-  for (const servico of CATALOGO) {
+  for (const servico of catalogo) {
     completo = adicionarServico(completo, servico.id, ambiente.id, 'area');
   }
   const porId = <T extends { id: string; nome: string }>(itens: T[]) => [
@@ -255,26 +256,28 @@ function itensComPreco(o: Orcamento) {
 }
 
 export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: string): PedidoIA {
+  const ambientes = o.ambientes.map(a => ({
+    id: a.id, tipo: tipoNoPedido(a), areasM2: areasDoAmbiente(a),
+  }));
+  // Envia só o catálogo que cabe em alguma superfície da obra. O app ainda valida a resposta.
+  const catalogo = CATALOGO.flatMap(({ id, nome }) => {
+    const { superficies, ambiente } = superficiesDoServico(id);
+    const disponiveis = superficies.filter(s => s !== 'piso' && ambientes.some(a =>
+      a.areasM2[s] !== undefined && servicoCabe(id, s, a.tipo)));
+    return disponiveis.length ? [{ id, nome, superficies: disponiveis, ambiente }] : [];
+  });
   return {
     cidade: o.regiao?.cidade ?? '',
     uf: o.regiao?.uf ?? '',
     descricaoServico: semDadosDoCliente(descricaoServico, o.cliente),
-    ambientes: o.ambientes.map((a) => ({
-      id: a.id,
-      tipo: tipoNoPedido(a),
-      areasM2: areasDoAmbiente(a),
-    })),
-    // 'piso' é só do orçamento guiado: a resposta da IA não o aceita.
-    catalogo: CATALOGO.map(({ id, nome }) => {
-      const { superficies, ambiente } = superficiesDoServico(id);
-      return { id, nome, superficies: superficies.filter((s) => s !== 'piso'), ambiente };
-    }),
+    ambientes,
+    catalogo,
     servicosAtuais: o.servicos.map(({ catalogoId, ambienteId, superficie }) => ({
       catalogoId,
       ambienteId,
       superficie,
     })),
-    ...itensComPreco(o),
+    ...itensComPreco(o, catalogo),
     lojas: lojas
       .flatMap(({ nome, site }) => (nome ? [{ nome, site }] : []))
       .slice(0, MAX_LOJAS),
@@ -289,8 +292,10 @@ export async function pedirSugestao(a: {
   modelo: string;
   pedido: PedidoIA;
   sinal: AbortSignal;
+  aoPensar?: (pensamento: string) => void;
+  aoEtapa?: (etapa: string) => void;
 }): Promise<RespostaIA> {
-  const { provedor, modelo, pedido, sinal } = a;
+  const { provedor, modelo, pedido, sinal, aoPensar, aoEtapa } = a;
   const chave = chaveParaEnvio(a.chave, sinal);
 
   const pedir = provedor === 'anthropic' ? pedirAnthropic : pedirOpenAI;
@@ -304,6 +309,8 @@ export async function pedirSugestao(a: {
     local: pedido,
     maxBuscas: MAX_BUSCAS,
     sinal,
+    aoPensar,
+    aoEtapa,
   });
   const cabem = semServicosQueNaoCabem(lerSugestao(texto, urls), pedido);
   return { sugestao: semExtrasDoApp(cabem, pedido), ...consumo };

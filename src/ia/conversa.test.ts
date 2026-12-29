@@ -216,9 +216,8 @@ describe('pedido enviado', () => {
     expect(limparTextoDaPessoa('Zuleica [removido]', cliente).removidos).toBe(1);
   });
 
-  it('N2: a resposta vira mudança mesmo igual à obra, e “faltam” vale mais que “obra”', () => {
+  it('N2: a resposta vira mudança mesmo igual à obra', () => {
     expect(INSTRUCOES_CONVERSA).toContain('sempre vira mudança, mesmo igual à "obra"');
-    expect(INSTRUCOES_CONVERSA).toContain('"faltam" vale mais que "obra"');
     expect(INSTRUCOES_CONVERSA).toContain(
       '"Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]}',
     );
@@ -266,12 +265,11 @@ describe('pedido enviado', () => {
     expect(fetchFalso.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/responses');
     expect(corpoEnviado()).not.toContain(CHAVE);
     expect(JSON.parse(corpoEnviado())).toEqual({
-      model: 'gpt-6.2-sol',
+      model: 'gpt-5.4-mini',
       store: false,
       max_output_tokens: 32000,
-      reasoning: { effort: 'high' },
+      reasoning: { effort: 'low' },
       stream: true,
-      prompt_cache_options: { mode: 'explicit' },
       text: {
         format: {
           type: 'json_schema',
@@ -283,13 +281,7 @@ describe('pedido enviado', () => {
       input: [
         {
           role: 'developer',
-          content: [
-            {
-              type: 'input_text',
-              text: INSTRUCOES_CONVERSA,
-              prompt_cache_breakpoint: { mode: 'explicit' },
-            },
-          ],
+          content: INSTRUCOES_CONVERSA,
         },
         ...mensagens,
       ],
@@ -375,9 +367,8 @@ describe('entrevista', () => {
   ];
 
   it('orienta a IA a seguir a fila, retomar uma dúvida e deixar a pesquisa para o app', () => {
-    expect(INSTRUCOES_CONVERSA).toContain('UMA pergunta');
-    expect(INSTRUCOES_CONVERSA).toContain('começo de "faltam"');
-    expect(INSTRUCOES_CONVERSA).toContain('Se não entendeu, pergunte de outro jeito');
+    expect(INSTRUCOES_CONVERSA).toContain('A interface escolhe o texto e os botões da próxima pergunta');
+    expect(INSTRUCOES_CONVERSA).toContain('Retorne pergunta "", sobre 0 e respostas []');
     expect(INSTRUCOES_CONVERSA).toContain('"Não sei" sozinho vale para a última pergunta');
     expect(INSTRUCOES_CONVERSA).toContain('Nunca anuncie a pesquisa');
     expect(INSTRUCOES_CONVERSA).toContain('Entrevista em três falas');
@@ -388,7 +379,6 @@ describe('entrevista', () => {
     expect(INSTRUCOES_CONVERSA).toContain('Eu levo a tinta e quero tirar 300 por dia');
     expect(INSTRUCOES_CONVERSA).toContain('"quem":"profissional","itens":"tinta"');
     expect(INSTRUCOES_CONVERSA).toContain('"diariaReais":300');
-    expect(INSTRUCOES_CONVERSA).toContain('pergunta: "Vai pintar só as paredes ou o teto também?"');
   });
 
   it.each(PROVEDORES)('%s: “não sei” pode pular os dois cômodos da mesma pergunta', async (provedor) => {
@@ -1017,7 +1007,7 @@ describe('modo simples', () => {
       model,
       store: false,
       max_output_tokens: 32000,
-      reasoning: { effort: 'high' },
+      reasoning: { effort: 'low' },
       stream: true,
       input: [{ role: 'developer', content: INSTRUCOES_SIMPLES }, ...mensagens],
     }),

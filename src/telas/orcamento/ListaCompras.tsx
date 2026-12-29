@@ -74,8 +74,21 @@ export function ListaCompras({ o, r }: { o: Orcamento; r: Resultado }) {
             >
               Enviar lista pelo WhatsApp
             </a>
-            <button type="button" disabled={gerando} onClick={() => void gerar()}>
-              {gerando ? 'Gerando…' : 'Gerar PDF da lista'}
+            <button
+              type="button"
+              className="com-icone"
+              disabled={gerando}
+              aria-busy={gerando || undefined}
+              onClick={() => void gerar()}
+            >
+              {gerando ? (
+                <>
+                  <span className="spinner" aria-hidden="true" />
+                  Gerando…
+                </>
+              ) : (
+                'Gerar PDF da lista'
+              )}
             </button>
             {arquivo ? (
               <button type="button" onClick={() => baixarArquivo(arquivo)}>

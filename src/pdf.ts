@@ -221,11 +221,21 @@ const MARINHO = '#0E1F42';
 const LARANJA = '#FB7A04';
 const LARANJA_CLARO = '#FD9002';
 const PAPEL = '#FAF7F6';
-const CINZA = '#4B5563';
+const TEXTO = '#14203A';
+const CINZA = '#4B5872';
+const SOBRE_MARINHO = '#F4F6FB';
+const SUAVE_NO_MARINHO = '#B8C5DF';
+const AMARELO_AVISO = '#FFF6E0';
+const BORDA_AVISO = '#B57B00';
+const VERMELHO_ALERTA = '#FEF3F2';
+const BORDA_ALERTA = '#B42318';
 const FIO = '#D8D3D0';
 const MARGEM = 24;
 const LARGURA = 419 - 2 * MARGEM; // A5, arredondado para dentro das margens.
+// Escala em pontos para A5. O recuo maior separa o conteúdo das bordas.
+const ESPACO = { minimo: 2, pequeno: 4, medio: 8, grande: 12 };
 const RECUO_CELULA = 6;
+const RECUO_CARD = ESPACO.grande;
 const CORPO = 11;
 const DETALHE = 9.5;
 
@@ -257,8 +267,8 @@ const layoutLinhas = {
   hLineColor: () => FIO,
   paddingLeft: () => RECUO_CELULA,
   paddingRight: () => RECUO_CELULA,
-  paddingTop: () => 3,
-  paddingBottom: () => 3,
+  paddingTop: () => ESPACO.pequeno,
+  paddingBottom: () => ESPACO.pequeno,
 };
 
 const layoutAlternado = {
@@ -566,16 +576,18 @@ function pagina(tituloDoArquivo: string, id: string, content: Content[]): TDocum
     // A5 com letra 11: lê-se na tela do celular e amplia bem na impressão em A4.
     pageSize: 'A5',
     pageMargins: [MARGEM, 19, MARGEM, 32],
-    defaultStyle: { fontSize: CORPO, lineHeight: 1.1, color: '#242424' },
+    defaultStyle: { fontSize: CORPO, lineHeight: 1.1, color: TEXTO },
     styles: {
       titulo: { fontSize: 18, bold: true, color: MARINHO },
       prestador: { fontSize: 17, bold: true, color: MARINHO },
       subtitulo: { fontSize: 13, bold: true, color: MARINHO, margin: [0, 4, 0, 0] },
-      secao: { fontSize: 12, bold: true, color: MARINHO, margin: [0, 8, 0, 3] },
-      ambiente: { bold: true, color: MARINHO, margin: [0, 5, 0, 1] },
+      secao: { fontSize: 12, bold: true, color: MARINHO, margin: [0, ESPACO.medio, 0, ESPACO.pequeno] },
+      ambiente: { bold: true, color: MARINHO, margin: [0, ESPACO.pequeno, 0, ESPACO.minimo] },
       detalhe: { fontSize: DETALHE, color: CINZA },
       total: { fontSize: 15, bold: true, color: MARINHO },
-      totalResumo: { fontSize: 22, bold: true, color: MARINHO },
+      totalResumo: { fontSize: 24, bold: true, color: SOBRE_MARINHO },
+      resumoRotulo: { fontSize: 10, bold: true, color: SUAVE_NO_MARINHO },
+      resumoValor: { fontSize: DETALHE, color: SOBRE_MARINHO },
       cabecaTabela: { fontSize: 10, bold: true, color: MARINHO },
     },
     pageBreakBefore: (no, paginaAtual) =>
@@ -601,61 +613,88 @@ function pagina(tituloDoArquivo: string, id: string, content: Content[]): TDocum
   };
 }
 
-function resumo(r: Resultado, prazo: string, validade: string, detalhado: boolean): Content {
-  const aoLado = prazo ? [90, 67] : [79];
-  const larguraTotal = larguraUtilTabela(aoLado.length + 1) - aoLado.reduce((soma, n) => soma + n, 0);
+function resumo(o: Orcamento, r: Resultado, prazo: string, validade: string, detalhado: boolean): Content {
+  const larguraCondicoes = 86;
+  const largura = LARGURA - 4 * RECUO_CARD - larguraCondicoes;
+  const modo = o.equipe?.modalidade;
+  const dias = r.prazo?.dias ?? 0;
   const materiais = r.subtotalMateriais;
+  const maoDeObra = r.total === null ? null : r.total - materiais;
+  const diaria = modo === 'diaria' && dias > 0 && maoDeObra !== null && maoDeObra >= 0;
+  const linha = (rotulo: string, valor: Centavos): Content => ({
+    columns: [
+      { text: rotulo, width: largura - 108 - ESPACO.medio },
+      { text: reais(valor), width: 108, alignment: 'right', noWrap: true },
+    ],
+    columnGap: ESPACO.medio,
+    style: 'resumoValor',
+    margin: [0, ESPACO.minimo, 0, 0],
+  });
   const total: Content[] = [
-    { text: 'Total', style: 'cabecaTabela' },
+    { text: 'Total', style: 'resumoRotulo' },
     { text: reais(r.total), style: 'totalResumo', noWrap: true },
   ];
-  if (!detalhado && r.total !== null && materiais > 0 && r.total > materiais) {
-    const larguraValor = 86;
-    const espaco = 4;
-    const linha = (rotulo: string, valor: Centavos): Content => ({
-      columns: [
-        { text: rotulo, width: larguraTotal - larguraValor - espaco },
-        { text: reais(valor), width: larguraValor, alignment: 'right', noWrap: true },
-      ],
-      columnGap: espaco,
-      style: 'detalhe',
-    });
-    total.push(linha('Mão de obra', r.total - materiais), linha('Materiais', materiais));
+  if (diaria) {
+    total.push(
+      { text: 'Cobrança por diária', style: 'resumoRotulo', margin: [0, ESPACO.pequeno, 0, 0] },
+      linha('Valor por dia de trabalho', Math.round(maoDeObra / dias)),
+      linha(`Serviço em ${comUnidade(dias, dias === 1 ? 'dia' : 'dias')}`, maoDeObra),
+      linha('Materiais', materiais),
+    );
+  } else {
+    if (modo === 'empreita') total.push({ text: 'Preço pelo serviço completo', style: 'resumoRotulo' });
+    if (!detalhado && maoDeObra !== null && maoDeObra > 0 && materiais > 0) {
+      total.push(linha('Mão de obra', maoDeObra), linha('Materiais', materiais));
+    }
   }
+  const condicao = (rotulo: string, valor: string, espaco = 0): Content => ({
+    margin: [0, 0, 0, espaco],
+    stack: [{ text: rotulo, style: 'cabecaTabela' }, { text: valor }],
+  });
   return {
-    margin: [0, 8, 0, 2],
+    margin: [0, ESPACO.medio, 0, ESPACO.pequeno],
     table: {
-      widths: [larguraTotal, ...aoLado],
-      dontBreakRows: true,
+      widths: [largura, larguraCondicoes],
       body: [[
-        { stack: total },
-        ...(prazo ? [{
-          stack: [{ text: 'Prazo estimado', style: 'cabecaTabela' }, { text: prazo }],
-        }] : []),
-        { stack: [{ text: 'Validade', style: 'cabecaTabela' }, { text: validade }] },
+        { stack: total, fillColor: MARINHO },
+        {
+          fillColor: PAPEL,
+          stack: [
+            ...(prazo ? [condicao('Prazo estimado', prazo, ESPACO.pequeno)] : []),
+            condicao('Validade', validade),
+          ],
+        },
       ]],
+      dontBreakRows: true,
     },
     layout: {
       ...layoutLinhas,
-      hLineWidth: (i: number) => (i === 0 ? 1 : 0),
-      hLineColor: () => LARANJA,
-      fillColor: () => PAPEL,
-      paddingTop: () => 5,
-      paddingBottom: () => 5,
+      paddingLeft: () => RECUO_CARD,
+      paddingRight: () => RECUO_CARD,
+      paddingTop: () => ESPACO.medio,
+      paddingBottom: () => ESPACO.medio,
     },
   };
 }
 
-function aviso(texto: string): Content {
-  const faixa = 1.5;
+function aviso(texto: string, pendencia = false): Content {
+  const faixa = 2;
   return {
-    margin: [0, 3, 0, 0],
-    table: { widths: [larguraUtilTabela(1) - faixa], body: [[{ text: texto, bold: true }]], dontBreakRows: true },
+    margin: [0, ESPACO.pequeno, 0, ESPACO.minimo],
+    table: {
+      widths: [LARGURA - 2 * RECUO_CARD - faixa],
+      body: [[{ text: texto, fontSize: DETALHE, bold: true }]],
+      dontBreakRows: true,
+    },
     layout: {
       ...layoutLinhas,
       vLineWidth: (i: number) => (i === 0 ? faixa : 0),
-      vLineColor: () => LARANJA_CLARO,
-      fillColor: () => PAPEL,
+      vLineColor: () => pendencia ? BORDA_ALERTA : BORDA_AVISO,
+      fillColor: () => pendencia ? VERMELHO_ALERTA : AMARELO_AVISO,
+      paddingLeft: () => RECUO_CARD,
+      paddingRight: () => RECUO_CARD,
+      paddingTop: () => ESPACO.medio,
+      paddingBottom: () => ESPACO.medio,
     },
   };
 }
@@ -746,8 +785,8 @@ export function montarDocumento(
     pincelada(),
     ...cabecalho,
     { text: `Nº ${id} · ${data(hoje)}`, style: 'detalhe' },
-    resumo(r, prazo, validade, detalhado),
-    ...(r.total === null ? [aviso('ORÇAMENTO INCOMPLETO: há itens pendentes.')] : []),
+    resumo(o, r, prazo, validade, detalhado),
+    ...(r.total === null ? [aviso('ORÇAMENTO INCOMPLETO: há itens pendentes.', true)] : []),
     ...(r.incertezaPct > 0 || vistas.has('nao-sei')
       ? [aviso('Orçamento preliminar, sujeito à confirmação das medidas no local.')]
       : []),

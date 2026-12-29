@@ -83,8 +83,8 @@ const NOMES = {
   esperando: 'Anotando…',
   parar: 'Parar',
   parado: 'Parado. Nada mudou.',
-  porBotoes: 'Responder por botões',
-  voltar: 'Voltar à conversa',
+  porBotoes: 'Por botões',
+  voltar: 'Conversa',
   detalhes: 'Ver detalhes',
   cotar: 'Cotar materiais em Cidade de Teste',
   cotacao: 'Cotação',
@@ -293,7 +293,7 @@ const enviar = (page: Page) => botao(formulario(page), NOMES.enviar);
 const situacao = (page: Page) => formulario(page).getByRole('status');
 const lista = (page: Page) => page.getByRole('list', { name: NOMES.lista, exact: true });
 const anotei = (page: Page) => grupo(page, NOMES.anotei);
-const porBotoes = (page: Page) => page.getByRole('link', { name: NOMES.porBotoes, exact: true });
+const porBotoes = (page: Page) => page.getByRole('button', { name: NOMES.porBotoes, exact: true });
 const verDetalhes = (page: Page) => page.locator('summary').filter({ hasText: NOMES.detalhes });
 const cotar = (page: Page) => botao(barra(page), NOMES.cotar);
 const cotacao = (page: Page) => grupo(page, NOMES.cotacao);
@@ -452,7 +452,7 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
   ]);
   expect(enviadas[0]?.faltam).toEqual([
     { n: 1, pergunta: NOMES.inicio },
-    { n: 2, pergunta: 'Como é para trabalhar lá?' },
+    { n: 2, pergunta: 'Há cantos apertados, muitos recortes ou locais altos para pintar?' },
     { n: 3, pergunta: 'Quem compra o material?' },
     { n: 4, pergunta: 'Em que cidade é a obra?' },
   ]);
@@ -461,7 +461,7 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
     { n: 2, pergunta: 'Quais cômodos?' },
     { n: 3, pergunta: 'Como estão as paredes?' },
     { n: 4, pergunta: 'Paredes: como a cor vai mudar?' },
-    { n: 5, pergunta: 'Como é para trabalhar lá?' },
+    { n: 5, pergunta: 'Há cantos apertados, muitos recortes ou locais altos para pintar?' },
     { n: 6, pergunta: 'Quem compra o material?' },
     { n: 7, pergunta: 'Em que cidade é a obra?' },
   ]);
@@ -914,7 +914,7 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
     { n: 5, pergunta: 'Paredes: como a cor vai mudar?' },
     { n: 6, pergunta: 'O lugar tem móveis?' },
     { n: 7, pergunta: 'Precisa proteger o piso?' },
-    { n: 8, pergunta: 'Como é para trabalhar lá?' },
+    { n: 8, pergunta: 'Há cantos apertados, muitos recortes ou locais altos para pintar?' },
   ]);
   await expect(anotei(page).last()).toContainText('Sala: 5 × 4 m, altura 2,8 m');
 
@@ -1104,7 +1104,8 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await dizer(page, 'e uma sala 5 por 4');
     await expect(situacao(page)).toContainText(NOMES.modeloRecusado);
     // Com e sem o esquema, o mesmo modelo, esforço e teto.
-    const fixo = { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa };
+    const fixo = { fluxo: true, modelo: provedor === 'openai' ? 'gpt-5.4-mini' : MODELO[provedor],
+        esforco: provedor === 'openai' ? 'low' : 'high', teto: TETO.conversa };
     expect(pedidos().map(comoFoiPedido)).toEqual([fixo, fixo, fixo, fixo]);
   });
 }
@@ -1423,15 +1424,15 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   expect(pedidos().map(comoFoiPedido)).toEqual(
     [TETO.conversa, TETO.pesquisa].map((teto) => ({
       fluxo: true,
-      modelo: MODELO.openai,
-      esforco: 'high',
+      modelo: teto === TETO.conversa ? 'gpt-5.4-mini' : MODELO.openai,
+      esforco: teto === TETO.conversa ? 'low' : 'medium',
       teto,
     })),
   );
   const enviado = pedidos()[1]?.corpo ?? '';
   const corpo = JSON.parse(enviado) as { input: string };
   expect(Object.keys(JSON.parse(corpo.input) as object).sort()).toEqual([
-    'cidade', 'lojas', 'materiais', 'uf',
+    'cidade', 'lojas', 'materiais', 'planejamento', 'uf',
   ]);
   for (const dado of [
     'web_search',
@@ -2004,7 +2005,7 @@ test('o que se responde pelos botões perde os botões na conversa e vem a próx
   await expect(botao(grupo(page, daIA), 'Descascando')).toBeEnabled();
 
   await porBotoes(page).click();
-  await conversar(page, [[ESTADO, marcar('Pintada e boa')], ...BASE], {
+  await conversar(page, [[ESTADO, marcar('Pintura em bom estado')], ...BASE], {
     ate: /como a cor vai mudar/,
   });
   await botao(page, NOMES.voltar).click();
@@ -2357,7 +2358,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   const links = recentes.getByRole('list').getByRole('link');
 
   await abrirComIA(page, 'openai');
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await expect(novaNoTopo(page)).toHaveAttribute('href', '#/nova');
   await abrirHistorico(page);
   await expect(recentes).toHaveCount(0);
@@ -2376,7 +2377,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
 
   await novaNoTopo(page).click();
   await expect(page).toHaveURL(/#\/nova$/);
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await conta(page, nomeB, 'Anotei a segunda obra.');
   await expect(escrever(page)).toBeFocused();
   await abrirHistorico(page);
@@ -2485,7 +2486,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
 
   // Um endereço válido na forma, mas inexistente, abre vazia e preserva os dois itens.
   await page.goto('./#/conversa/00000000-0000-4000-8000-000000000000');
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await expect(grupo(page, NOMES.inicio)).toBeVisible();
   await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -2558,7 +2559,7 @@ test('cada conversa guarda seu texto não enviado nesta aba e só o próprio env
 
   await novaNoTopo(page).click();
   await expect(page).toHaveURL(/#\/nova$/);
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await expect(titulo(page, TITULO_CONVERSA)).toBeFocused();
   await expect(escrever(page)).toHaveValue('');
   await escrever(page).fill(textoNovo);
@@ -2573,7 +2574,7 @@ test('cada conversa guarda seu texto não enviado nesta aba e só o próprio env
   await page.reload();
   await expect(page).toHaveURL(enderecoNovo);
   await expect(escrever(page)).toHaveValue(textoNovo);
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await abrirHistorico(page);
   const recentes = historico(page);
   await expect(recentes.getByRole('list').getByRole('link')).toHaveCount(2);
@@ -2739,21 +2740,21 @@ test('uma só pílula envolve campo e botão e recebe o foco nos dois temas', as
   }
 });
 
-for (const modo of ['sem chave', 'Responder por botões'] as const) {
+for (const modo of ['sem chave', 'Por botões'] as const) {
   test(`abertura ${modo} centra o guia entre o cabeçalho e a barra`, async ({ page, rede }) => {
     const width = page.viewportSize()?.width ?? 360;
-    // Em uma coluna estreita, as onze opções, a marca e a nota não cabem em 900 px.
+    // Em uma coluna estreita, as onze opções e a nota não cabem em 900 px.
     const alturaComFolga = 1200;
     await page.setViewportSize({ width, height: alturaComFolga });
     await comPerfil(page);
     await salvarSimples(page, 'Cliente que já fez um orçamento');
-    if (modo === 'Responder por botões') await guardarChave(page, 'openai');
+    if (modo === 'Por botões') await guardarChave(page, 'openai');
     await page.goto('./#/nova');
-    if (modo === 'Responder por botões') await porBotoes(page).click();
+    if (modo === 'Por botões') await porBotoes(page).click();
 
     const agoraNao = botao(page, 'Agora não');
     if (await agoraNao.isVisible()) await agoraNao.click();
-    const marca = page.locator('main img[src$="icones/icone-192.png"]');
+    const marca = topo(page).getByRole('img', { name: 'Kim Pinturas' });
     const tituloDaAbertura = titulo(page, TITULO_CONVERSA);
     const subtitulo = page.locator('main').getByText('Uma pergunta por vez. Dá para mudar qualquer resposta.', {
       exact: true,
@@ -2770,8 +2771,8 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     await expect(portao).toBeVisible();
     await expect(pergunta.getByRole('heading', { level: 2 })).toHaveText(NOMES.inicio);
     for (const nome of ELEMENTOS_DA_OBRA) await expect(opcao(pergunta, nome)).toBeVisible();
+    await expect(marca).toBeVisible();
     const alvos = [
-      marca,
       tituloDaAbertura,
       subtitulo,
       pergunta.getByRole('heading', { level: 2 }),
@@ -2796,7 +2797,7 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     await redimensionarConversa(page, { width, height: 300 });
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await expect.poll(async () => {
-      const [inicio, cabecalho] = await Promise.all([marca.boundingBox(), topo(page).boundingBox()]);
+      const [inicio, cabecalho] = await Promise.all([tituloDaAbertura.boundingBox(), topo(page).boundingBox()]);
       if (!inicio || !cabecalho) return Infinity;
       const folga = inicio.y - cabecalho.y - cabecalho.height;
       return folga < 0 ? Infinity : folga;
@@ -2987,7 +2988,7 @@ test('uma mensagem sobre portão de ferro preenche a peça e segue ao PDF sem im
     content: [{ type: 'input_text', text: expect.stringMatching(/port(?:ão|ões)/i) }],
   });
 
-  const acesso = grupo(page, 'Como é para trabalhar lá?');
+  const acesso = grupo(page, 'Há cantos apertados, muitos recortes ou locais altos para pintar?');
   await botao(acesso, 'Normal').click();
   await botao(grupo(page, 'Quem compra o material?'), 'O cliente compra').click();
   await expect(lista(page)).toContainText(NOMES.semPesquisa);

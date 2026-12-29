@@ -11,7 +11,9 @@ import { calcular } from '../calculo';
 import { ehIosNaoInstalado } from '../pwa';
 import type { Orcamento } from '../tipos';
 import { AVISO_IOS, anunciar, dataDe, focar, navegar, textoDoTotal } from './comum';
+import { confirmar } from './Dialogo';
 import { enderecoDoOrcamento, rascunhosEmAberto } from './historico';
+import { animarSaida } from './movimento';
 import { enderecoDeEdicao } from './rotas';
 import {
   detalheDoRascunho,
@@ -34,22 +36,44 @@ export function Lista() {
     focar('titulo-lista');
   };
 
-  const apagar = (o: Orcamento) => {
-    if (!window.confirm(`Excluir o orçamento de ${nomeDe(o)}? Não dá para desfazer.`)) return;
+  const apagar = async (o: Orcamento) => {
+    const aceitou = await confirmar({
+      titulo: `Excluir o orçamento de ${nomeDe(o)}?`,
+      texto: 'Não dá para desfazer.',
+      acao: 'Excluir',
+      perigo: true,
+    });
+    if (!aceitou) return;
+    const el = document.getElementById(`orc-${o.id}`);
     excluir(o.id);
     apagarRascunho(o.id);
+    if (el) await animarSaida(el);
     recarregar(`Orçamento de ${nomeDe(o)} excluído.`);
   };
 
-  const descartar = (o: Orcamento) => {
+  const descartar = async (o: Orcamento) => {
     const rotulo = rotuloDoRascunho(o, abertos);
-    if (!window.confirm(`Descartar o rascunho de ${rotulo}? Não dá para desfazer.`)) return;
+    const aceitou = await confirmar({
+      titulo: `Descartar o rascunho de ${rotulo}?`,
+      texto: 'Não dá para desfazer.',
+      acao: 'Descartar',
+      perigo: true,
+    });
+    if (!aceitou) return;
+    const el = document.getElementById(`rasc-${o.id}`);
     apagarRascunho(o.id);
+    if (el) await animarSaida(el);
     recarregar(`Rascunho de ${rotulo} descartado.`);
   };
 
-  const apagarIlegiveis = () => {
-    if (!window.confirm('Apagar os rascunhos que não abrem? Não dá para desfazer.')) return;
+  const apagarIlegiveis = async () => {
+    const aceitou = await confirmar({
+      titulo: 'Apagar os rascunhos que não abrem?',
+      texto: 'Não dá para desfazer.',
+      acao: 'Apagar',
+      perigo: true,
+    });
+    if (!aceitou) return;
     apagarRascunhosIlegiveis();
     setIlegiveis(rascunhosIlegiveis());
     recarregar('Rascunhos ilegíveis apagados.');
@@ -77,7 +101,7 @@ export function Lista() {
             {ilegiveis} rascunho(s) com dados danificados não abrem, mas continuam guardando dados
             neste aparelho.
           </p>
-          <button type="button" className="perigo" onClick={apagarIlegiveis}>
+          <button type="button" className="perigo" onClick={() => void apagarIlegiveis()}>
             Apagar rascunhos ilegíveis
           </button>
         </div>
@@ -85,18 +109,25 @@ export function Lista() {
 
       {rascunhos.length > 0 ? (
         <section aria-labelledby="titulo-rascunhos">
-          <h2 id="titulo-rascunhos">Rascunhos não salvos</h2>
+          <h2 id="titulo-rascunhos">Em andamento</h2>
           <ul className="orcamentos">
             {rascunhos.map(({ o, salvo }) => (
-              <li key={o.id} className="cartao">
-                <h3>{nomeDe(o)}</h3>
-                <p>{salvo ? 'Alterações não salvas em um orçamento salvo.' : 'Orçamento ainda não salvo.'}</p>
+              <li key={o.id} id={`rasc-${o.id}`} className="cartao cartao-orcamento">
+                <div className="cartao-orcamento-topo">
+                  <div>
+                    <h3>{nomeDe(o)}</h3>
+                    <p className="nota">
+                      {salvo ? 'Alterações guardadas automaticamente neste aparelho.' : 'Orçamento guardado automaticamente neste aparelho.'}
+                    </p>
+                  </div>
+                  <span className="selo">Rascunho</span>
+                </div>
                 <p className="nota">{detalheDoRascunho(o)}</p>
                 <div className="acoes">
-                  <button type="button" aria-label={`Retomar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => navegar(enderecoDoOrcamento(o))}>
+                  <button type="button" className="secundario" aria-label={`Retomar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => navegar(enderecoDoOrcamento(o))}>
                     Retomar
                   </button>
-                  <button type="button" className="perigo" aria-label={`Descartar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => descartar(o)}>
+                  <button type="button" className="discreto perigo" aria-label={`Descartar rascunho de ${rotuloDoRascunho(o, abertos)}`} onClick={() => void descartar(o)}>
                     Descartar
                   </button>
                 </div>
@@ -106,27 +137,37 @@ export function Lista() {
         </section>
       ) : null}
 
-      {lista.length === 0 ? <p>Nenhum orçamento salvo ainda.</p> : null}
+      {lista.length === 0 && rascunhos.length === 0 ? (
+        <div className="cartao estado-vazio">
+          <p>Nenhum orçamento neste aparelho.</p>
+          <p className="nota">Comece um orçamento pela conversa guiada ou pela edição avançada.</p>
+        </div>
+      ) : null}
+      {lista.length > 0 ? <h2>Versões guardadas</h2> : null}
       <ul className="orcamentos">
         {lista.map((o) => {
           const r = calcular(o);
           return (
-            <li key={o.id} className="cartao">
-              <h2>{nomeDe(o)}</h2>
-              <p>
-                {o.regiao ? `${o.regiao.cidade} - ${o.regiao.uf}, ` : ''}
-                atualizado em {dataDe(o.atualizadoEm)}
-              </p>
-              <p>
-                <strong>
-                  {r.total === null ? `Incompleto. Parcial: ${textoDoTotal(r)}` : textoDoTotal(r)}
-                </strong>
-              </p>
+            <li key={o.id} id={`orc-${o.id}`} className="cartao cartao-orcamento">
+              <div className="cartao-orcamento-topo">
+                <div className="cartao-orcamento-info">
+                  <h2>{nomeDe(o)}</h2>
+                  <p className="nota">
+                    {o.regiao ? `${o.regiao.cidade} - ${o.regiao.uf} · ` : ''}
+                    Atualizado em {dataDe(o.atualizadoEm)}
+                  </p>
+                </div>
+                <p className="cartao-orcamento-valor">
+                  <strong>
+                    {r.total === null ? `Incompleto · ${textoDoTotal(r)}` : textoDoTotal(r)}
+                  </strong>
+                </p>
+              </div>
               <div className="acoes">
-                <button type="button" aria-label={`Abrir orçamento de ${nomeDe(o)}`} onClick={() => navegar(enderecoDeEdicao(o.id))}>
+                <button type="button" className="secundario" aria-label={`Abrir orçamento de ${nomeDe(o)}`} onClick={() => navegar(enderecoDeEdicao(o.id))}>
                   Abrir
                 </button>
-                <button type="button" className="perigo" aria-label={`Excluir orçamento de ${nomeDe(o)}`} onClick={() => apagar(o)}>
+                <button type="button" className="discreto perigo" aria-label={`Excluir orçamento de ${nomeDe(o)}`} onClick={() => void apagar(o)}>
                   Excluir
                 </button>
               </div>

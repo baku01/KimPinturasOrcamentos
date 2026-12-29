@@ -50,7 +50,7 @@ test('um portão de ferro de 3 × 2 vai do começo ao PDF sem chave nem imóvel'
   expect(perguntas).toEqual([
     PRIMEIRA_PERGUNTA_DA_OBRA,
     expect.stringMatching(/^Port(?:ão|ões): como /i),
-    'Como é para trabalhar lá?',
+    'Há cantos apertados, muitos recortes ou locais altos para pintar?',
     'Quem compra o material?',
   ]);
   await expect(page.locator('main')).not.toContainText(IMOVEL_OU_COMODO);

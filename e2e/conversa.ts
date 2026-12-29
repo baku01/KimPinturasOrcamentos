@@ -85,7 +85,7 @@ export const BASE: Roteiro = [
   // "Quanto do teto está assim?" vem antes de "Como está o teto?": os textos se parecem.
   [/quanto .*assim/i, umQuartoDeCada],
   [/como está o teto/i, tocar('Bom')],
-  [ESTADO, marcar('Pintada e boa')],
+  [ESTADO, marcar('Pintura em bom estado')],
   [/como a cor vai mudar/, tocar('Parecida')],
   [/qual a cor nova/i, continuar],
   [/diferente/i, (turno) => botao(turno, 'Todos iguais').click()],
@@ -144,7 +144,7 @@ const portaoDeFerro: Responder = async (turno) => {
 export const PORTAO: Roteiro = [
   [/O que vai pintar/, marcar('Portões')],
   [/^Port(?:ão|ões): como /i, portaoDeFerro],
-  [/Como é para trabalhar lá/, tocar('Normal')],
+  [/Há cantos apertados, muitos recortes ou locais altos para pintar/, tocar('Normal')],
   [/Quem compra o material/, tocar('O cliente compra')],
 ];
 
@@ -204,7 +204,7 @@ export const servico = (page: Page, nome: string, superficie: 'paredes' | 'teto'
 const config = (diaria: number) => JSON.stringify({
   provedor: null,
   // Modelos de uma versão anterior, de propósito: o app tem de ignorá-los.
-  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.3-astra' },
+  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.2-sol' },
   prestador: { nome: '', documento: '', contato: '' },
   perfil: {
     diaria,

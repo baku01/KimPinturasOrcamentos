@@ -5,6 +5,7 @@ import { novoOrcamento } from '../padroes';
 import type { Equipe } from '../tipos';
 import {
   PERFIL_INICIAL,
+  faltasDoPerfil,
   comAjudantes,
   equipeComResposta,
   perfilDoOrcamento,
@@ -59,4 +60,14 @@ describe('diária do ajudante', () => {
     expect(precoDaEquipe(sem, r)).toBe('falta a diária do ajudante');
     expect(precoDaEquipe(equipe, r)).not.toContain('falta');
   });
+});
+
+it('pede uma diária por ajudante e permite alimentação em branco', () => {
+  const p = { ...PERFIL_INICIAL, modalidade: 'diaria' as const, equipeConfirmada: true,
+    diaria: 30000, ajudantes: 2, diariaAjudante: 15000, diariasAjudantes: [15000, null] };
+  expect(faltasDoPerfil(p)).toEqual(['diária de cada ajudante']);
+  const pronto = { ...p, diariasAjudantes: [15000, 18000] };
+  expect(faltasDoPerfil(pronto)).toEqual([]);
+  expect(equipeComResposta(equipe, 'perfil-ajudante', pronto).outros.map(x => x.diaria)).toEqual([15000, 18000]);
+  expect(faltasDoPerfil({ ...pronto, jornadaH: 0 })).toContain('horas de trabalho por dia');
 });

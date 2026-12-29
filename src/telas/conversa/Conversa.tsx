@@ -1,7 +1,7 @@
 // Orçamento guiado: uma pergunta por vez, cada resposta vira uma bolha que dá para mudar. Com
 // chave de IA, a mesma obra também se conta escrevendo. As perguntas e a montagem do orçamento
 // são de src/guia; aqui só se mostra e se grava.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   apagarRascunho,
   gravarRascunho,
@@ -15,6 +15,7 @@ import { calcular } from '../../calculo';
 import { filaDaEntrevista } from '../../guia/entrevista';
 import { montar } from '../../guia/montar';
 import {
+  EQUIPE_DITA,
   novasRespostas,
   perguntas,
   proxima,
@@ -36,12 +37,16 @@ import {
   useAviso,
 } from '../comum';
 import { Icone, Lata } from '../icones';
+import { confirmar } from '../Dialogo';
 import { contarOrcamentosGuardados, nomeDoOrcamento } from '../historico';
+import { ValorAnimado } from '../ValorAnimado';
 import { usePdf } from '../orcamento/Resumo';
+import { diariasDaEquipe } from '../../ajudantes';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
 import { adotarEnderecoDaConversa, guardarConversa, lerConversa, obterConversa } from './atual';
 import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
+import { ETAPA_DA_VISITA } from './Controles';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
 import { regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
@@ -74,13 +79,15 @@ function carregar(nova: boolean, id: string | null) {
 
 /** A pergunta inteira acima da barra fixa; o que não couber na tela começa pelo alto. */
 function mostrar(titulo: HTMLElement): void {
-  const bloco = titulo.closest('li') ?? titulo.parentElement ?? titulo;
+  const bloco = titulo.closest('.em-foco') ?? titulo.closest('li') ?? titulo.parentElement ?? titulo;
   const topo = document.querySelector<HTMLElement>('.topo');
   const barra = document.querySelector<HTMLElement>('.rodape:not(.solto)');
   const alturaDoTopo = topo && getComputedStyle(topo).position === 'sticky' ? topo.offsetHeight : 0;
   const alturaVisivel = window.visualViewport?.height ?? window.innerHeight;
-  const livre = alturaVisivel - alturaDoTopo - (barra?.offsetHeight ?? 0) - 16;
-  bloco.scrollIntoView({ block: bloco.offsetHeight > livre ? 'start' : 'nearest' });
+  const modos = document.querySelector<HTMLElement>('.modo-resposta');
+  const alturaModos = modos && getComputedStyle(modos).position === 'sticky' ? modos.offsetHeight : 0;
+  const livre = alturaVisivel - alturaModos - alturaDoTopo - (barra?.offsetHeight ?? 0) - 16;
+  bloco.scrollIntoView({ block: bloco.getBoundingClientRect().height > livre ? 'start' : 'nearest' });
 }
 
 /** O perfil e a cidade não ficam nas respostas: vêm do orçamento. */
@@ -96,7 +103,11 @@ function textoDaResposta(o: Orcamento, g: RespostasGuia, p: Pergunta): string {
     case 'perfil-ajudante': {
       const quantos = e ? quantosAjudantes(e) : 0;
       if (quantos === 0) return 'Trabalho sozinho';
-      const diaria = e?.outros.find((x) => x.funcao === 'ajudante')?.diaria ?? null;
+      const valores = e ? diariasDaEquipe(e) : [];
+      if (new Set(valores).size > 1) {
+        return `${quantos} ajudantes: ${valores.map(v => v === null ? 'a definir' : dinheiro(v)).join(', ')} por dia`;
+      }
+      const diaria = valores[0] ?? null;
       const cada = diaria === null ? '' : `, ${dinheiro(diaria)} por dia cada`;
       return `${String(quantos)} ajudante${quantos > 1 ? 's' : ''}${cada}`;
     }
@@ -118,7 +129,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   endereco: string;
   nova: boolean;
   id: string | null;
-  mostrarOrcamento: (id: string, nome: string) => void;
+  mostrarOrcamento: (id: string, nome?: string, editar?: () => void) => void;
 }) {
   const [inicial] = useState(() => carregar(nova, id));
   const [o, setO] = useState(inicial.o);
@@ -133,10 +144,11 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const lista = perguntas(g, contexto);
   const pendente = proxima(g, contexto);
   const respondidas = lista.filter((p) => g.respondidas.includes(p.id)).length;
-  const r = calcular(o);
+  const r = useMemo(() => calcular(o), [o]);
   const haConta = temConta(o);
+  const temValor = haConta && (r.total !== null || r.parcial > 0);
   // Antes de haver o que somar, a barra mostra só o andamento.
-  const valor = haConta && (r.total !== null || r.parcial > 0) ? textoDoTotal(r) : null;
+  const valor = temValor ? textoDoTotal(r) : null;
   // Até escolher o que pintar e os cômodos, a lista ainda salta (de 7 para mais de 20).
   const vaiCrescer =
     !g.respondidas.includes('elementos') ||
@@ -166,9 +178,18 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const [acesso] = useState(acessoIa);
   const [porBotoes, setPorBotoes] = useState(() => !o.conversa?.length && o.guia !== undefined);
 
+  const revisarPendencias = () => {
+    const titulo = document.getElementById('titulo-avisos') ??
+      document.getElementById('titulo-resultado');
+    if (!titulo) return;
+    const detalhes = titulo.closest('details');
+    if (detalhes) detalhes.open = true;
+    requestAnimationFrame(() => irAte(titulo.id));
+  };
+
   const aoAbrir = (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => {
     if (destino === 'avisos' || destino === 'conta') {
-      setTimeout(() => irAte(destino === 'conta' ? 'conta' : 'pdf-total'), 100);
+      setTimeout(() => destino === 'conta' ? irAte('conta') : revisarPendencias(), 100);
       return;
     }
     if (destino === 'pdf') void pdf.gerar(novo, false);
@@ -218,18 +239,33 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const aberturaPorBotoes = modo === 'botoes' && !comecada;
   const abertura = modo === 'inicio' || aberturaPorBotoes;
   const nome = comecada ? nomeDoOrcamento(o) : null;
+  const primeiraMensagem = ia.esperando?.tipo === 'conversa' ? ia.esperando.texto : undefined;
+  const tituloDoTopo = nome ?? (primeiraMensagem ? nomeDoOrcamento(o, primeiraMensagem) : null);
+  const dialogoTitulo = useRef<HTMLDialogElement>(null);
+  const publicouTitulo = useRef(false);
   const idAberto = o.id;
+  const podeEditarTitulo = nome !== null;
   useLayoutEffect(() => {
-    if (nome !== null) mostrarOrcamento(idAberto, nome);
-  }, [idAberto, nome, mostrarOrcamento]);
+    if (tituloDoTopo === null) {
+      if (publicouTitulo.current) mostrarOrcamento(idAberto);
+      publicouTitulo.current = false;
+      return;
+    }
+    publicouTitulo.current = true;
+    mostrarOrcamento(idAberto, tituloDoTopo, podeEditarTitulo ? () => {
+      dialogoTitulo.current?.showModal();
+      dialogoTitulo.current?.querySelector('input')?.select();
+    } : undefined);
+  }, [idAberto, tituloDoTopo, podeEditarTitulo, mostrarOrcamento]);
 
   // A cotação pode precisar da cidade antes de o guia perguntar quem compra o material.
+  const fila = modo === 'botoes' ? [] : filaDaEntrevista(o, perfil);
+  const confirmarEquipe = fila[0]?.id === 'perfil-ajudante' && perfil?.equipeConfirmada && ia.esperando === null;
   const ativa =
     editando === 'cotar'
       ? PERGUNTA_CIDADE
-      : lista.find((p) => p.id === editando) ?? (modo === 'botoes' ? pendente : null);
+      : lista.find((p) => p.id === editando) ?? (modo === 'botoes' ? pendente : confirmarEquipe ? fila[0] : null);
   const visiveis = modo === 'botoes' ? lista : ativa ? [ativa] : [];
-  const fila = modo === 'botoes' ? [] : filaDaEntrevista(o, perfil);
 
   // A nova pergunta recebe o foco, e é assim que o leitor de tela a anuncia.
   const foco = ativa
@@ -242,7 +278,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   useEffect(() => {
     if (focoAnterior.current === foco) return;
     focoAnterior.current = foco;
-    if (foco === 'campo-conversa' && document.activeElement?.closest('.compositor')) return;
+    if (foco === 'campo-conversa' && document.activeElement?.closest('.compositor, .modo-resposta')) return;
     const titulo = document.getElementById(foco);
     titulo?.focus({ preventScroll: true });
     if (titulo) mostrar(titulo);
@@ -267,10 +303,11 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
       (pergunta ?? ultima)?.focus({ preventScroll: true });
     }
     if (chegou && !esperando) {
-      ultima?.scrollIntoView({ block: pergunta ? 'end' : 'nearest' });
+      if (pergunta) mostrar(pergunta);
+      else ultima?.scrollIntoView({ block: 'nearest' });
       return;
     }
-    const novo = document.querySelector('.espera') ?? document.querySelector('.cotacao') ?? ultima;
+    const novo = document.querySelector('.espera-bloco') ?? document.querySelector('.cotacao') ?? ultima;
     const mostrarInicio = estadoDosPrecos === 'resultado' && !esperando;
     novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
   }, [modo, ativa, falas, esperando, estadoDosPrecos]);
@@ -303,6 +340,11 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
 
   // Só o que a pergunta mudou vai para o perfil: o resto pode ser deste orçamento apenas.
   const aoPerfil = (p: Pergunta, mudanca: Partial<PerfilProfissional>) => {
+    if (p.id === 'perfil-ajudante' && perfil?.equipeConfirmada) {
+      const respondidas = [...new Set([...g.respondidas, EQUIPE_DITA, EQUIPE_DITA + ':' + p.id])];
+      aplicar(p, null, { ...o, guia: { ...g, respondidas } }, { ...perfil, ...mudanca });
+      return;
+    }
     const novoPerfil = { ...(perfil ?? PERFIL_INICIAL), ...mudanca };
     try {
       salvarConfig({ ...lerConfig(), perfil: novoPerfil });
@@ -334,22 +376,29 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     return true;
   };
 
-  const aoSalvar = () => {
+  const aoSalvar = async () => {
     const guardado = obter(o.id);
     if (
       !guardado &&
       o.atualizadoEm !== o.criadoEm &&
       o.atualizadoEm.includes('T') &&
-      !window.confirm('Este orçamento foi excluído em outra aba. Salvar vai criá-lo de novo. Continuar?')
+      !(await confirmar({
+        titulo: 'Criar o orçamento novamente?',
+        texto: 'Este orçamento foi excluído em outra aba. Salvar vai criá-lo de novo.',
+        acao: 'Salvar',
+      }))
     ) {
       return;
     }
     if (
       guardado &&
       guardado.atualizadoEm !== o.atualizadoEm &&
-      !window.confirm(
-        'Este orçamento foi alterado em outra aba depois que você o abriu. Salvar substitui aquela versão. Salvar mesmo assim?',
-      )
+      !(await confirmar({
+        titulo: 'Substituir a versão salva?',
+        texto: 'Este orçamento foi alterado em outra aba depois que você o abriu.',
+        acao: 'Substituir',
+        perigo: true,
+      }))
     ) {
       return;
     }
@@ -363,9 +412,9 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
       marcarSemRascunho(false);
       // Pede ao navegador para não descartar os dados quando faltar espaço.
       if (!guardado) void navigator.storage?.persist?.().catch(() => undefined);
-      avisar('Orçamento salvo neste aparelho.');
+      avisar('Versão guardada para exportar nas Configurações.');
     } catch (erro) {
-      avisar(mensagemDeErro(erro, 'Não foi possível salvar.'));
+      avisar(mensagemDeErro(erro, 'Não foi possível guardar a versão para exportar.'));
     }
   };
 
@@ -379,24 +428,16 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
       mudar={(f) => guardar(f(o))}
       aoEscolherCor={(nome) => setEscolhida(tintaDe(nome))}
       abrirPergunta={abrirPergunta}
-      aoSalvar={aoSalvar}
+      aoSalvar={() => void aoSalvar()}
       aviso={aviso}
     />
   );
 
-  const porBotoesLink = modo !== 'botoes' && !esperando ? (
-    <a
-      className="por-botoes"
-      href="#perguntas"
-      onClick={(e) => {
-        e.preventDefault();
-        setEditando(null);
-        setPorBotoes(true);
-      }}
-    >
-      Responder por botões
-    </a>
-  ) : null;
+  const trocarModo = (botoes: boolean) => {
+    if (esperando || botoes === porBotoes) return;
+    setEditando(null);
+    setPorBotoes(botoes);
+  };
   const privacidade = !comecada && !esperando ? (
     <p className="nota privacidade-na-conversa">
       <span>Seus dados ficam só neste aparelho.</span> <a href="#/privacidade">Privacidade e fontes</a>
@@ -406,16 +447,20 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const classe = abertura ? 'conversa abertura' : 'conversa';
   const conteudo = (
     <div className={aberturaPorBotoes ? `${classe} guiada` : classe}>
+      {acesso ? (
+        <div className="modo-resposta" role="group" aria-label="Como responder">
+          <button type="button" aria-pressed={!porBotoes} disabled={esperando}
+            onClick={() => trocarModo(false)}>Conversa</button>
+          <button type="button" aria-pressed={porBotoes} disabled={esperando}
+            onClick={() => trocarModo(true)}>Por botões</button>
+        </div>
+      ) : null}
       {modo === 'conversa' ? (
         <h1 tabIndex={-1} className="so-leitor">
           Que pintura vamos orçar?
         </h1>
       ) : (
-        // Com IA, a abertura tem de caber na tela do celular: a marca já está no topo.
         <div className={abertura ? 'heroi curto' : 'heroi'}>
-          {modo === 'inicio' ? null : (
-            <img src="icones/icone-192.png" alt="" width={56} height={56} />
-          )}
           <h1 tabIndex={-1}>Que pintura vamos orçar?</h1>
           <p className="nota">
             {modo === 'inicio'
@@ -448,7 +493,8 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
             const feita = g.respondidas.includes(p.id);
             if (ativa?.id === p.id) {
               return (
-                <li key={editando === 'cotar' ? 'cotar' : p.id} className="turno pergunta entra">
+                <li key={editando === 'cotar' ? 'cotar' : p.id} className="turno pergunta em-foco entra">
+                  {comecada ? <p className="etapa-visita">{ETAPA_DA_VISITA[p.grupo]}</p> : null}
                   <h2 id={`pergunta-${p.id}`} tabIndex={-1}>
                     {p.texto}
                   </h2>
@@ -463,7 +509,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
                     aoPerfil={(mudanca) => aoPerfil(p, mudanca)}
                     aoRegiao={(regiao) => aoRegiao(p, regiao)}
                   />
-                  {feita || modo !== 'botoes' ? (
+                  {feita || (modo !== 'botoes' && !confirmarEquipe) ? (
                     <div>
                       <button type="button" className="discreto" onClick={() => setEditando(null)}>
                         {feita ? 'Deixar como estava' : 'Deixar para depois'}
@@ -495,10 +541,10 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
         </ol>
       ) : null}
 
-      {modo === 'conversa' && haConta ? (
+      {modo === 'conversa' && haConta && (fila.length === 0 || temValor) ? (
         <>
-          <Conta o={o} r={r} ia={ia} pdf={pdf} entrevistando={fila.length > 0} />
-          <details>
+          <Conta o={o} r={r} ia={ia} pdf={pdf} entrevistando={fila.length > 0} aoRevisar={revisarPendencias} />
+          <details className="detalhes-conversa">
             <summary>Ver detalhes</summary>
             {resultado}
           </details>
@@ -506,22 +552,6 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
       ) : null}
       {modo === 'botoes' && pendente === null ? resultado : null}
 
-      {modo === 'botoes' && acesso ? (
-        <div>
-          <button
-            type="button"
-            className="discreto"
-            onClick={() => {
-              setEditando(null);
-              setPorBotoes(false);
-            }}
-          >
-            Voltar à conversa
-          </button>
-        </div>
-      ) : null}
-
-      {modo !== 'inicio' ? porBotoesLink : null}
       {modo === 'botoes' ? privacidade : null}
 
       <div
@@ -533,7 +563,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
             ia={ia}
             provedor={acesso.provedor}
             destaque={modo === 'inicio'}
-            conta={modo === 'conversa' && haConta ? r : null}
+            conta={modo === 'conversa' && temValor && fila.length > 0 ? r : null}
           />
         ) : null}
         {modo === 'botoes' ? (
@@ -550,9 +580,10 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
               </p>
               <span aria-live="polite" aria-atomic="true">
                 {valor === null ? null : (
-                  <strong key={valor} className="pincel">
-                    {valor}
-                  </strong>
+                  <>
+                    <ValorAnimado centavos={r.parcial} pincel={valor} />
+                    <strong className="so-leitor">{valor}</strong>
+                  </>
                 )}
               </span>
             </div>
@@ -575,13 +606,34 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
         ) : null}
       </div>
 
-      {modo === 'inicio' ? porBotoesLink : null}
     </div>
   );
 
   return (
     <>
       {conteudo}
+      {nome !== null ? (
+        <dialog ref={dialogoTitulo} className="dialogo" aria-labelledby="editar-titulo">
+          <form className="dialogo-corpo" onSubmit={evento => {
+            evento.preventDefault();
+            if (ia.esperando) return;
+            const tituloChat = String(new FormData(evento.currentTarget).get('titulo') ?? '').trim();
+            if (tituloChat !== nome) guardar({ ...o, tituloChat });
+            dialogoTitulo.current?.close();
+          }} onReset={() => dialogoTitulo.current?.close()}>
+            <h2 id="editar-titulo">Editar título da conversa</h2>
+            <div className="campo">
+              <label htmlFor="nome-conversa">Título</label>
+              <input id="nome-conversa" name="titulo" defaultValue={nome} maxLength={80} />
+            </div>
+            <p>{ia.esperando ? 'Aguarde a resposta para salvar.' : 'Em branco, o título volta a ser automático.'}</p>
+            <div className="dialogo-acoes">
+              <button type="reset">Cancelar</button>
+              <button type="submit" disabled={!!ia.esperando} className="principal">Salvar título</button>
+            </div>
+          </form>
+        </dialog>
+      ) : null}
       {modo === 'inicio' ? privacidade : null}
     </>
   );

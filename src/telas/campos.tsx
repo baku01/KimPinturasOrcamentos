@@ -26,7 +26,9 @@ export function CampoTexto({
   return (
     <div className="campo">
       <label htmlFor={id}>{rotulo}</label>
-      <input {...resto} id={id} value={valor} onChange={(e) => aoMudar(e.target.value)} />
+      <div className="controle-campo">
+        <input {...resto} id={id} value={valor} onChange={(e) => aoMudar(e.target.value)} />
+      </div>
     </div>
   );
 }
@@ -44,7 +46,9 @@ export function CampoArea({
   return (
     <div className="campo campo-largo">
       <label htmlFor={id}>{rotulo}</label>
-      <textarea id={id} rows={3} value={valor} onChange={(e) => aoMudar(e.target.value)} />
+      <div className="controle-campo">
+        <textarea id={id} rows={3} value={valor} onChange={(e) => aoMudar(e.target.value)} />
+      </div>
     </div>
   );
 }
@@ -64,9 +68,11 @@ export function CampoEscolha({
   return (
     <div className="campo">
       <label htmlFor={id}>{rotulo}</label>
-      <select id={id} value={valor} onChange={(e) => aoMudar(e.target.value)}>
-        {children}
-      </select>
+      <div className="controle-campo">
+        <select id={id} value={valor} onChange={(e) => aoMudar(e.target.value)}>
+          {children}
+        </select>
+      </div>
     </div>
   );
 }
@@ -128,61 +134,63 @@ export function CampoNumero({
     escrever(v) ? `Continua valendo: ${escrever(v)}.` : 'O campo está sem valor.';
 
   return (
-    <div className="campo">
+    <div className={recusado ? 'campo campo-invalido' : 'campo'}>
       <label htmlFor={id}>{rotulo}</label>
-      <input
-        id={id}
-        type="text"
-        inputMode="decimal"
-        autoComplete="off"
-        value={texto}
-        aria-invalid={recusado}
-        aria-describedby={notas || undefined}
-        onFocus={() => {
-          setAntesDoFoco(valor);
-          setEnviou(false);
-          aoFocar?.();
-        }}
-        onBlur={() => {
-          if (!recusado) {
-            setTexto(escrever(valor));
-          } else if (enviou && !vazioSeRecusado) {
-            if (aoRestaurar) aoRestaurar();
-            else aoMudar(normal(antesDoFoco));
-            setAnterior(antesDoFoco); // o texto recusado fica, com o aviso
-            anunciar(`Número não entendido. ${queVale(antesDoFoco)}`);
-          }
-        }}
-        onChange={(e) => {
-          const entrada = e.target;
-          let digitado = entrada.value;
-          if (reais) {
-            const { inputType } = e.nativeEvent as InputEvent;
-            const feito = formatarDigitacao(
-              texto,
-              digitado,
-              entrada.selectionStart ?? digitado.length,
-              inputType?.endsWith('Forward'),
-            );
-            if (feito.texto !== digitado) {
-              // Escrito já no campo: assim o React não joga o cursor para o fim.
-              entrada.value = feito.texto;
-              entrada.setSelectionRange(feito.cursor, feito.cursor);
+      <div className="controle-campo">
+        <input
+          id={id}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={texto}
+          aria-invalid={recusado}
+          aria-describedby={notas || undefined}
+          onFocus={() => {
+            setAntesDoFoco(valor);
+            setEnviou(false);
+            aoFocar?.();
+          }}
+          onBlur={() => {
+            if (!recusado) {
+              setTexto(escrever(valor));
+            } else if (enviou && !vazioSeRecusado) {
+              if (aoRestaurar) aoRestaurar();
+              else aoMudar(normal(antesDoFoco));
+              setAnterior(antesDoFoco); // o texto recusado fica, com o aviso
+              anunciar(`Número não entendido. ${queVale(antesDoFoco)}`);
             }
-            // Só mudou ponto ou terceira casa: não reenvia, para não marcar como digitado.
-            if (feito.texto === texto) return;
-            digitado = feito.texto;
-          }
-          setTexto(digitado);
-          const lido = lerNumero(digitado);
-          if (lido !== null || digitado.trim() === '' || vazioSeRecusado) {
-            setEnviou(true);
-            aoMudar(lido);
-          }
-        }}
-      />
+          }}
+          onChange={(e) => {
+            const entrada = e.target;
+            let digitado = entrada.value;
+            if (reais) {
+              const { inputType } = e.nativeEvent as InputEvent;
+              const feito = formatarDigitacao(
+                texto,
+                digitado,
+                entrada.selectionStart ?? digitado.length,
+                inputType?.endsWith('Forward'),
+              );
+              if (feito.texto !== digitado) {
+                // Escrito já no campo: assim o React não joga o cursor para o fim.
+                entrada.value = feito.texto;
+                entrada.setSelectionRange(feito.cursor, feito.cursor);
+              }
+              // Só mudou ponto ou terceira casa: não reenvia, para não marcar como digitado.
+              if (feito.texto === texto) return;
+              digitado = feito.texto;
+            }
+            setTexto(digitado);
+            const lido = lerNumero(digitado);
+            if (lido !== null || digitado.trim() === '' || vazioSeRecusado) {
+              setEnviou(true);
+              aoMudar(lido);
+            }
+          }}
+        />
+      </div>
       {recusado ? (
-        <p className="alerta" id={`${id}-erro`}>
+        <p className="alerta campo-erro" id={`${id}-erro`} role="alert">
           Número não entendido. Escreva como 1.500,50. {queVale(valor)}
         </p>
       ) : null}

@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent, RefObject } from 'react';
-import { guardarMenuRecolhido, lerMenuRecolhido } from './armazenamento';
+import { usePesquisas } from './telas/conversa/pesquisas';
+import { faltasDoPerfil } from './telas/perfil';
+import { guardarMenuRecolhido, lerMenuRecolhido, lerConfig } from './armazenamento';
 import {
   abrirTela,
   atualizarSePuder,
   ehIosNaoInstalado,
   observarInstalacao,
-  registrarPwa,
 } from './pwa';
 import { ouvirAnuncios, podeSair, revelarCampo, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
 import { TelaConversa } from './telas/conversa/Conversa';
+import { Dialogos } from './telas/Dialogo';
 import { Icone } from './telas/icones';
 import { Lista } from './telas/Lista';
 import { Historico } from './telas/MenuHistorico';
@@ -47,7 +49,7 @@ function useRota(recolher: (voltarAoBotao: boolean) => void): Rota {
   return rota;
 }
 
-type MostrarOrcamento = (id: string, nome?: string) => void;
+type MostrarOrcamento = (id: string, nome?: string, editar?: () => void) => void;
 
 function Tela({ endereco, vez, mostrarOrcamento }: Rota & { mostrarOrcamento: MostrarOrcamento }) {
   const { pagina, parametro } = paginaDe(endereco);
@@ -57,6 +59,17 @@ function Tela({ endereco, vez, mostrarOrcamento }: Rota & { mostrarOrcamento: Mo
   }
   if (pagina === 'orcamentos') return <Lista key={vez} />;
   if (pagina === 'privacidade') return <Privacidade key={vez} />;
+  const faltas = faltasDoPerfil(lerConfig().perfil);
+  if (faltas.length) {
+    return (
+      <section className="cartao bloco-cartao">
+        <h1 tabIndex={-1}>Configure seu orçamento</h1>
+        <p>Antes de conversar, informe os dados que faltam em Configurações.</p>
+        <ul>{faltas.map(falta => <li key={falta}>{falta}</li>)}</ul>
+        <a className="botao principal largo" href="#/config">Configurar meu trabalho</a>
+      </section>
+    );
+  }
   return (
     <TelaConversa
       key={vez}
@@ -164,6 +177,21 @@ function Instalar() {
   );
 }
 
+function Anuncios() {
+  const [anuncio, setAnuncio] = useState('');
+  useEffect(() => ouvirAnuncios(setAnuncio), []);
+  return <div className="so-leitor" aria-live="polite">{anuncio}</div>;
+}
+
+function AtalhosDePesquisa({ conversaAtual }: { conversaAtual: string | null }) {
+  const pesquisas = usePesquisas();
+  return [...pesquisas.values()].filter(p => p.id !== conversaAtual).map(p => (
+    <a key={p.id} href={`#/conversa/${encodeURIComponent(p.id)}`} className="botao largo">
+      {p.controle ? 'Cotando materiais' : p.erro ? 'Cotação interrompida' : 'Cotação pronta'} · {p.cidade}
+    </a>
+  ));
+}
+
 export function App() {
   const online = useOnline();
   const botaoAbrir = useRef<HTMLButtonElement>(null);
@@ -172,20 +200,18 @@ export function App() {
   const rota = useRota(gaveta.recolher);
   const { vez } = rota;
   const larga = useSyncExternalStore(observarLargura, telaLarga, () => true);
-  const [aberto, setAberto] = useState<{ vez: number; id: string; nome?: string }>();
-  const mostrarOrcamento = useCallback<MostrarOrcamento>((id, nome) => {
-    setAberto({ vez, id, nome });
+  const [aberto, setAberto] = useState<{ vez: number; id: string; nome?: string; editar?: () => void }>();
+  const mostrarOrcamento = useCallback<MostrarOrcamento>((id, nome, editar) => {
+    setAberto({ vez, id, nome, editar });
   }, [vez]);
   // Lido já no primeiro render: o menu recolhido nunca aparece aberto.
   const [recolhido, setRecolhido] = useState(lerMenuRecolhido);
-  const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
-  useEffect(() => registrarPwa(), []);
-  useEffect(() => ouvirAnuncios(setAnuncio), []);
 
   const { pagina, parametro } = paginaDe(rota.endereco);
   const atual = aberto?.vez === vez ? aberto : null;
-  const nomeNoTopo = (pagina === 'conversa' && atual?.nome) || 'Kim Pinturas';
+  const tituloDaConversa = pagina === 'conversa' ? atual?.nome : undefined;
+  const nomeNoTopo = tituloDaConversa || 'Kim Pinturas';
   const escolheu = (e: MouseEvent<HTMLAnchorElement>, id?: string) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const hash = window.location.hash;
@@ -269,7 +295,16 @@ export function App() {
           >
             <Icone nome="menu" />
           </button>
-          <span className="topo-nome" title={nomeNoTopo}>{nomeNoTopo}</span>
+          {pagina === 'conversa' && atual?.editar ? (
+            <button type="button" className="topo-nome discreto editar-titulo"
+              onClick={atual.editar} title={nomeNoTopo} aria-label={`Editar título da conversa: ${nomeNoTopo}`}>
+              <span>{nomeNoTopo}</span><Icone nome="pencil" />
+            </button>
+          ) : pagina === 'conversa' && !tituloDaConversa ? (
+            <span className="topo-marca">
+              <img src={MARCA} alt="Kim Pinturas" width={36} height={36} />
+            </span>
+          ) : <span className="topo-nome" title={nomeNoTopo}>{nomeNoTopo}</span>}
           <a href="#/nova" className="icone" aria-label="Nova conversa" title="Nova conversa">
             <Icone nome="compose" />
           </a>
@@ -283,10 +318,12 @@ export function App() {
             </p>
           ) : null}
           <Instalar />
+          <AtalhosDePesquisa conversaAtual={pagina === 'conversa' ? atual?.id ?? null : null} />
           <Tela {...rota} mostrarOrcamento={mostrarOrcamento} />
-          <div className="so-leitor" aria-live="polite">{anuncio}</div>
+          <Anuncios />
         </main>
       </div>
+      <Dialogos />
     </div>
   );
 }

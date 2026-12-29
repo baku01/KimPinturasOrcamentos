@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buscarLojas, linkBuscaPreco } from './lojas';
+import { limparCacheDeLojas, buscarLojas, linkBuscaPreco } from './lojas';
 import type { Loja } from './tipos';
 
 // Lojas e coordenadas fictícias.
@@ -33,6 +33,7 @@ const elementos = [
 ];
 
 beforeEach(() => {
+  limparCacheDeLojas();
   fetchFalso.mockReset();
   vi.stubGlobal('fetch', fetchFalso);
 });
@@ -118,4 +119,20 @@ describe('linkBuscaPreco', () => {
       'Tintas Fictícias Cidade Fictícia tinta 18 L',
     );
   });
+});
+
+it('reaproveita lojas por 10 minutos sem compartilhar edições, respeitando o raio menor', async () => {
+  fetchFalso.mockResolvedValueOnce(json({ elements: elementos }));
+  const lojas = await buscarLojas(centro, 10000);
+  lojas[0]!.nome = 'Editado';
+  const menores = await buscarLojas(centro, 1500);
+  expect(menores.map(l => l.nome)).toEqual(['Tintas Fictícias']);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+});
+
+it('preserva o WhatsApp indicado pela loja, separado do telefone', async () => {
+  fetchFalso.mockResolvedValueOnce(json({ elements: [{
+    type: 'node', id: 4, ...centro, tags: { phone: '1234-1234', 'contact:whatsapp': '11999990000' },
+  }] }));
+  expect((await buscarLojas(centro, 1000))[0]).toMatchObject({ telefone: '1234-1234', whatsapp: '11999990000' });
 });

@@ -13,12 +13,12 @@ import {
   salvarConfig,
 } from '../armazenamento';
 import type { Config } from '../armazenamento';
-import { MODELO } from '../ia';
+import { CONVERSA_OPENAI, MODELO } from '../ia/modelo';
 import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
 import { Localizar } from './Localizar';
 import { PerfilDoDia } from './PerfilDoDia';
-import { CampoEscolha, CampoNumero, CampoTexto } from './campos';
+import { CampoNumero, CampoTexto } from './campos';
 import {
   NOME_PROVEDOR,
   anunciar,
@@ -28,6 +28,7 @@ import {
   mensagemDeErro,
   useAviso,
 } from './comum';
+import { Icone } from './icones';
 
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 const NOME_CHAVE: Record<Provedor, string> = {
@@ -139,7 +140,9 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
       {/* Sobreposto: o que chega depois do toque não pode mudar o lugar de nada. */}
       <p role="status" className={aviso ? 'aviso flutua' : 'flutua'}>{aviso}</p>
 
-      <section className="bloco" aria-labelledby="titulo-prestador">
+      <PerfilDoDia perfil={config.perfil} aoMudar={(perfil) => mudar({ ...config, perfil })} />
+
+      <section className="cartao bloco-cartao" aria-labelledby="titulo-prestador">
         <h2 id="titulo-prestador">Seus dados</h2>
         <p className="nota">Entram nos próximos orçamentos e no PDF.</p>
         <div className="grade">
@@ -149,9 +152,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
         </div>
       </section>
 
-      <PerfilDoDia perfil={config.perfil} aoMudar={(perfil) => mudar({ ...config, perfil })} />
-
-      <section className="bloco" aria-labelledby="titulo-saida">
+      <section className="cartao bloco-cartao" aria-labelledby="titulo-saida">
         <h2 id="titulo-saida" tabIndex={-1}>De onde você sai</h2>
         <p className="nota">
           Serve para estimar os km até a obra. Isso fica só no aparelho: não vai no PDF, na
@@ -164,7 +165,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
             {config.base.coords ? '.' : ' (sem posição no mapa).'}
           </p>
         ) : (
-          <p>Nenhum local de saída informado.</p>
+          <p className="nota">Nenhum local de saída informado.</p>
         )}
         {config.base?.coords && config.base.centroDaCidade ? (
           <p className="nota">Posição aproximada, pelo centro da cidade.</p>
@@ -193,7 +194,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
         ) : null}
       </section>
 
-      <section className="bloco" aria-labelledby="titulo-veiculo">
+      <section className="cartao bloco-cartao" aria-labelledby="titulo-veiculo">
         <h2 id="titulo-veiculo">Veículo</h2>
         <p className="nota">
           Isso fica só no aparelho. No PDF e na exportação vai apenas a linha do deslocamento, com
@@ -226,42 +227,83 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
         ) : null}
       </section>
 
-      <section className="bloco" aria-labelledby="titulo-chave">
+      <section className="cartao bloco-cartao" aria-labelledby="titulo-chave">
         <h2 id="titulo-chave" tabIndex={-1}>IA (opcional)</h2>
-        <p>
+        <p className="nota">
           A IA monta o orçamento conversando com você e cota materiais em lojas da região.
           Cada mensagem e cada cotação são cobradas na sua conta no provedor.
         </p>
-        <CampoEscolha
-          rotulo="Provedor de IA"
-          valor={provedor ?? ''}
-          aoMudar={(v) => {
-            setChave('');
-            mudar(trocarProvedor(config, v === '' ? null : (v as Provedor)));
-          }}
-        >
-          <option value="">Não usar</option>
-          {PROVEDORES.map((p) => (
-            <option key={p} value={p}>{NOME_PROVEDOR[p]}</option>
-          ))}
-        </CampoEscolha>
+
+        <div className="provedores" role="radiogroup" aria-label="Provedor de IA">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={provedor === null}
+            className="provedor-card"
+            onClick={() => {
+              setChave('');
+              mudar(trocarProvedor(config, null));
+            }}
+          >
+            <div className="provedor-cabeca">
+              <strong>Sem IA</strong>
+              <span className="selo">{provedor === null ? 'Ativo' : 'Desligada'}</span>
+            </div>
+            <span className="nota">Orçamento guiado por botões, gratuito e offline.</span>
+            {provedor === null ? (
+              <span className="marca-escolha" aria-hidden="true">
+                <Icone nome="check" />
+              </span>
+            ) : null}
+          </button>
+
+          {PROVEDORES.map((p) => {
+            const ativo = provedor === p;
+            const temChave = lerChave(p) !== null;
+            return (
+              <button
+                key={p}
+                type="button"
+                role="radio"
+                aria-checked={ativo}
+                className="provedor-card"
+                onClick={() => {
+                  setChave('');
+                  mudar(trocarProvedor(config, p));
+                }}
+              >
+                <div className="provedor-cabeca">
+                  <strong>{NOME_PROVEDOR[p]}</strong>
+                  <span className={temChave ? 'selo selo-sucesso' : 'selo'}>
+                    {temChave ? 'Chave guardada' : 'Sem chave'}
+                  </span>
+                </div>
+                <span className="nota">{p === 'openai' ? 'Conversa e pesquisa automáticas' : MODELO[p].nome + ', esforço alto'}</span>
+                {ativo ? (
+                  <span className="marca-escolha" aria-hidden="true">
+                    <Icone nome="check" />
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
 
         {provedor ? (
-          <>
+          <div className="provedor-detalhes">
             <div className="campo">
-              <label htmlFor={idModelo}>Modelo</label>
-              <select id={idModelo} className="travado" disabled aria-describedby={`${idModelo}-nota`}>
-                <option>{MODELO[provedor].nome}, esforço alto</option>
-              </select>
+              <label htmlFor={idModelo}>{provedor === 'openai' ? 'Modelo de pesquisa' : 'Modelo'}</label>
+              <div className="controle-campo">
+                <select id={idModelo} className="travado" disabled aria-describedby={`${idModelo}-nota`}>
+                  <option>{MODELO[provedor].nome}, esforço {provedor === 'openai' ? 'médio' : 'alto'}</option>
+                </select>
+              </div>
               <p className="nota" id={`${idModelo}-nota`}>
-                O aplicativo usa sempre este modelo.
+                {provedor === 'openai'
+                  ? `Na conversa, o app usa ${CONVERSA_OPENAI.nome} com esforço baixo. O ${MODELO.openai.nome} pesquisa preços e monta sugestões.`
+                  : 'O aplicativo usa sempre este modelo.'}
               </p>
             </div>
-            <p className="aviso">
-              A Anthropic e a OpenAI desaconselham usar chave no navegador. Crie uma chave só para
-              este aplicativo, com limite de gasto e validade, e apague-a se suspeitar de
-              vazamento.
-            </p>
             <form onSubmit={guardar} aria-label="Chave de API">
               <CampoTexto rotulo={NOME_CHAVE[provedor]} valor={chave} aoMudar={setChave} type="password" autoComplete="off" spellCheck={false} />
               {provedor === 'anthropic' ? (
@@ -278,40 +320,46 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
                 Outros sites publicados no mesmo endereço github.io conseguem ler a chave e os
                 orçamentos guardados neste aparelho.
               </p>
-              <button type="submit" className="principal">Guardar chave</button>
+              <div className="acoes">
+                <button type="submit" className="principal">Guardar chave</button>
+              </div>
             </form>
-          </>
-        ) : null}
 
-        {PROVEDORES.filter((p) => lerChave(p) !== null).map((p) => (
-          <div key={p} className="guardada">
-            <p>
-              {NOME_CHAVE[p]}: guardada {chaveLembrada(p) ? 'neste aparelho' : 'até fechar esta aba'}.
-            </p>
-            <button
-              type="button"
-              className="perigo"
-              onClick={() =>
-                tentar(() => {
-                  apagarChave(p);
-                  focar('titulo-chave');
-                  return `${NOME_CHAVE[p]} apagada.`;
-                })
-              }
-            >
-              Apagar chave {p === 'anthropic' ? 'da Anthropic' : 'da OpenAI'}
-            </button>
+            {lerChave(provedor) !== null ? (
+              <div className="guardada">
+                <p className="nota">
+                  {NOME_CHAVE[provedor]}: guardada {chaveLembrada(provedor) ? 'neste aparelho' : 'até fechar esta aba'}.
+                </p>
+                <button
+                  type="button"
+                  className="perigo"
+                  onClick={() =>
+                    tentar(() => {
+                      apagarChave(provedor);
+                      focar('titulo-chave');
+                      return `${NOME_CHAVE[provedor]} apagada.`;
+                    })
+                  }
+                >
+                  Apagar chave {provedor === 'anthropic' ? 'da Anthropic' : 'da OpenAI'}
+                </button>
+              </div>
+            ) : null}
           </div>
-        ))}
+        ) : null}
       </section>
 
-      <section className="bloco" aria-labelledby="titulo-copia">
+      <section className="cartao bloco-cartao" aria-labelledby="titulo-copia">
         <h2 id="titulo-copia">Cópia de segurança</h2>
-        <p>Os orçamentos ficam só neste aparelho. Exporte de vez em quando para não perdê-los.</p>
-        <button type="button" onClick={exportar}>Exportar orçamentos</button>
+        <p className="nota">Os orçamentos ficam só neste aparelho. Exporte de vez em quando para não perdê-los.</p>
+        <div className="acoes">
+          <button type="button" onClick={exportar}>Exportar orçamentos</button>
+        </div>
         <div className="campo">
           <label htmlFor={idArquivo}>Importar orçamentos (arquivo .json)</label>
-          <input id={idArquivo} type="file" accept=".json,application/json" onChange={(e) => void importar(e)} />
+          <div className="controle-campo">
+            <input id={idArquivo} type="file" accept=".json,application/json" onChange={(e) => void importar(e)} />
+          </div>
         </div>
       </section>
     </>

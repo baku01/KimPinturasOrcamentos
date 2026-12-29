@@ -2,7 +2,6 @@ import { lerConfig, listar, listarRascunhos } from '../armazenamento';
 import { novoOrcamento } from '../padroes';
 import type { Orcamento } from '../tipos';
 import { dataDe } from './comum';
-import { ultimaCor } from './conversa/cores';
 import { rascunhoTemConteudo } from './orcamento/regras';
 import { enderecoDaConversa, enderecoDeEdicao } from './rotas';
 
@@ -17,10 +16,12 @@ export function emAberto(
     .filter(({ o, salvo }) => salvo || rascunhoTemConteudo(o, branco));
 }
 
-export function nomeDoOrcamento(o: Orcamento): string {
+export function nomeDoOrcamento(o: Orcamento, primeiraMensagem?: string): string {
+  if (o.tituloChat?.trim()) return o.tituloChat.trim();
   const cliente = o.cliente.nome.trim();
   if (cliente) return cliente;
-  const mensagem = o.conversa?.find((m) => m.de === 'pessoa')?.texto.trim().replace(/\s+/g, ' ');
+  const mensagem = (o.conversa?.find(m => m.de === 'pessoa')?.texto ?? primeiraMensagem)
+    ?.trim().replace(/\s+/g, ' ');
   if (mensagem) {
     const caracteres = Array.from(mensagem);
     return caracteres.length > 40 ? `${caracteres.slice(0, 39).join('').trimEnd()}…` : mensagem;
@@ -56,7 +57,6 @@ export function montarHistorico(
       id: o.id,
       nome: nomeDoOrcamento(o),
       href: `#${enderecoDoOrcamento(o)}`,
-      cor: o.guia ? ultimaCor(o.guia) : undefined,
     })),
   };
 }

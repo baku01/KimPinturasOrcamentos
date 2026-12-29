@@ -334,7 +334,7 @@ for (const width of LARGURAS) {
     const escrever = campo(page, 'Conte a obra do seu jeito');
     const topo = page.locator('header.topo');
     await expect(escrever).toBeVisible();
-    await expect(topo).toContainText('Kim Pinturas');
+    await expect(topo.getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
     await fotografar(page, info, '10-abertura-com-ia');
 
     await escrever.fill(texto);

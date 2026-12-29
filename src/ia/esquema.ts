@@ -109,6 +109,8 @@ export interface Chamada {
   local: { cidade: string; uf: string }; // para a busca
   maxBuscas: number;
   sinal: AbortSignal;
+  aoPensar?: (pensamento: string) => void;
+  aoEtapa?: (etapa: string) => void;
 }
 
 export interface Bruta {
@@ -117,6 +119,7 @@ export interface Bruta {
   buscas: number;
   tokensEntrada: number;
   tokensSaida: number;
+  pensamento?: string;
 }
 
 /** Uma mensagem da conversa: sem busca, com o texto fixo (`sistema`) separado para o cache. */
@@ -128,9 +131,11 @@ export interface ChamadaConversa {
   esquema: Record<string, unknown> | null;
   mensagens: { role: 'user' | 'assistant'; content: string }[];
   sinal: AbortSignal;
+  aoPensar?: (pensamento: string) => void;
+  aoEtapa?: (etapa: string) => void;
 }
 
-export type Turno = Pick<Bruta, 'texto' | 'tokensEntrada' | 'tokensSaida'>;
+export type Turno = Pick<Bruta, 'texto' | 'tokensEntrada' | 'tokensSaida' | 'pensamento'>;
 
 /** Confere antes de qualquer envio: cancelamento e chave. */
 export function chaveParaEnvio(chave: string, sinal: AbortSignal): string {
@@ -141,7 +146,7 @@ export function chaveParaEnvio(chave: string, sinal: AbortSignal): string {
   return limpa;
 }
 
-// Vale para todo pedido, nos dois provedores, também no modo simples.
+// Pesquisas e conversa da Anthropic, inclusive no modo simples.
 export const ESFORCO = 'high';
 // Teto, não gasto. Inclui o raciocínio, que em `high` gasta mais, e uma resposta cortada é
 // paga e perdida: a conversa tem 32 mil e o pedido com busca, 64 mil (os modelos vão a 128 mil).

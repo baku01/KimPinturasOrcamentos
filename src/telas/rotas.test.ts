@@ -90,4 +90,47 @@ describe('rotas dos orçamentos', () => {
     expect(window.location.hash).toBe('#/conversa/b');
     parar();
   });
+
+  it('aguarda confirmação assíncrona antes de abrir ou recusar a rota', async () => {
+    const { navegar, replaceState } = navegador(0, '#/conversa/a', '#/config', '#/orcamentos');
+    const abrir = vi.fn();
+    const recusar = vi.fn();
+    let resolver!: (aceitou: boolean) => void;
+    const parar = observarRota(
+      () => new Promise<boolean>((r) => { resolver = r; }),
+      abrir,
+      recusar,
+    );
+
+    navegar(1);
+    expect(abrir).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe('#/conversa/a');
+
+    // Segunda navegação durante o diálogo atualiza o destino pendente sem abrir outro pedido.
+    navegar(1);
+    expect(window.location.hash).toBe('#/conversa/a');
+
+    resolver(true);
+    await Promise.resolve();
+    expect(abrir).toHaveBeenCalledExactlyOnceWith('#/orcamentos');
+    expect(recusar).not.toHaveBeenCalled();
+    expect(replaceState).toHaveBeenLastCalledWith(null, '', '#/orcamentos');
+
+    const { navegar: nav2 } = navegador(0, '#/conversa/a', '#/config');
+    let resolver2!: (aceitou: boolean) => void;
+    const abrir2 = vi.fn();
+    const recusar2 = vi.fn();
+    const parar2 = observarRota(
+      () => new Promise<boolean>((r) => { resolver2 = r; }),
+      abrir2,
+      recusar2,
+    );
+    nav2(1);
+    resolver2(false);
+    await Promise.resolve();
+    expect(abrir2).not.toHaveBeenCalled();
+    expect(recusar2).toHaveBeenCalledTimes(1);
+    parar();
+    parar2();
+  });
 });

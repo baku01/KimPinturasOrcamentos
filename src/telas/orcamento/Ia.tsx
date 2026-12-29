@@ -1,3 +1,4 @@
+import { AvisoPesquisa, notificarPesquisa } from '../AvisoPesquisa';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { lerChave, lerConfig } from '../../armazenamento';
@@ -19,6 +20,7 @@ import {
   useOnline,
   useAviso,
 } from '../comum';
+import { PensamentoModelo } from '../Skeleton';
 import { compararSugestao } from './comparar';
 
 /** A resposta vale para a região em que foi pedida. */
@@ -39,7 +41,9 @@ export function Ia({
   const [escolha, setEscolha] = useState<Provedor | null>(config.provedor);
   const provedor = comChave.find((p) => p === escolha) ?? comChave[0];
   const [descricao, setDescricao] = useState('');
-  const [segundos, setSegundos] = useState<number | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [pensamento, setPensamento] = useState('');
+  const [etapa, setEtapa] = useState('');
   const [resposta, setResposta] = useState<Resposta | null>(null);
   const [aviso, avisar] = useAviso();
   const pedido = useRef<AbortController | null>(null);
@@ -72,11 +76,12 @@ export function Ia({
     const controle = new AbortController();
     pedido.current = controle;
     setResposta(null);
+    setPensamento('');
+    setEtapa('Analisando detalhes da obra…');
     avisar('');
-    setSegundos(0);
+    setOcupado(true);
     marcarPedidoIa(true);
     const { cidade, uf } = o.regiao;
-    const relogio = setInterval(() => setSegundos((s) => (s ?? 0) + 1), 1000);
     try {
       const volta = await pedirSugestao({
         provedor,
@@ -84,19 +89,26 @@ export function Ia({
         modelo: MODELO[provedor].id,
         pedido: montarPedido(o, lojas, descricao.trim()),
         sinal: controle.signal,
+        aoPensar: (texto) => {
+          if (pedido.current === controle) setPensamento(texto);
+        },
+        aoEtapa: (novaEtapa) => {
+          if (pedido.current === controle) setEtapa(novaEtapa);
+        },
       });
+      if (controle.signal.aborted) return;
+      void notificarPesquisa('Sugestão pronta. Confira antes de aplicar.');
       setResposta({ ...volta, provedor, cidade, uf });
       avisar('Sugestão pronta. Confira antes de aplicar.');
     } catch (erro) {
+      if (!controle.signal.aborted) void notificarPesquisa('Não foi possível concluir a sugestão.');
       avisar(mensagemDeErro(erro, 'Não foi possível consultar a IA.'));
     } finally {
-      clearInterval(relogio);
-      setSegundos(null);
+      setOcupado(false);
       marcarPedidoIa(false);
     }
   };
 
-  const ocupado = segundos !== null;
 
   return (
     <section className="bloco" aria-labelledby="titulo-ia">
@@ -126,9 +138,10 @@ export function Ia({
             cliente. Cada pedido é cobrado na sua conta.
           </p>
           {ocupado ? (
-            <>
+            <div className="ia-espera">
               <progress aria-label="Consultando a IA" />
-              <p>Pesquisando há {segundos} s. Pode levar alguns minutos.</p>
+              <PensamentoModelo emAndamento etapa={etapa} pensamento={pensamento} />
+              <AvisoPesquisa />
               <button
                 type="button"
                 onClick={() => {
@@ -138,7 +151,7 @@ export function Ia({
               >
                 Cancelar pedido
               </button>
-            </>
+            </div>
           ) : (
             <button type="submit" className="principal" disabled={!online}>
               Pedir sugestão à IA
@@ -176,6 +189,7 @@ export function Ia({
           o={o}
           sugestao={resposta.sugestao}
           provedor={resposta.provedor}
+          pensamento={resposta.pensamento}
           consumo={`${resposta.buscas} buscas, ${numero(resposta.tokensEntrada)} tokens de entrada e ${numero(resposta.tokensSaida)} de saída.`}
           aoAplicar={() => {
             mudar((atual) => aplicarSugestao(atual, resposta.sugestao, resposta.provedor, hojeIso()));
@@ -212,6 +226,7 @@ function Previa({
   o,
   sugestao,
   provedor,
+  pensamento,
   consumo,
   aoAplicar,
   aoDescartar,
@@ -219,6 +234,7 @@ function Previa({
   o: Orcamento;
   sugestao: Sugestao;
   provedor: Provedor;
+  pensamento?: string;
   consumo: string;
   aoAplicar: () => void;
   aoDescartar: () => void;
@@ -259,6 +275,7 @@ function Previa({
         </ul>
       ) : null}
       <p className="nota">{consumo}</p>
+      {pensamento ? <PensamentoModelo pensamento={pensamento} /> : null}
       <div className="acoes">
         <button type="button" className="principal" onClick={aoAplicar} disabled={mudancas.length === 0}>
           Aplicar sugestão

@@ -61,7 +61,8 @@ function paraLoja(e: Elemento, centro: Coordenadas): Loja | null {
     categoria: t.shop === 'paint' ? 'tinta' : 'material',
     distanciaM: distanciaM(centro, { lat, lon }),
     site: siteValido(t.website ?? t['contact:website'] ?? t.url),
-    telefone: t.phone ?? t['contact:phone'] ?? t['contact:whatsapp'] ?? null,
+    telefone: t.phone ?? t['contact:phone'] ?? t['contact:mobile'] ?? t.mobile ?? t['contact:whatsapp'] ?? null,
+    ...(t['contact:whatsapp'] || t.whatsapp ? { whatsapp: t['contact:whatsapp'] ?? t.whatsapp } : {}),
     endereco,
     osmUrl: `https://www.openstreetmap.org/${tipo}/${e.id}`,
   };
@@ -76,6 +77,7 @@ async function pedirElementos(
     url,
     { method: 'POST', body: new URLSearchParams({ data: corpo }) },
     sinal,
+    2500,
   )) as { elements?: unknown; remark?: unknown } | null;
   if (!dados || !Array.isArray(dados.elements)) throw new ErroRede('indisponivel', 200);
   // O Overpass responde 200 com lista vazia quando a consulta estoura o tempo.
@@ -93,11 +95,22 @@ function valeReserva(erro: unknown): boolean {
   );
 }
 
+// Reutiliza a resposta de um raio maior, sem guardar coordenadas no disco.
+let recente: { lat: number; lon: number; raio: number; ate: number; lojas: Loja[] } | undefined;
+export function limparCacheDeLojas() {
+  recente = undefined;
+}
+
 export async function buscarLojas(
   centro: Coordenadas,
   raioM: number,
   sinal?: AbortSignal,
 ): Promise<Loja[]> {
+  sinal?.throwIfAborted();
+  if (recente && recente.ate > Date.now() && recente.lat === centro.lat &&
+      recente.lon === centro.lon && recente.raio >= raioM) {
+    return recente.lojas.filter(l => l.distanciaM <= raioM).map(l => ({ ...l }));
+  }
   const corpo = consulta(centro, raioM);
   let elementos: Elemento[];
   try {
@@ -110,10 +123,15 @@ export async function buscarLojas(
       sinal,
     );
   }
-  return elementos
+  const lojas = elementos
     .map((e) => paraLoja(e, centro))
     .filter((loja): loja is Loja => loja !== null)
+    .filter(l => l.distanciaM <= raioM)
     .sort((a, b) => a.distanciaM - b.distanciaM);
+  if (lojas.length) {
+    recente = { ...centro, raio: raioM, ate: Date.now() + 10 * 60_000, lojas: lojas.map(l => ({ ...l })) };
+  }
+  return lojas;
 }
 
 /** Busca comum na web; não inventa o endereço de busca de cada loja. */

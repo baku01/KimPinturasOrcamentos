@@ -523,7 +523,7 @@ test.describe('com servidor próprio', () => {
         await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
         await expect(primeiraPergunta(page)).toBeVisible();
         await expect(respostaDeImovel(page)).toHaveCount(0);
-        await expect(page.locator('header.topo')).toContainText('Kim Pinturas');
+        await expect(page.locator('header.topo').getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
       } else {
         await expect(respostaDeImovel(page)).toContainText('Apartamento');
         await expect(respostaDeImovel(page)).not.toContainText('Casa');
@@ -722,10 +722,10 @@ test.describe('com servidor próprio', () => {
     await guardarChave(page, 'openai', false, servidor.url);
     await page.goto(`${servidor.url}#/`);
     await aguardarControle(page);
-    await page.getByRole('link', { name: 'Responder por botões', exact: true }).click();
+    await page.getByRole('button', { name: 'Por botões', exact: true }).click();
     await conversar(page, [...MEDIDO, ...BASE]);
     const totalOriginal = await total(page).innerText();
-    await botao(page, 'Voltar à conversa').click();
+    await botao(page, 'Conversa').click();
     const compositor = page.getByRole('form', { name: 'Conversar com a IA', exact: true });
     await campo(compositor, 'Conte a obra do seu jeito').fill('A altura do quarto é 2,80 m.');
     await botao(compositor, 'Enviar').click();

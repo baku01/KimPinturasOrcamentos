@@ -19,7 +19,7 @@ import {
 } from '../../guia/medidas';
 import { montar } from '../../guia/montar';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
-import { novasRespostas, perguntarImovel, perguntas, PULADA, type Pergunta } from '../../guia/perguntas';
+import { novasRespostas, perguntas, PULADA, type Pergunta } from '../../guia/perguntas';
 import type { RespostasGuia, Tamanho } from '../../guia/tipos';
 import type { PedidoConversa, RespostaConversa } from '../../ia/conversa';
 import type { Cotacao, ItemDePreco } from '../../ia/cotacao';
@@ -82,37 +82,41 @@ export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia 
   return { ...g, comodos: g.comodos.map((x) => (x === c ? { ...x, tamanho } : x)) };
 }
 
-/** Botão só quando um toque responde tudo: escolha única, cômodo de referência ou azulejo. */
-const umToqueResponde = (p: Pergunta): boolean =>
-  p.tipo === 'uma' || p.tipo === 'tamanho' || p.id.startsWith('azulejo:');
+const atalhosDeEstado = new Set(['conservada', 'nova', 'descascando', 'mofo', 'umidade']);
+
+function opcoesDaConversa(p: Pergunta): string[] {
+  if (/^estado(:|$)/.test(p.id)) {
+    return p.opcoes.filter(opcao => atalhosDeEstado.has(opcao.valor)).map(opcao => opcao.rotulo);
+  }
+  if (p.id === 'elementos' || p.id === 'imovel') return p.opcoes.map(opcao => opcao.rotulo);
+  if (p.tipo === 'uma' || p.tipo === 'tamanho' || p.id === 'comodos' ||
+      p.id === 'andaime' || p.id.startsWith('azulejo:')) {
+    return p.opcoes.slice(0, 4).map(opcao => opcao.rotulo);
+  }
+  return [];
+}
 
 const perguntaDoGuia = (p: Pergunta) => ({
   pergunta: p.texto,
   perguntaId: p.id,
-  respostas: umToqueResponde(p) ? p.opcoes.slice(0, 4).map((x) => x.rotulo) : [],
+  respostas: opcoesDaConversa(p),
 });
 
-// Perguntas do app que trocam de texto sem trocar de id: um gasto por vez, e o ajudante.
-const TEXTOS_QUE_MUDAM = [
-  'Trabalha com ajudante?',
-  'Qual a diária do ajudante?',
-  'Quanto gasta por dia com transporte?',
-  'E com alimentação, quanto por dia?',
-];
-
-/** Na abertura e nas conversas antigas, só grava a pergunta quando a pessoa responde. */
+/** Recupera a pergunta ativa da fila atual, inclusive nos rascunhos de versões anteriores. */
 export function falasDaEntrevista(o: Orcamento, fila: Pergunta[]): MensagemConversa[] {
   const falas = o.conversa ?? [];
   const ultima = falas.at(-1);
   const primeira = fila[0];
-  // Respondida por outro caminho (botões), a pergunta sai de cena. Conversa antiga não tem o id.
-  const item = fila.find((p) => p.id === ultima?.perguntaId);
-  const vencida =
-    ultima?.perguntaId &&
-    (!item || (item.texto !== ultima.pergunta && TEXTOS_QUE_MUDAM.includes(ultima.pergunta ?? '')));
-  const imovelAntigo = !ultima?.perguntaId && ultima?.pergunta === 'Qual o tipo de imóvel?' &&
-    primeira?.id !== 'imovel';
-  if (!primeira || (ultima?.pergunta && !vencida && !imovelAntigo)) return falas;
+  if (!primeira) return falas;
+  if (ultima?.de === 'ia' && ultima.pergunta) {
+    const item = fila.find(p => p.id === ultima.perguntaId) ?? primeira;
+    const pergunta = perguntaDoGuia(item);
+    if (ultima.perguntaId === pergunta.perguntaId && ultima.pergunta === pergunta.pergunta &&
+        (ultima.respostas ?? []).join('\n') === pergunta.respostas.join('\n')) {
+      return falas;
+    }
+    return [...falas.slice(0, -1), { ...ultima, ...pergunta }];
+  }
   return [
     ...falas,
     { id: `pergunta-${ultima?.id ?? 'inicio'}`, de: 'ia', texto: '', ...perguntaDoGuia(primeira) },
@@ -370,6 +374,9 @@ export const premissasDaCotacao = (o: Orcamento): string =>
   JSON.stringify([
     o.regiao?.cidade,
     o.regiao?.uf,
+    o.equipe?.jornadaH,
+    calcular(o).prazo,
+    o.servicos.map(s => [s.superficie, s.demaos]),
     aComprar(calcular(o)).map((m) => [
       m.consumo,
       m.cor,
@@ -381,7 +388,7 @@ export const temPrecoCotado = (r: Resultado): boolean =>
   r.materiais.some((m) => m.embalagens.some((e) => e.origem.tipo === 'ia'));
 
 const TUDO = 'Já tenho tudo.';
-const UMIDADE = 'Há umidade: o conserto se confirma em “Responder por botões”.';
+const UMIDADE = 'Há umidade: o conserto se confirma em “Por botões”.';
 
 /** Com material, cidade e a pesquisa por fazer: o que se diz antes dela. Null se não cabe. */
 function antesDaPesquisa(o: Orcamento, r: Resultado): string | null {
@@ -537,8 +544,7 @@ export function fecharTurno(a: {
     }
   } else {
     // Os números são da fila enviada. O "não sei" solto é da última pergunta feita.
-    const solto =
-      !resposta.puladas.length && /^(n[aã]o sei|tanto faz|pula)[.!]?$/i.test(mensagem);
+    const solto = /^(n[aã]o sei|tanto faz|pula)[.!]?$/i.test(mensagem.trim());
     const numeros = solto
       ? [Math.max(fila.findIndex((p) => p.id === feita), 0) + 1]
       : resposta.puladas;
@@ -685,23 +691,7 @@ export function fecharTurno(a: {
     const repetida = resposta.valorRecusado
       ? (restantes.find((p) => p.id === feita) ?? primeira)
       : null;
-    const citada = fila[resposta.sobre - 1];
-    const alvo = restantes.find((p) => p.id === citada?.id) ?? primeira;
-    // O texto do assunto citado mudou (era o outro gasto): vale a pergunta do app.
-    const mudou = alvo.id === citada?.id && alvo.texto !== citada.texto;
-    // O escopo pode abrir ou fechar a pergunta de imóvel no meio da resposta.
-    const mudouEscopo = (o.guia?.elementos ?? []).join() !== g.elementos.join();
-    const usarFila = primeira.id === 'imovel' ||
-      (mudouEscopo && g.elementos.length > 0 && !perguntarImovel(g));
-    const doGuia =
-      indispensavel ?? repetida ?? (usarFila || !resposta.pergunta ? primeira : mudou ? alvo : null);
-    if (doGuia) {
-      Object.assign(fala, perguntaDoGuia(doGuia));
-    } else {
-      fala.pergunta = resposta.pergunta;
-      fala.perguntaId = alvo.id;
-      fala.respostas = alvo.id === 'regiao' ? [] : resposta.respostas;
-    }
+    Object.assign(fala, perguntaDoGuia(indispensavel ?? repetida ?? primeira));
   }
   const conversa: MensagemConversa[] = [
     ...falas,

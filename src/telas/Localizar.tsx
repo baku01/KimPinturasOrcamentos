@@ -12,6 +12,8 @@ import {
 import type { Regiao } from '../tipos';
 import { CampoEscolha, CampoTexto } from './campos';
 import { mensagemDeErro, useOnline } from './comum';
+import { Rolinho } from './icones';
+import { EsqueletoLinha } from './Skeleton';
 
 /** 'cep' pode ter caído no centro da cidade: quem diz é `regiao.centroDaCidade`. */
 export type OrigemDaPosicao = 'gps' | 'cep' | 'cidade';
@@ -134,8 +136,20 @@ export function Localizar({
       </form>
 
       <p role="status" className={aviso ? 'aviso' : 'nota'}>
-        {buscando ? 'Localizando…' : aviso}
+        {buscando ? (
+          <span className="carregando-inline">
+            <Rolinho />
+            <span>Localizando…</span>
+          </span>
+        ) : (
+          aviso
+        )}
       </p>
+      {buscando ? (
+        <div className="esqueleto-pilha" aria-hidden="true">
+          <EsqueletoLinha largura="65%" altura="0.8125rem" />
+        </div>
+      ) : null}
     </>
   );
 }

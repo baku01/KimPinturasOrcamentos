@@ -38,6 +38,7 @@ import {
   desfazerPasso,
   enviaComEnter,
   faltaParaOPdf,
+  falasDaEntrevista,
   fecharTurno,
   haMaterialParaCotar,
   linhaDoSuposto,
@@ -327,6 +328,7 @@ describe('entrevista', () => {
   const conta = (o: Orcamento) => {
     function Total() {
       return createElement(Conta, {
+        aoRevisar: () => {},
         o, r: calcular(o), pdf: usePdf(), entrevistando: filaDaEntrevista(o, perfil).length > 0,
         ia: { esperando: null, pedirCotacao: () => {}, cotacao: null },
       });
@@ -400,10 +402,10 @@ describe('entrevista', () => {
     expect(html).toContain('>Sala</button>');
     expect(html).toContain('>Quarto</button>');
     expect(html.match(/>Não sei<\/button>/g)).toHaveLength(1);
-    expect(falas(t.orcamento, null, true).match(/disabled=""/g)).toHaveLength(4);
-    expect(t.anuncio).toContain('Quais cômodos vai pintar?');
+    expect(falas(t.orcamento, null, true).match(/disabled=""/g)).toHaveLength(6);
+    expect(t.anuncio).toContain('Quais cômodos?');
     expect(pedidoDaConversa(t.orcamento, 'Sala', perfil).historico.at(-2)).toEqual({
-      de: 'ia', texto: 'Uma casa.\nQuais cômodos vai pintar?',
+      de: 'ia', texto: 'Uma casa.\nQuais cômodos?',
     });
   });
 
@@ -627,20 +629,24 @@ describe('a IA conduz sem se perder', () => {
     return diz(o, { puladas }, 'o resto eu não sei').orcamento;
   };
 
-  it('grava o id da pergunta: o de "sobre" se seguir na fila, senão o primeiro', () => {
-    const fila = filaDaEntrevista(vazio(), perfil);
-    const citada = diz(vazio(), { pergunta: 'Como é?', sobre: 3 }, 'oi', perfil);
-    expect(ultima(citada.orcamento)?.perguntaId).toBe(fila[2]?.id);
-    expect(pedidoDaConversa(citada.orcamento, 'sim', perfil).ultima).toEqual({
-      id: fila[2]?.id, texto: 'Como é?',
+  it('usa a primeira etapa em aberto quando a API sugere pular para outra', () => {
+    const o = vazio();
+    const t = diz(o, { pergunta: 'Quem compra o material?', sobre: 3 }, 'oi', perfil);
+    expect(ultima(t.orcamento)?.perguntaId).toBe('elementos');
+    expect(pedidoDaConversa(t.orcamento, 'Muro', perfil).ultima).toEqual({
+      id: 'elementos', texto: 'O que vai pintar?',
     });
-    const respondida = diz(
-      vazio(),
-      { pergunta: 'Como é?', sobre: 1, mudancas: [{ tipo: 'imovel', imovel: 'casa' }] },
-      'casa',
-      perfil,
-    );
-    expect(ultima(respondida.orcamento)?.perguntaId).toBe('elementos');
+  });
+
+  it('recalcula a próxima etapa quando a API pergunta algo que a mensagem já respondeu', () => {
+    const guia = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const t = diz({ ...vazio(), guia }, {
+      pergunta: 'Qual o tipo de imóvel?', sobre: 1, respostas: ['Apartamento', 'Casa'],
+      mudancas: [{ tipo: 'imovel', imovel: 'casa' }],
+    }, 'casa', perfil);
+    expect(ultima(t.orcamento)).toMatchObject({
+      perguntaId: 'comodos', pergunta: 'Quais cômodos?', respostas: ['Quarto', 'Sala', 'Cozinha', 'Banheiro'],
+    });
   });
 
   it('B1: valor recusado repete a pergunta anterior com o texto do guia', () => {
@@ -685,7 +691,7 @@ describe('a IA conduz sem se perder', () => {
   });
 
   it('“não sei” sem número pula a última pergunta feita, não a primeira da fila', () => {
-    const t = diz(aposPergunta(vazio(), 'perfil-diaria', DIARIA), {}, 'Não sei');
+    const t = diz(aposPergunta(vazio(), 'perfil-diaria', DIARIA), { puladas: [1] }, 'Não sei');
     expect(t.orcamento.guia?.respondidas).toContain(PULADA + 'perfil-diaria');
     expect(t.orcamento.guia?.respondidas).not.toContain(PULADA + 'imovel');
   });
@@ -721,7 +727,7 @@ describe('a IA conduz sem se perder', () => {
     const umido = montar(comCidade(), responder(guiaDoQuarto(), 'estado', ['umidade']), perfil);
     const { anuncio } = fechar(umido);
     expect(anuncio).toContain('falta confirmar o conserto da umidade');
-    expect(anuncio).toContain('“Responder por botões”');
+    expect(anuncio).toContain('“Por botões”');
     expect(anuncio).not.toContain('gere o PDF');
   });
 
@@ -742,12 +748,12 @@ describe('a IA conduz sem se perder', () => {
     }
   });
 
-  it('D4: a pergunta de cômodos não tem respostas prontas', () => {
+  it('D4: a pergunta de cômodos tem exemplos da etapa atual', () => {
     const paredes = responder(novasRespostas(), 'elementos', ['paredes-internas']);
     const o = { ...vazio(), guia: responder(paredes, 'imovel', 'casa') };
     const html = falas(o);
     expect(html).toContain('Quais cômodos?');
-    expect(html).not.toContain('>Quarto</button>');
+    expect(html).toContain('>Quarto</button>');
     expect(html).toContain('>Não sei</button>');
   });
 
@@ -781,7 +787,7 @@ describe('a IA conduz sem se perder', () => {
     const o = aposPergunta(fechar(comQuarto().orcamento).orcamento, 'cor', 'Vai trocar a cor?');
     const html = falas(o);
     expect(html).toContain(`Já tenho tudo. ${cotar}`);
-    expect(html).toContain('<p>Vai trocar a cor?</p>');
+    expect(html).toContain('<p class="pergunta-anterior">Vai trocar a cor?</p>');
     expect(html).not.toContain('pergunta-ia');
     expect(o.conversa).toHaveLength(1);
     expect(falas(marcarPesquisa(o))).not.toContain(cotar);
@@ -807,7 +813,7 @@ describe('a IA conduz sem se perder', () => {
     );
     const umido = aposPergunta(fechar(comSala.orcamento).orcamento, 'cor', 'Vai trocar a cor?');
     expect(conviteParaCotar(umido)).toBe(
-      `${cotar} Há umidade: o conserto se confirma em “Responder por botões”.`,
+      `${cotar} Há umidade: o conserto se confirma em “Por botões”.`,
     );
   });
 
@@ -856,6 +862,7 @@ describe('a IA conduz sem se perder', () => {
     const o = fechar(comQuarto().orcamento).orcamento;
     function Total() {
       return createElement(Conta, {
+        aoRevisar: () => {},
         o, r: calcular(o), pdf: usePdf(), entrevistando: false,
         ia: {
           esperando: null, pedirCotacao: () => {},
@@ -905,10 +912,10 @@ describe('uma mensagem', () => {
       'p2',
       'i2',
     ]);
-    expect(ultima(t.orcamento)).toEqual({
+    expect(ultima(t.orcamento)).toMatchObject({
       id: 'i2', de: 'ia', texto: 'Está no resumo.',
       pergunta: 'O que vai pintar?', perguntaId: 'elementos',
-      respostas: [],
+      respostas: expect.arrayContaining(['Muro']),
     });
     expect(t.passo).toBe(primeiro.passo);
     expect(mudouAObra(primeiro.orcamento, t.orcamento)).toBe(false);
@@ -921,7 +928,7 @@ describe('uma mensagem', () => {
       conta: o ? calcular(o) : null,
       ia: {
         esperando: null, aviso: '', avisoPendente: !o, removidos: 0,
-        texto: '', setTexto: () => {}, enviar: async () => {},
+        lerTexto: () => '', observarTexto: () => () => {}, setTexto: () => {}, enviar: async () => {},
       },
     }));
     expect(campo(null)).toContain('vai para OpenAI');
@@ -1202,7 +1209,7 @@ describe('cotação', () => {
     const html = cartao(cotacaoDe(...quatro, opcao(3.6, 10800, false)), o);
     expect(html.match(/checked=""/g)).toHaveLength(4);
     expect(html).toContain('Ver mais');
-    expect(html.match(/Preços lidos pela IA nas páginas. Confira antes de comprar./g)).toHaveLength(1);
+    expect(html.match(/Confira os preços antes de comprar./g)).toHaveLength(1);
   });
 
   it('P2: a escolha fica na cotação ao montar o cartão outra vez', () => {
@@ -1232,8 +1239,9 @@ describe('cotação', () => {
     const html = cartao(cotacao);
     expect(html).toContain('Precisa de 16,3 L');
     expect(html).toContain('Precisa de 3 un');
-    expect(html).toContain('Não achei na internet: lixa, massa corrida.');
-    expect(html.indexOf('Precisa de 3 un')).toBeLessThan(html.indexOf('Não achei'));
+    expect(html).toContain('Sem preço online (2)');
+    expect(html).toContain('<li>lixa</li><li>massa corrida</li>');
+    expect(html.indexOf('Precisa de 3 un')).toBeLessThan(html.indexOf('Sem preço online'));
     expect(html).toContain(cotacao.avisos[0]);
   });
 
@@ -1464,4 +1472,29 @@ describe('Enter', () => {
     expect(enviaComEnter({ ...tecla, shiftKey: true }, false)).toBe(false);
     expect(enviaComEnter({ ...tecla, isComposing: true }, false)).toBe(false);
   });
+});
+
+it('confirma a equipe da obra depois do acesso e antes da compra de materiais', () => {
+  const cadastrado = { ...perfil, equipeConfirmada: true };
+  const o = novoOrcamento('2026-12-29');
+  const ids = filaDaEntrevista(o, cadastrado).map(p => p.id);
+  expect(ids.slice(ids.indexOf('execucao'), ids.indexOf('materiais') + 1))
+    .toEqual(['execucao', 'perfil-ajudante', 'materiais']);
+  const guia = responder(novasRespostas(), 'perfil-ajudante', null);
+  expect(filaDaEntrevista({ ...o, guia }, cadastrado).some(p => p.grupo === 'voce')).toBe(false);
+});
+
+it('reabre o diagnóstico de um muro com respostas de alvenaria', () => {
+  const guia = responder(novasRespostas(), 'elementos', ['muro']);
+  const o = { ...vazio(), guia };
+  const fila = filaDaEntrevista(o, perfil);
+  const muro = fila.find(p => p.id.startsWith('estado:'));
+  expect(muro).toBeDefined();
+  const conversa = falasDaEntrevista({ ...o, conversa: [{
+    id: 'ultima', de: 'ia', texto: '', perguntaId: muro!.id,
+    pergunta: 'Muro: como está?', respostas: ['Boa', 'Com ferrugem'],
+  }] }, fila);
+  expect(conversa.at(-1)?.respostas).toEqual([
+    'Pintura em bom estado', 'Sem pintura', 'Descascando', 'Mofo', 'Umidade',
+  ]);
 });

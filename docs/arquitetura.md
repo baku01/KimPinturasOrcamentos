@@ -265,7 +265,7 @@ que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_tur
 
 ```json
 { "model": "gpt-6.2-sol", "stream": true, "store": false, "max_output_tokens": 64000,
-  "max_tool_calls": 6, "reasoning": { "effort": "high" },
+  "max_tool_calls": 6, "reasoning": { "effort": "medium" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
   "text": { "format": { "type": "json_schema", "name": "orcamento", "strict": true, "schema": {} } },
@@ -292,7 +292,7 @@ Erros:
 - Cancelar aborta a leitura na hora: `cancelado`.
 - Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
 
-Modelo fixo: `gpt-6.2-sol`, esforço alto. Nenhum modelo Codex.
+A pesquisa e a sugestão usam `gpt-6.2-sol` com esforço médio. A conversa usa `gpt-5.4-mini` com esforço baixo.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 

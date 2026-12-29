@@ -1,8 +1,17 @@
 // Controles que se repetem nas respostas e no resultado.
-import type { ReactNode } from 'react';
-import type { Opcao } from '../../guia/perguntas';
+import type { CSSProperties, ReactNode } from 'react';
+import type { Opcao, Pergunta } from '../../guia/perguntas';
 import { Icone } from '../icones';
 import { tintaDe } from './cores';
+
+export const ETAPA_DA_VISITA: Record<Pergunta['grupo'], string> = {
+  obra: 'Serviço',
+  tamanho: 'Medidas',
+  estado: 'Estado da superfície e acabamento',
+  execucao: 'Condições de trabalho',
+  voce: 'Equipe e custos',
+  final: 'Materiais e preços',
+};
 
 /** `marcadas` null: são ações, não escolhas com estado. `desenho` troca o ícone por outro. */
 export function Escolhas({
@@ -20,13 +29,14 @@ export function Escolhas({
   const larga = desenho !== undefined || opcoes.some((o) => o.ajuda);
   return (
     <div className={larga ? 'escolhas largas' : 'escolhas'}>
-      {opcoes.map((o) => {
+      {opcoes.map((o, i) => {
         const marcada = marcadas?.includes(o.valor) ?? false;
         return (
           <button
             key={o.valor}
             type="button"
             className="escolha"
+            style={{ '--indice': Math.min(i, 7) } as CSSProperties}
             aria-pressed={marcadas === null ? undefined : marcada}
             onClick={() => aoTocar(o.valor)}
           >

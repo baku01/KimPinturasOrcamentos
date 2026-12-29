@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pedirSugestao, type PedidoIA } from './index';
-import { sse } from './sseDeTeste';
+import { sse, sseDeEventos } from './sseDeTeste';
 
 // Todos os dados são fictícios; `fetch` é simulado.
 const CHAVE = 'chave-ficticia-anthropic';
@@ -217,5 +217,48 @@ describe('Anthropic', () => {
       }),
     ).rejects.toMatchObject({ codigo: 'chave' });
     expect(fetchFalso).not.toHaveBeenCalled();
+  });
+
+  it('captura os blocos de pensamento transmitidos em stream', async () => {
+    const pensamentos: string[] = [];
+    const etapas: string[] = [];
+    fetchFalso.mockResolvedValueOnce(
+      sseDeEventos([
+        {
+          type: 'message_start',
+          message: {
+            id: 'msg_teste',
+            type: 'message',
+            role: 'assistant',
+            model: 'modelo-teste',
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 100, output_tokens: 1 },
+          },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Analisando medidas da sala.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: resposta } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } },
+        { type: 'message_stop' },
+      ]),
+    );
+    const r = await pedirSugestao({
+      provedor: 'anthropic',
+      chave: CHAVE,
+      modelo: 'claude-sonnet-5-6',
+      pedido,
+      sinal: new AbortController().signal,
+      aoPensar: (t) => pensamentos.push(t),
+      aoEtapa: (e) => etapas.push(e),
+    });
+    expect(pensamentos.at(-1)).toBe('Analisando medidas da sala.');
+    expect(etapas).toContain('Analisando detalhes da obra…');
+    expect(etapas).toContain('Organizando a resposta…');
+    expect(r.pensamento).toBe('Analisando medidas da sala.');
   });
 });

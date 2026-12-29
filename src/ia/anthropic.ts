@@ -63,35 +63,57 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
   const { cliente, erroDoApp } = await abrir(c.chave);
   const mensagens: Anthropic.MessageParam[] = [{ role: 'user', content: c.mensagem }];
   const bruta: Bruta = { texto: '', urls: [], buscas: 0, tokensEntrada: 0, tokensSaida: 0 };
+  const pensamentos: string[] = [];
 
   try {
     for (let continuacao = 0; continuacao <= MAX_CONTINUACOES; continuacao++) {
       if (sinal.aborted) throw new ErroIA('cancelado');
-      const resposta = await cliente.messages
-        .stream(
-          {
-            model: modelo,
-            max_tokens: MAX_TOKENS_SAIDA,
-            system: c.sistema,
-            messages: [...mensagens],
-            output_config: {
-              effort: ESFORCO,
-              ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
-            },
-            // Em pause_turn, a API conta as buscas diretas anteriores no mesmo limite.
-            tools: [
-              {
-                type: 'web_search_20260318',
-                name: 'web_search',
-                max_uses: c.maxBuscas,
-                allowed_callers: ['direct'], // resultados na resposta, para conferir as URLs
-                user_location: localDoUsuario(c.local),
-              },
-            ],
+      const stream = cliente.messages.stream(
+        {
+          model: modelo,
+          max_tokens: MAX_TOKENS_SAIDA,
+          system: c.sistema,
+          messages: [...mensagens],
+          output_config: {
+            effort: ESFORCO,
+            ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
           },
-          { signal: sinal },
-        )
-        .finalMessage();
+          // Em pause_turn, a API conta as buscas diretas anteriores no mesmo limite.
+          tools: [
+            {
+              type: 'web_search_20260318',
+              name: 'web_search',
+              max_uses: c.maxBuscas,
+              allowed_callers: ['direct'], // resultados na resposta, para conferir as URLs
+              user_location: localDoUsuario(c.local),
+            },
+          ],
+        },
+        { signal: sinal },
+      );
+      let pensamentoTurno = '';
+      stream.on('thinking', (_delta, snapshot) => {
+        pensamentoTurno = snapshot;
+        const acumulado = [...pensamentos, pensamentoTurno].filter(Boolean).join('\n\n');
+        c.aoPensar?.(acumulado);
+      });
+      stream.on('streamEvent', (ev) => {
+        if (ev.type === 'content_block_start') {
+          if (ev.content_block.type === 'thinking') c.aoEtapa?.('Analisando detalhes da obra…');
+          else if (ev.content_block.type === 'server_tool_use') c.aoEtapa?.('Pesquisando preços na internet…');
+          else if (ev.content_block.type === 'text') c.aoEtapa?.('Organizando a resposta…');
+        }
+      });
+      const resposta = await stream.finalMessage();
+
+      if (pensamentoTurno.trim()) pensamentos.push(pensamentoTurno.trim());
+      else {
+        for (const bloco of resposta.content) {
+          if (bloco.type === 'thinking' && bloco.thinking.trim()) {
+            pensamentos.push(bloco.thinking.trim());
+          }
+        }
+      }
 
       const uso = resposta.usage;
       bruta.tokensEntrada += tokensDeEntrada(uso);
@@ -120,7 +142,8 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
       if (resposta.stop_reason !== 'end_turn' || ultimoTexto === null) {
         throw new ErroIA('resposta_invalida');
       }
-      return { ...bruta, texto: ultimoTexto };
+      const pensamento = pensamentos.join('\n\n').trim();
+      return { ...bruta, texto: ultimoTexto, ...(pensamento ? { pensamento } : {}) };
     }
     throw new ErroIA('resposta_invalida');
   } catch (erro) {
@@ -131,24 +154,34 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
 export async function conversarAnthropic(c: ChamadaConversa): Promise<Turno> {
   const { cliente, erroDoApp } = await abrir(c.chave);
   try {
-    const resposta = await cliente.messages
-      .stream(
-        {
-          model: c.modelo,
-          max_tokens: MAX_TOKENS_CONVERSA,
-          // O texto fixo é igual em toda mensagem: relê-lo do cache custa menos.
-          system: c.esquema
-            ? [{ type: 'text', text: c.sistema, cache_control: { type: 'ephemeral' } }]
-            : c.sistema,
-          messages: c.mensagens,
-          output_config: {
-            effort: ESFORCO,
-            ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
-          },
+    const stream = cliente.messages.stream(
+      {
+        model: c.modelo,
+        max_tokens: MAX_TOKENS_CONVERSA,
+        // O texto fixo é igual em toda mensagem: relê-lo do cache custa menos.
+        system: c.esquema
+          ? [{ type: 'text', text: c.sistema, cache_control: { type: 'ephemeral' } }]
+          : c.sistema,
+        messages: c.mensagens,
+        output_config: {
+          effort: ESFORCO,
+          ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
         },
-        { signal: c.sinal },
-      )
-      .finalMessage();
+      },
+      { signal: c.sinal },
+    );
+    let pensamento = '';
+    stream.on('thinking', (_delta, snapshot) => {
+      pensamento = snapshot;
+      c.aoPensar?.(snapshot);
+    });
+    stream.on('streamEvent', (ev) => {
+      if (ev.type === 'content_block_start') {
+        if (ev.content_block.type === 'thinking') c.aoEtapa?.('Analisando detalhes da obra…');
+        else if (ev.content_block.type === 'text') c.aoEtapa?.('Organizando a resposta…');
+      }
+    });
+    const resposta = await stream.finalMessage();
 
     if (resposta.stop_reason === 'refusal') throw new ErroIA('recusa');
     // Antes do texto pode vir o raciocínio.
@@ -156,10 +189,16 @@ export async function conversarAnthropic(c: ChamadaConversa): Promise<Turno> {
     if (resposta.stop_reason !== 'end_turn' || bloco?.type !== 'text') {
       throw new ErroIA('resposta_invalida');
     }
+    if (!pensamento.trim()) {
+      pensamento = resposta.content
+        .flatMap((b) => (b.type === 'thinking' && b.thinking.trim() ? [b.thinking.trim()] : []))
+        .join('\n\n');
+    }
     return {
       texto: bloco.text,
       tokensEntrada: tokensDeEntrada(resposta.usage),
       tokensSaida: resposta.usage.output_tokens,
+      ...(pensamento.trim() ? { pensamento: pensamento.trim() } : {}),
     };
   } catch (erro) {
     throw erroDoApp(erro, c.sinal);

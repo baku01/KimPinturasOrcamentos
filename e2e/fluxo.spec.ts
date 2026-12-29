@@ -385,7 +385,7 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   pergunta = confirmacao(page, true);
   await botao(page, 'Descartar orçamento').click();
   await pergunta;
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 
   await salvarSimples(page, 'Cliente Original');
   await campo(page, 'Nome do cliente').fill('Cliente Alterado');
@@ -409,9 +409,9 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   pergunta = confirmacao(page, true);
   await excluir.click();
   await pergunta;
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 
   await salvarSimples(page, 'Cliente Excluído');
   pergunta = confirmacao(page, false);
@@ -421,7 +421,7 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   pergunta = confirmacao(page, true);
   await botao(page, 'Excluir orçamento').click();
   expect(await pergunta).toBe('confirm: Excluir este orçamento? Não dá para desfazer.');
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 });
 
 test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page }) => {
@@ -457,8 +457,8 @@ test('rascunho de orçamento salvo sobrevive a fechar a aba', async ({ page, con
   await outra.goto(endereco);
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('A em edição');
   await menu(outra, 'Orçamentos');
-  await expect(secao(outra, 'Rascunhos não salvos')).toContainText(
-    'Alterações não salvas em um orçamento salvo.',
+  await expect(secao(outra, 'Em andamento')).toContainText(
+    'Alterações guardadas automaticamente neste aparelho.',
   );
 });
 
@@ -477,8 +477,8 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
 
   const outra = await context.newPage();
   await outra.goto('./#/orcamentos');
-  const rascunhos = secao(outra, 'Rascunhos não salvos');
-  await expect(rascunhos).toContainText('Orçamento ainda não salvo.');
+  const rascunhos = secao(outra, 'Em andamento');
+  await expect(rascunhos).toContainText('Orçamento guardado automaticamente neste aparelho.');
 
   // "Novo orçamento" não pergunta nada, abre em branco e mantém o rascunho.
   const perguntas: string[] = [];
@@ -509,7 +509,7 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
   await pergunta;
   await expect(rascunhos).toHaveCount(0);
   await outra.reload();
-  await expect(outra.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(outra.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
   await expect(rascunhos).toHaveCount(0);
 });
 

@@ -148,16 +148,19 @@ Em **Configurações → IA (opcional)**, escolha o provedor, cole sua chave de 
 1. A conversa abre perguntando **O que vai pintar?**. Toque numa resposta pronta ou em **Não sei**, ou descreva a obra. Você pode escrever de uma vez “Quero orçar um portão de ferro de 3 por 2 com ferrugem”. **O app decide o que falta perguntar e faz a conta.**
 2. Confira o que entrou no orçamento em **Anotei** e o que foi assumido em **Supus**. Para corrigir, escreva de novo ou toque em **Desfazer**. **Fechar com o que já tem** pula o resto; o que não tem valor comum, como a sua diária, fica pendente. Você pode **Responder por botões** e **Voltar à conversa** no mesmo orçamento.
 3. No fim das perguntas, o app procura lojas da região e a IA pesquisa os preços na internet sozinha, uma vez por orçamento. Se não começar (por exemplo, sem internet, com medida faltando ou quando você termina pelos botões) ou para pesquisar de novo, toque em **Cotar materiais**. Confira a embalagem, o preço e a loja na página do produto. O total só muda quando você toca em **Usar estes preços**, a única confirmação. Mudar a cidade ou o estado retira os preços cotados.
-4. Em **Ver detalhes**, confira os avisos e ajuste o valor. Peça o PDF na conversa ou toque em **Gerar PDF**. Para guardar o orçamento, toque em **Salvar orçamento** nos detalhes.
+4. Em **Ver detalhes**, confira os avisos e ajuste o valor. Peça o PDF na conversa ou toque em **Gerar PDF**. A conversa é guardada automaticamente neste aparelho. Para incluir a versão atual na cópia de segurança, abra **Versão para exportar** nos detalhes.
 
 Na edição avançada, informe a região e um ambiente. Preencha **Descrição do serviço para a IA** e toque em **Pedir sugestão à IA**. Confira serviços, extras e preços na **Prévia da sugestão** antes de tocar em **Aplicar sugestão**.
 
-O modelo é fixo em cada provedor:
+Antes de abrir a conversa, selecione a modalidade (empreita ou diária), informe a diária ou renda mensal, confira a jornada e escolha a equipe em **Configurações**. Cada ajudante pode ter sua própria diária. Em alimentação, some apenas as refeições que paga. Em branco vale zero.
+
+O app escolhe o modelo pela etapa, sem chamada extra de IA. A cotação pode continuar enquanto você navega em outras telas do app ou troca de aba. Mantenha a aba aberta. A pesquisa compara a estimativa de prazo e consumo com o cálculo local, sem substituir quantidades automaticamente. O botão de notificação depende do suporte e da permissão do navegador.
 
 | Provedor | Modelo | Esforço |
 | --- | --- | --- |
 | Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
-| OpenAI | GPT-6.2 Sol (`gpt-6.2-sol`) | alto |
+| OpenAI (conversa) | GPT-5.4 mini (`gpt-5.4-mini`) | baixo |
+| OpenAI (cotação e sugestão) | GPT-6.2 Sol (`gpt-6.2-sol`) | médio |
 
 - Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
@@ -201,7 +204,7 @@ O app não tem servidor próprio, análise de uso nem telemetria. Os arquivos de
 | **Abrir a rota no mapa** | Os pontos de saída e da obra | OpenStreetMap, ao abrir o link |
 | Conversa com IA | Até 12 mensagens, incluindo a nova, respostas sobre a obra (inclusive nomes dos cômodos e medidas), perguntas em aberto, tamanhos de referência e cores disponíveis | Anthropic ou OpenAI, sem pesquisa na internet |
 | Cotação no mapa | Cidade e estado se faltar a posição, depois posição arredondada e raio da busca | Nominatim para localizar a cidade e Overpass para achar lojas |
-| Cotação de preços | Cidade, estado, materiais que não ficam por conta do cliente, consumos, unidades, cores, tamanhos comuns e nomes e sites de até 15 lojas | Anthropic ou OpenAI, com pesquisa na internet |
+| Cotação de preços | Cidade, estado, áreas, demãos, prazo, jornada, tamanho da equipe, materiais que não ficam por conta do cliente, consumos, unidades, cores, tamanhos comuns e nomes e sites de até 15 lojas | Anthropic ou OpenAI, com pesquisa na internet |
 | Sugestão na edição avançada | Cidade, estado, descrição, áreas sem os nomes dos ambientes, serviços, catálogo, materiais, funções, descrições de alguns extras e nomes e sites de até 15 lojas | Anthropic ou OpenAI, com pesquisa na internet |
 | **Enviar pelo WhatsApp** | O PDF que você compartilhar, ou o telefone do cliente e a mensagem no link | WhatsApp ou o app que você escolher |
 | Lista de compras | A lista, sem preços | WhatsApp ou o app que você escolher |

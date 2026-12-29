@@ -1,3 +1,5 @@
+import { Cobranca } from '../Cobranca';
+import { comDiarias, diariasDaEquipe } from '../../ajudantes';
 // O resultado da conversa, na ordem do que o pintor quer saber: preço, dias e equipe; avisos;
 // quanto cobrar; equipe; cômodos; composição; e a proposta.
 import { useState } from 'react';
@@ -30,6 +32,7 @@ import {
   textoDoTotal,
 } from '../comum';
 import { Icone } from '../icones';
+import { ValorAnimado } from '../ValorAnimado';
 import { ListaCompras } from '../orcamento/ListaCompras';
 import { Pdf, type EstadoPdf } from '../orcamento/Resumo';
 import {
@@ -126,35 +129,43 @@ export function ResultadoDaConversa({
       <h3 id="titulo-proposta" tabIndex={-1}>
         Proposta
       </h3>
-      <SeusDados o={o} mudar={mudar} />
-      <div className="grade">
-        <CampoTexto
-          rotulo="Nome do cliente"
-          valor={o.cliente.nome}
-          aoMudar={(nome) => mudar((a) => ({ ...a, cliente: { ...a.cliente, nome } }))}
-        />
-        <CampoTexto
-          rotulo="Contato do cliente"
-          valor={o.cliente.contato}
-          aoMudar={(contato) => mudar((a) => ({ ...a, cliente: { ...a.cliente, contato } }))}
-        />
-      </div>
       <Pdf o={o} r={r} pdf={pdf} avisosVisiveis={alertas.map((a) => a.texto)} />
+      <details className="dados-opcionais">
+        <summary>Dados do cliente ou da empresa (opcional)</summary>
+        <SeusDados o={o} mudar={mudar} />
+        <div className="grade">
+          <CampoTexto
+            rotulo="Nome do cliente"
+            valor={o.cliente.nome}
+            aoMudar={(nome) => mudar((a) => ({ ...a, cliente: { ...a.cliente, nome } }))}
+          />
+          <CampoTexto
+            rotulo="Contato do cliente"
+            valor={o.cliente.contato}
+            aoMudar={(contato) => mudar((a) => ({ ...a, cliente: { ...a.cliente, contato } }))}
+          />
+        </div>
+      </details>
       <div id="lista-de-compras">
         <ListaCompras o={o} r={r} />
       </div>
 
       <div className="acoes">
-        <button type="button" className="solido" onClick={aoSalvar}>
-          Salvar orçamento
-        </button>
         <a className="botao" href={`#${enderecoDeEdicao(o.id)}`}>
           Abrir na edição avançada
         </a>
       </div>
-      <p role="status" className="nota">
-        {aviso}
-      </p>
+      <details className="dados-opcionais">
+        <summary>Versão para exportar</summary>
+        <p className="nota">
+          A conversa é guardada automaticamente. Use esta opção para incluir a versão atual do
+          orçamento na cópia de segurança das Configurações.
+        </p>
+        <div className="acoes">
+          <button type="button" onClick={aoSalvar}>Guardar versão para exportar</button>
+        </div>
+        <p role="status" className="nota">{aviso}</p>
+      </details>
     </section>
   );
 }
@@ -165,6 +176,7 @@ function Preco({ o, r, cor }: { o: Orcamento; r: Resultado; cor: string | undefi
     [o.guia?.paredes, ...(o.guia?.comodos ?? []).map((c) => c.diagnostico)]
       .concat((o.guia?.externas ?? []).map((a) => a.diagnostico))
       .some((d) => d?.condicoes.some((c) => c.condicao === 'nao-sei'));
+  const temValor = r.total !== null || r.parcial > 0;
 
   return (
     <div className="cartao preco-alto">
@@ -179,7 +191,17 @@ function Preco({ o, r, cor }: { o: Orcamento; r: Resultado; cor: string | undefi
         </span>
       </div>
       <p className="nota">{r.total === null ? 'Total parcial' : 'Total'}</p>
-      <p className="valor">{textoDoTotal(r)}</p>
+      {temValor ? (
+        <p className="valor">
+          <ValorAnimado centavos={r.parcial} inline />
+          <span className="so-leitor">{textoDoTotal(r)}</span>
+        </p>
+      ) : (
+        <p className="valor-pendente">
+          Ainda faltam valores para calcular o total
+        </p>
+      )}
+      <Cobranca o={o} r={r} />
       {preliminar ? (
         <p className="nota">Orçamento preliminar, sujeito à confirmação das medidas no local.</p>
       ) : null}
@@ -293,13 +315,16 @@ function Alertas({
 
   return (
     <>
-      <h3>Antes da proposta</h3>
+      <h3 id="titulo-avisos" tabIndex={-1}>Antes da proposta</h3>
       <ul className="alertas">
         {alertas.map((alerta) => {
           const { acao } = alerta;
           return (
             <li key={alerta.id} className={alerta.nivel === 'indispensavel' ? 'alerta' : 'aviso'}>
-              <span>{alerta.texto}</span>
+              <span>
+                {alerta.nivel === 'sugestao' ? <strong className="tipo-aviso">Sugestão</strong> : null}
+                {alerta.texto}
+              </span>
               <span className="acoes">
                 {acao && alerta.id !== 'precos' ? (
                   <button
@@ -348,7 +373,7 @@ function Alertas({
         })}
         {extras.length > 0 ? (
           <li className="alerta">
-            <span>Falta o preço de um extra.</span>
+            <span>{extras.length === 1 ? 'Falta o preço de um extra.' : `Faltam os preços de ${extras.length} extras.`}</span>
             <div className="faltas">
               {extras.map((x) => (
                 <PrecoQueFalta
@@ -421,7 +446,7 @@ function PrecoQueFalta({
 }) {
   const [reais, setReais] = useState<number | null>(null);
   return (
-    <fieldset id={`falta-${id}`}>
+    <fieldset className="preco-pendente" id={`falta-${id}`}>
       <legend>{nome}</legend>
       <Formulario
         pode={reais !== null && reais > 0}
@@ -553,7 +578,7 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
   const e = o.equipe;
   if (!e) return null;
   const quantos = quantosAjudantes(e);
-  const ajudante = e.outros.find((p) => p.funcao === 'ajudante');
+  const diarias = diariasDaEquipe(e);
 
   // O mesmo orçamento sem ajudante e com ajudante, nos dias calculados.
   const comparados = [0, Math.max(1, quantos)].map((n) => {
@@ -601,31 +626,22 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
             )
           }
         />
-        {ajudante && quantos > 0 ? (
-          <div id="campo-diaria-ajudante">
+        {diarias.map((valor, i) => (
+          <div key={i} id={i === 0 ? 'campo-diaria-ajudante' : undefined}>
             <CampoNumero
-              rotulo="Diária do ajudante (R$)"
-              valor={ajudante.diaria === null ? null : ajudante.diaria / 100}
+              rotulo={quantos === 1 ? 'Diária do ajudante (R$)' : `Diária do ajudante ${i + 1} (R$)`}
+              valor={valor === null ? null : valor / 100}
               casas={2}
               reais
-              aoMudar={(v) =>
-                mudar((a) =>
-                  a.equipe
-                    ? {
-                        ...a,
-                        equipe: {
-                          ...a.equipe,
-                          outros: a.equipe.outros.map((p) =>
-                            p.id === ajudante.id ? { ...p, diaria: emCentavos(v) } : p,
-                          ),
-                        },
-                      }
-                    : a,
-                )
-              }
+              aoMudar={(v) => mudar((a) => {
+                if (!a.equipe) return a;
+                const valores = diariasDaEquipe(a.equipe);
+                valores[i] = emCentavos(v);
+                return { ...a, equipe: comDiarias(a.equipe, valores) };
+              })}
             />
           </div>
-        ) : null}
+        ))}
       </div>
     </fieldset>
   );
@@ -725,12 +741,8 @@ function Composicao({ o, r }: { o: Orcamento; r: Resultado }) {
   );
 }
 
-/** Sem o nome, o PDF sai sem remetente: pede aqui e guarda para os próximos. */
+/** Dados opcionais do prestador no PDF; se preencher, guarda para os próximos. */
 function SeusDados({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
-  // Visto ao abrir: o campo não pode sumir na primeira letra digitada.
-  const [faltava] = useState(() => o.prestador.nome.trim() === '');
-  if (!faltava) return null;
-
   const guardar = (campo: 'nome' | 'contato') => (valor: string) => {
     mudar((a) => ({ ...a, prestador: { ...a.prestador, [campo]: valor } }));
     try {
@@ -742,23 +754,20 @@ function SeusDados({ o, mudar }: { o: Orcamento; mudar: Mudar }) {
   };
 
   return (
-    <>
-      <p className="nota">Sem o seu nome, o PDF sai sem remetente.</p>
-      <div className="grade">
-        <CampoTexto
-          rotulo="Seu nome ou empresa"
-          valor={o.prestador.nome}
-          aoMudar={guardar('nome')}
-          autoComplete="organization"
-        />
-        <CampoTexto
-          rotulo="Seu telefone"
-          valor={o.prestador.contato}
-          aoMudar={guardar('contato')}
-          type="tel"
-          autoComplete="tel"
-        />
-      </div>
-    </>
+    <div className="grade">
+      <CampoTexto
+        rotulo="Seu nome ou empresa"
+        valor={o.prestador.nome}
+        aoMudar={guardar('nome')}
+        autoComplete="organization"
+      />
+      <CampoTexto
+        rotulo="Seu telefone"
+        valor={o.prestador.contato}
+        aoMudar={guardar('contato')}
+        type="tel"
+        autoComplete="tel"
+      />
+    </div>
   );
 }

@@ -1,10 +1,11 @@
+import { diariasDoPerfil } from '../ajudantes';
 // Configurações, "Quanto custa o seu dia": três perguntas à vista e o resto recolhido.
 import { useState } from 'react';
 import { diariaDoPerfil } from '../equipe';
 import type { Centavos, PerfilProfissional } from '../tipos';
 import { CampoNumero } from './campos';
 import { dinheiro, numero } from './comum';
-import { PERFIL_INICIAL } from './perfil';
+import { faltasDoPerfil, PERFIL_INICIAL } from './perfil';
 
 const emReais = (centavos: Centavos | null): number | null =>
   centavos === null ? null : centavos / 100;
@@ -65,12 +66,21 @@ export function PerfilDoDia({
   const diaria = diariaDoPerfil(p);
 
   return (
-    <section className="bloco" aria-labelledby="titulo-perfil">
+    <section className="cartao bloco-cartao" aria-labelledby="titulo-perfil">
       <h2 id="titulo-perfil">Quanto custa o seu dia</h2>
       <p className="nota">
         Vale para os próximos orçamentos. Fica só neste aparelho. A cópia de segurança leva os
-        valores usados em cada orçamento salvo. Nada disso vai para a IA.
+        valores usados em cada orçamento salvo. Na cotação, a IA recebe jornada e tamanho da equipe, sem os valores das diárias.
       </p>
+      <div className="campo">
+        <label htmlFor="modalidade">Como você cobra?</label>
+        <select id="modalidade" value={p.modalidade ?? ''}
+          onChange={e => mudar({ modalidade: e.target.value === 'diaria' ? 'diaria' : 'empreita' })}>
+          <option value="" disabled>Escolha a modalidade</option>
+          <option value="empreita">Empreita · preço pelo serviço</option>
+          <option value="diaria">Diária · preço por dia de trabalho</option>
+        </select>
+      </div>
       <div className="grade">
         <CampoNumero
           rotulo="Quanto quer ganhar por dia (R$)"
@@ -79,43 +89,6 @@ export function PerfilDoDia({
           reais
           aoMudar={(v) => mudar({ diaria: emCentavos(v) })}
         />
-        <CampoNumero
-          rotulo="Condução por dia (R$)"
-          valor={p.transporteDia / 100}
-          casas={2}
-          reais
-          zeroVazio
-          aoMudar={(v) => mudar({ transporteDia: emCentavos(v) ?? 0 })}
-        />
-        <CampoNumero
-          rotulo="Comida por dia (R$)"
-          valor={p.alimentacaoDia / 100}
-          casas={2}
-          reais
-          zeroVazio
-          aoMudar={(v) => mudar({ alimentacaoDia: emCentavos(v) ?? 0 })}
-        />
-        <CampoNumero
-          rotulo="Quantos ajudantes"
-          valor={p.ajudantes}
-          casas={0}
-          zeroVazio
-          aoMudar={(v) => mudar({ ajudantes: Math.min(10, Math.round(v ?? 0)) })}
-        />
-        {p.ajudantes > 0 ? (
-          <CampoNumero
-            rotulo="Diária de cada ajudante (R$)"
-            valor={emReais(p.diariaAjudante)}
-            casas={2}
-            reais
-            aoMudar={(v) => mudar({ diariaAjudante: emCentavos(v) })}
-          />
-        ) : null}
-      </div>
-
-      <details>
-        <summary>Mais ajustes</summary>
-        <div className="grade">
           <CampoNumero
             rotulo="Ou quanto quer ganhar por mês (R$)"
             valor={emReais(p.rendaMensal)}
@@ -136,14 +109,70 @@ export function PerfilDoDia({
             maximo={31}
             aoMudar={(diasMes) => mudar({ diasMes })}
           />
-          <CampoComPadrao
-            rotulo="Horas de trabalho por dia"
-            valor={p.jornadaH}
-            padrao={PERFIL_INICIAL.jornadaH}
-            minimo={1}
-            maximo={24}
-            aoMudar={(jornadaH) => mudar({ jornadaH })}
+        <CampoNumero
+          rotulo="Horas de trabalho por dia"
+          valor={p.jornadaH || null}
+          casas={2}
+          descricao="Informe a jornada de trabalho, até 24 horas."
+          aoMudar={(v) => mudar({ jornadaH: v ?? 0 })}
+        />
+        <div className="campo">
+          <label htmlFor="equipe-perfil">Equipe</label>
+          <select id="equipe-perfil" value={p.equipeConfirmada ? String(p.ajudantes) : ''}
+            onChange={e => {
+              const n = Number(e.target.value);
+              const valores = diariasDoPerfil(p).slice(0, n);
+              while (valores.length < n) valores.push(null);
+              mudar({ equipeConfirmada: true, ajudantes: n, diariasAjudantes: valores });
+            }}>
+            <option value="" disabled>Escolha sua equipe</option>
+            <option value="0">Trabalho sozinho</option>
+            {Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1} {i ? 'ajudantes' : 'ajudante'}</option>)}
+          </select>
+        </div>
+        {diariasDoPerfil(p).map((valor, i, valores) => (
+          <CampoNumero
+            key={i}
+            rotulo={p.ajudantes === 1 ? 'Diária de cada ajudante (R$)' : `Diária do ajudante ${i + 1} (R$)`}
+            valor={emReais(valor)}
+            casas={2}
+            reais
+            aoMudar={(v) => {
+              const diariasAjudantes = valores.map((x, j) => i === j ? emCentavos(v) : x);
+              mudar({ diariaAjudante: diariasAjudantes[0] ?? null, diariasAjudantes });
+            }}
           />
+        ))}
+      </div>
+
+      {faltasDoPerfil(p).length ? (
+        <p className="aviso" role="status">Para liberar a conversa, informe {faltasDoPerfil(p).join(', ')}.</p>
+      ) : (
+        <a className="botao principal largo" href="#/">Ir para a conversa</a>
+      )}
+      <h3>Gastos opcionais da equipe</h3>
+      <div className="grade">
+        <CampoNumero
+          rotulo="Condução por dia (R$)"
+          valor={p.transporteDia / 100}
+          casas={2}
+          reais
+          zeroVazio
+          aoMudar={(v) => mudar({ transporteDia: emCentavos(v) ?? 0 })}
+        />
+        <CampoNumero
+          rotulo="Comida por dia (R$)"
+          descricao="Opcional. Some só as refeições que você paga. Se cada um leva a sua, deixe em branco."
+          valor={p.alimentacaoDia / 100}
+          casas={2}
+          reais
+          zeroVazio
+          aoMudar={(v) => mudar({ alimentacaoDia: emCentavos(v) ?? 0 })}
+        />
+      </div>
+      <details>
+        <summary>Mais ajustes</summary>
+        <div className="grade">
           <CampoNumero
             rotulo="Ferramentas por mês (R$)"
             valor={p.despesasMes.ferramentas / 100}

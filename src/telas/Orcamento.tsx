@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { enderecoDeEdicao } from './rotas';
 import {
   apagarRascunho,
@@ -26,6 +26,8 @@ import {
   trocarEndereco,
   useAviso,
 } from './comum';
+import { confirmar } from './Dialogo';
+import { ValorAnimado } from './ValorAnimado';
 import type { OrigemDaPosicao } from './Localizar';
 import { Ambientes } from './orcamento/Ambientes';
 import { ClienteRegiao } from './orcamento/ClienteRegiao';
@@ -97,7 +99,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
   const [vindoDoRascunho, setVindoDoRascunho] = useState(inicial.salvo && inicial.alterado);
   const [achadas, setAchadas] = useState<{ de: Coordenadas | null; lojas: Loja[] } | null>(null);
   const [posicao, setPosicao] = useState<{ de: Coordenadas | null; origem: OrigemDaPosicao } | null>(null);
-  const r = calcular(o);
+  const r = useMemo(() => calcular(o), [o]);
 
   useEffect(() => {
     if (!alterado) return;
@@ -123,22 +125,31 @@ function Editor({ inicial }: { inicial: Inicial }) {
   const lojas = achadas && achadas.de === coords ? achadas.lojas : null;
   const origemDaPosicao = posicao && posicao.de === coords ? posicao.origem : null;
 
-  const gravar = () => {
+  const temValor = r.total !== null || r.parcial > 0;
+
+  const gravar = async () => {
     const guardado = obter(o.id);
     const jaTinhaSido = salvo || (o.atualizadoEm !== o.criadoEm && o.atualizadoEm.includes('T'));
     if (
       !guardado &&
       jaTinhaSido &&
-      !window.confirm('Este orçamento foi excluído em outra aba. Salvar vai criá-lo de novo. Continuar?')
+      !(await confirmar({
+        titulo: 'Criar o orçamento novamente?',
+        texto: 'Este orçamento foi excluído em outra aba. Salvar vai criá-lo de novo.',
+        acao: 'Salvar',
+      }))
     ) {
       return;
     }
     if (
       guardado &&
       guardado.atualizadoEm !== o.atualizadoEm &&
-      !window.confirm(
-        'Este orçamento foi alterado em outra aba depois que você o abriu. Salvar substitui aquela versão. Salvar mesmo assim?',
-      )
+      !(await confirmar({
+        titulo: 'Substituir a versão salva?',
+        texto: 'Este orçamento foi alterado em outra aba depois que você o abriu.',
+        acao: 'Substituir',
+        perigo: true,
+      }))
     ) {
       return;
     }
@@ -168,17 +179,26 @@ function Editor({ inicial }: { inicial: Inicial }) {
     navegar('/orcamentos');
   };
 
-  const descartar = () => {
-    if (!podeInterromperIa()) return;
-    const pergunta = salvo
-      ? 'Descartar as alterações e manter o orçamento salvo?'
-      : 'Descartar este orçamento? Não dá para desfazer.';
-    if (window.confirm(pergunta)) sair(salvo ? 'Alterações descartadas.' : 'Orçamento descartado.');
+  const descartar = async () => {
+    if (!(await podeInterromperIa())) return;
+    const aceitou = await confirmar({
+      titulo: salvo ? 'Descartar as alterações?' : 'Descartar este orçamento?',
+      texto: salvo ? 'O orçamento volta ao último estado salvo.' : 'Não dá para desfazer.',
+      acao: 'Descartar',
+      perigo: true,
+    });
+    if (aceitou) sair(salvo ? 'Alterações descartadas.' : 'Orçamento descartado.');
   };
 
-  const apagar = () => {
-    if (!podeInterromperIa()) return;
-    if (!window.confirm('Excluir este orçamento? Não dá para desfazer.')) return;
+  const apagar = async () => {
+    if (!(await podeInterromperIa())) return;
+    const aceitou = await confirmar({
+      titulo: 'Excluir este orçamento?',
+      texto: 'Não dá para desfazer.',
+      acao: 'Excluir',
+      perigo: true,
+    });
+    if (!aceitou) return;
     excluir(o.id);
     sair('Orçamento excluído.');
   };
@@ -189,7 +209,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
       {vindoDoRascunho ? (
         <div className="faixa fixo">
           <p>Você está vendo alterações não salvas.</p>
-          <button type="button" onClick={descartar}>Descartar alterações</button>
+          <button type="button" onClick={() => void descartar()}>Descartar alterações</button>
         </div>
       ) : null}
       {semRascunho ? (
@@ -214,14 +234,14 @@ function Editor({ inicial }: { inicial: Inicial }) {
       <Resumo o={o} r={r} mudar={mudar} />
 
       <div className="acoes">
-        <button type="button" className="principal" onClick={gravar}>Salvar orçamento</button>
+        <button type="button" className="principal" onClick={() => void gravar()}>Salvar orçamento</button>
         {!salvo || alterado ? (
-          <button type="button" onClick={descartar}>
+          <button type="button" onClick={() => void descartar()}>
             {salvo ? 'Descartar alterações' : 'Descartar orçamento'}
           </button>
         ) : null}
         {salvo ? (
-          <button type="button" className="perigo" onClick={apagar}>Excluir orçamento</button>
+          <button type="button" className="perigo" onClick={() => void apagar()}>Excluir orçamento</button>
         ) : null}
       </div>
       {salvo && ehIosNaoInstalado() ? <p className="aviso">{AVISO_IOS}</p> : null}
@@ -235,7 +255,14 @@ function Editor({ inicial }: { inicial: Inicial }) {
         <p role="status" className="barra-aviso">{aviso}</p>
         <p className="barra-total" aria-live="polite">
           <span>{r.total === null ? 'Total parcial' : 'Total'}</span>
-          <strong>{textoDoTotal(r)}</strong>
+          {temValor ? (
+            <>
+              <ValorAnimado centavos={r.parcial} />
+              <strong className="so-leitor">{textoDoTotal(r)}</strong>
+            </>
+          ) : (
+            <strong>{textoDoTotal(r)}</strong>
+          )}
         </p>
         <button type="button" onClick={() => irAte('sec-resumo')}>
           {r.pendencias.length === 0

@@ -231,6 +231,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
 // --- orçamento e configuração ---------------------------------------------
 
 const equipe = z.object({
+  modalidade: z.enum(['empreita', 'diaria']).optional(),
   voce: centavosOuNulo,
   outros: z.array(
     z.object({
@@ -264,6 +265,7 @@ const mensagem = z.object({
 });
 
 const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
+  tituloChat: texto.max(80).optional(),
   versao: z.union([z.literal(1), z.literal(2)]),
   id: texto.min(1),
   criadoEm: texto,
@@ -357,6 +359,8 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
 });
 
 const perfil: z.ZodType<PerfilProfissional> = z.object({
+  modalidade: z.enum(['empreita', 'diaria']).optional(),
+  equipeConfirmada: z.boolean().optional(),
   diaria: centavosOuNulo,
   rendaMensal: centavosOuNulo,
   diasMes: numero,
@@ -364,6 +368,7 @@ const perfil: z.ZodType<PerfilProfissional> = z.object({
   alimentacaoDia: numero,
   ajudantes: numero,
   diariaAjudante: centavosOuNulo,
+  diariasAjudantes: z.array(centavosOuNulo).max(20).optional(),
   jornadaH: numero,
   despesasMes: z.object({ ferramentas: numero, equipamentos: numero, outras: numero }),
   reservaPct: numero,

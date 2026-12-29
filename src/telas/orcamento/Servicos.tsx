@@ -4,6 +4,8 @@ import { CATALOGO, PRESETS, removerServico } from '../../padroes';
 import type { Orcamento, Resultado, Servico } from '../../tipos';
 import { CampoEscolha, CampoNumero, CampoPreco } from '../campos';
 import { NOME_SUPERFICIE, anunciar, focar, numero, useAviso } from '../comum';
+import { confirmar } from '../Dialogo';
+import { animarSaida } from '../movimento';
 import {
   TODOS,
   aplicarPlano,
@@ -36,25 +38,40 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
   );
   const perguntarOnde = temComodo && precisaEscolherSuperficie(ids);
 
-  const adicionar = (e: FormEvent) => {
+  const adicionar = async (e: FormEvent) => {
     e.preventDefault();
     if (!alvo || ids.length === 0) {
       avisar('Escolha o ambiente e o serviço.');
       return;
     }
     let plano = planejarServicos(o, alvo, ids, superficie);
-    if (plano.oferta && window.confirm(`${plano.oferta}\n\nOK inclui; Cancelar segue sem ela.`)) {
-      plano = planejarServicos(o, alvo, ids, superficie, true);
+    let incluirOferta = false;
+    if (plano.oferta) {
+      incluirOferta = await confirmar({
+        titulo: 'Incluir preparo recomendado?',
+        texto: plano.oferta,
+        acao: 'Incluir também',
+        cancelar: 'Seguir sem ele',
+      });
+      if (incluirOferta) plano = planejarServicos(o, alvo, ids, superficie, true);
     }
     if (plano.confirmar.length > 0) {
-      const pergunta = `Confirme antes de adicionar:\n\n- ${plano.confirmar.join('\n- ')}\n\nAdicionar mesmo assim?`;
-      if (!window.confirm(pergunta)) {
+      const aceitou = await confirmar({
+        titulo: 'Adicionar mesmo assim?',
+        texto: plano.confirmar.join(' '),
+        acao: 'Adicionar',
+      });
+      if (!aceitou) {
         avisar('Nada foi adicionado.');
         return;
       }
     }
+    mudar((atual) => {
+      const planoAtual = planejarServicos(atual, alvo, ids, superficie, incluirOferta);
+      if (planoAtual.itens.length === 0) return atual;
+      return aplicarPlano(atual, planoAtual.itens);
+    });
     if (plano.itens.length > 0) {
-      mudar((atual) => aplicarPlano(atual, plano.itens));
       setEscolha('');
       setAmbiente('');
     }
@@ -68,7 +85,7 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
       {o.ambientes.length === 0 ? (
         <p>Adicione um ambiente antes de escolher os serviços.</p>
       ) : (
-        <form className="cartao" onSubmit={adicionar} aria-label="Adicionar serviço">
+        <form className="cartao" onSubmit={(e) => void adicionar(e)} aria-label="Adicionar serviço">
           <CampoEscolha rotulo="Ambiente" valor={alvo} aoMudar={setAmbiente}>
             {unico === undefined ? (
               <>
@@ -140,10 +157,19 @@ function CartaoServico({
     }));
   const titulo = `${servico.nome}: ${ambiente}, ${NOME_SUPERFICIE[servico.superficie]}`;
 
-  const remover = () => {
+  const remover = async () => {
     const perdas = precosPerdidos(o, removerServico(o, servico.id));
-    const pergunta = `Remover "${titulo}"?\n\nVocê vai perder: ${perdas.join('; ')}.`;
-    if (perdas.length > 0 && !window.confirm(pergunta)) return;
+    if (perdas.length > 0) {
+      const aceitou = await confirmar({
+        titulo: `Remover "${titulo}"?`,
+        texto: `Você vai perder: ${perdas.join('; ')}.`,
+        acao: 'Remover',
+        perigo: true,
+      });
+      if (!aceitou) return;
+    }
+    const el = document.getElementById(`item-${servico.id}`);
+    if (el) await animarSaida(el);
     mudar((atual) => removerServico(atual, servico.id));
     anunciar(`Serviço removido: ${titulo}.`);
     focar('titulo-servicos');
@@ -203,7 +229,7 @@ function CartaoServico({
           <p className="nota">O seu preço por m² já deve incluir encargos e equipamentos de proteção.</p>
         </>
       ) : null}
-      <button type="button" className="discreto" onClick={remover}>
+      <button type="button" className="discreto" onClick={() => void remover()}>
         Remover serviço
       </button>
     </fieldset>

@@ -277,7 +277,7 @@ test('só com o teclado, e cada pergunta nova recebe o foco', async ({ page }, i
     [/Como quer medir/, escolher('No olho')],
     [/qual o tamanho/, escolher('Quarto médio')],
     [/portas e janelas/, enviar],
-    [ESTADO, marcarCom('Pintada e boa')],
+    [ESTADO, marcarCom('Pintura em bom estado')],
     [/como a cor vai mudar/, escolher('Parecida')],
     [/tem móveis/, escolher('Está vazio')],
     [/proteger o piso/, escolher('Sim')],

@@ -1,4 +1,6 @@
+import { limparCacheDeLojas } from '../lojas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { calcular } from '../calculo';
 import { novasRespostas } from '../guia/perguntas';
 import { adicionarServico, aplicarRegiao, novoOrcamento } from '../padroes';
 import { ORIGENS } from '../rede';
@@ -88,8 +90,8 @@ const locais = [
 ];
 const mapa = (elements = locais) => Response.json({ elements });
 
-function resposta(provedor: Provedor, precos: unknown[], urls = [PAGINA], simples = false) {
-  const json = JSON.stringify({ precos, avisos: [] });
+function resposta(provedor: Provedor, precos: unknown[], urls = [PAGINA], simples = false, extras = {}) {
+  const json = JSON.stringify({ precos, avisos: [], ...extras });
   const text = simples ? `Aqui está: ${json}` : json;
   if (provedor === 'anthropic') {
     const busca = [
@@ -127,8 +129,16 @@ const consulta = (i: number) => new URLSearchParams(String(fetchFalso.mock.calls
 const mensagem = JSON.stringify({
   cidade: regiao.cidade,
   uf: 'SP',
+  planejamento: {
+    prazo: Object.fromEntries(Object.entries(calcular(o).prazo!).map(([campo, valor]) => [
+      campo, Number(valor.toFixed(2)),
+    ])),
+    jornadaH: 8,
+    areas: [['pintura-parede-interna', 'area', 2, 100]],
+  },
+  embalagensTintaL: [18, 3.6, 0.9],
   materiais: [
-    { id: tinta.id, nome: tinta.nome, consumo: 22.85, unidade: 'L', cores: [], tamanhosComuns: [18, 3.6, 0.9] },
+    { id: tinta.id, nome: tinta.nome, consumo: 22.85, unidade: 'L' },
   ],
   lojas: [
     { id: '1', nome: 'Tintas', site: SITE },
@@ -154,9 +164,10 @@ const esperado = {
   openai: {
     model: 'gpt-6.2-sol',
     max_output_tokens: 64000,
-    reasoning: { effort: 'high' },
+    reasoning: { effort: 'medium' },
     stream: true,
     store: false,
+    tool_choice: 'required',
     max_tool_calls: 12,
     instructions: INSTRUCOES_COTACAO,
     input: mensagem,
@@ -167,6 +178,7 @@ const esperado = {
 };
 
 beforeEach(() => {
+  limparCacheDeLojas();
   fetchFalso.mockReset();
   vi.stubGlobal('fetch', fetchFalso);
 });
@@ -177,10 +189,10 @@ afterEach(() => {
 
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 
-it('o esquema pede apenas preços e avisos, sem limites incompatíveis com os provedores', () => {
+it('o esquema pede preços, avisos e estimativas, sem limites incompatíveis com os provedores', () => {
   expect(ESQUEMA_COTACAO).toMatchObject({
     additionalProperties: false,
-    required: ['precos', 'avisos'],
+    required: ['precos', 'avisos', 'estimativa', 'contatos'],
     properties: {
       precos: {
         items: {
@@ -197,6 +209,7 @@ it('o esquema pede apenas preços e avisos, sem limites incompatíveis com os pr
 
 describe.each(PROVEDORES)('cotação com %s', (provedor) => {
   const cotar = (precos: unknown[], base = o, urls = [PAGINA]) => {
+    limparCacheDeLojas();
     fetchFalso.mockResolvedValueOnce(mapa()).mockResolvedValueOnce(resposta(provedor, precos, urls));
     return cotarMateriais({ ...pedido(provedor), o: base });
   };
@@ -231,6 +244,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     expect(r.materiais[0]?.opcoes[0]).toEqual({
       produto: 'Tinta acrílica 18 L',
       insumoId: tinta.id, nome: tinta.nome, tamanho: 18, loja: 'Tintas', distanciaM: 334,
+      contato: { site: SITE, telefone: null },
       url: PAGINA, data: HOJE, marcado: true, motivoDesmarcado: null,
       preco: {
         centavos: referencia * 18,
@@ -333,8 +347,9 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     const cores = ['Areia', 'Azul'];
     const r = await cotar([item()], comCores(cores, 'paredes'));
     expect(dados(1).materiais).toMatchObject([{
-      id: tinta.id, nome: 'Tinta acrílica premium fosca', consumo: 3.199, cores,
+      id: tinta.id, nome: 'Tinta acrílica premium fosca', consumo: 3.2, cores,
     }]);
+    expect(dados(1).planejamento.areas).toEqual([['pintura-parede-interna', 'paredes', 2, 14]]);
     expect(r.materiais).toHaveLength(1);
     expect(r.materiais[0]?.opcoes).toHaveLength(1);
   });
@@ -510,7 +525,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
       insumos: base.insumos.map((i) => i.id === tinta.id ? { ...i, fornecedor: 'cliente' } : i),
     };
     const r = await cotar([item()], doCliente);
-    expect(dados(1).materiais).toMatchObject([{ id: 'sinapi:6085', tamanhosComuns: [] }]);
+    expect(dados(1).materiais).toMatchObject([{ id: 'sinapi:6085' }]);
     expect(r.materiais).toMatchObject([{ insumoId: 'sinapi:6085', opcoes: [] }]);
   });
 
@@ -570,7 +585,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     const simples = corpo(2);
     expect(simples).toMatchObject(provedor === 'anthropic'
       ? { model: 'sem-esquema', output_config: { effort: 'high' } }
-      : { model: 'sem-esquema', reasoning: { effort: 'high' } });
+      : { model: 'sem-esquema', reasoning: { effort: 'medium' } });
     expect(simples).not.toHaveProperty('output_config.format');
     expect(simples).not.toHaveProperty('text');
     expect(simples.system ?? simples.instructions).toContain(JSON.stringify(ESQUEMA_COTACAO));
@@ -633,4 +648,39 @@ it('aplicarPrecos usa a seleção final, substitui ou cria a embalagem e preserv
   ]);
   expect(tinta.embalagens).toHaveLength(1);
   expect(tinta.embalagens[0]?.preco.origem?.tipo).toBe('referencia');
+});
+
+it('usa apenas contatos de páginas consultadas e separa a revisão de consumo da compra', async () => {
+  const contatos = [
+    { loja: 'Tintas', lojaId: '1', telefone: '1933334444', whatsapp: '19999998888', fonteUrl: PAGINA },
+    { loja: 'Sem fonte', lojaId: null, telefone: '1911112222', whatsapp: null, fonteUrl: OUTRA },
+  ];
+  const estimativa = { dias: 4, justificativa: 'Secagem', materiais: [{ insumoId: tinta.id, quantidade: 24 }] };
+  fetchFalso.mockResolvedValueOnce(mapa()).mockResolvedValueOnce(
+    resposta('openai', [item()], [PAGINA], false, { contatos, estimativa }),
+  );
+  const r = await cotarMateriais(pedido('openai'));
+  expect(r.materiais[0]?.opcoes[0]?.contato).toMatchObject({ telefone: '1933334444', whatsapp: '19999998888' });
+  expect(r.lojasWeb).toEqual([]);
+  expect(r.estimativa).toEqual(estimativa);
+  expect(r.materiais[0]?.consumo).toBe(22.85);
+});
+
+it('segue para a pesquisa por cidade após 4 segundos sem resposta do mapa', async () => {
+  vi.useFakeTimers();
+  try {
+    const demorar: typeof fetch = (_, init) => new Promise((_, rejeitar) => {
+      init?.signal?.addEventListener('abort', () => rejeitar(new Error('tempo')));
+    });
+    fetchFalso.mockImplementationOnce(demorar).mockImplementationOnce(demorar)
+      .mockResolvedValueOnce(resposta('openai', [item()]));
+    const busca = cotarMateriais(pedido('openai'));
+    await vi.advanceTimersByTimeAsync(4000);
+    const resultado = await busca;
+    expect(resultado.lojasNoMapa).toBe(0);
+    expect(resultado.materiais[0]?.opcoes).toHaveLength(1);
+    expect(corpo(2).model).toBe('gpt-6.2-sol');
+  } finally {
+    vi.useRealTimers();
+  }
 });
