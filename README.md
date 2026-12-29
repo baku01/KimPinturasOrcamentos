@@ -203,7 +203,7 @@ A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir 
 | **Rascunho não guardado** | O aparelho está sem espaço ou bloqueou o armazenamento. Salve ou gere o PDF antes de sair. |
 | Não foi possível carregar o gerador de PDF | Recarregue o aplicativo e tente de novo. |
 | O WhatsApp abre sem número | Deixe em **Contato do cliente** um só telefone, com DDD. |
-| O app recarregou sozinho | Entrou uma versão nova e a aba manteve a tela, o rascunho e a conversa que estava aberta, mesmo se vazia. A recarga espera um momento seguro se você tocou ou digitou na tela, mesmo enquanto a atualização entrava. A mesma tela pode recarregar ao voltar depois de pelo menos 30 minutos com o app oculto, se não houver pedido à IA, rascunho sem gravar, texto não enviado, chave digitada e não guardada ou cotação pronta ainda sem aplicar nem descartar. |
+| O app recarregou sozinho | Uma versão nova entrou automaticamente em um momento seguro. |
 | **Há uma versão nova** ainda aparece | Quem ainda usa a versão publicada antes desta vê esse aviso uma última vez. Toque em **Atualizar agora**. |
 
 ## Desenvolvimento
