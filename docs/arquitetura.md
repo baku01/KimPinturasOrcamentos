@@ -329,12 +329,16 @@ Blocos do orçamento:
 Rascunho em `localStorage` (`decisoes.md`, 14), para recarregar sem perder. Carregamento, cancelamento e
 erros visíveis (`aria-live`); controles HTML nativos; a partir de 360 px, itens empilhados.
 
-**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app procura
-atualizações ao abrir e ao voltar do segundo plano. Ao voltar ao app e a cada troca de tela
-aceita, se houver um service worker em `registration.waiting` e nenhuma ação de atualização
-armada, o app volta a armar a ativação. `atualizarSePuder` só prossegue se a tela estiver
-intocada e não houver pedido à IA em andamento, rascunho sem gravar, texto não enviado no campo
-da conversa, chave digitada e não guardada ou cotação pronta ainda sem aplicar nem descartar.
+**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app tenta
+atualizar ao abrir, ao trocar de tela e ao voltar do segundo plano. `atualizarSePuder` adia a
+atualização se já houve interação com a tela, se o foco está em um campo de digitação que não
+seja o campo da conversa ou se há pedido à IA em andamento, rascunho sem gravar, texto não
+enviado na conversa, chave digitada e não guardada ou cotação pronta ainda sem aplicar nem descartar.
+Essas proteções funcionam sem novas perguntas nem novos gatilhos de `beforeunload`.
+
+Ao voltar do segundo plano, o app chama `registration.update()` para procurar uma versão nova.
+A cada volta e troca de tela, se houver um service worker em `registration.waiting` e nenhuma
+ação de atualização armada, o app prepara uma nova tentativa de `ATIVAR`.
 
 `pointerdown`, `click`, `keydown` e `input` marcam a tela como tocada. O toque no menu que abriu
 a tela não conta. Em `controllerchange`, a mesma função decide se pode recarregar, tanto na aba
@@ -342,14 +346,8 @@ que pediu `ATIVAR` quanto nas outras. Interações entre `ATIVAR` e `controllerc
 a recarga até o próximo momento seguro. Há no máximo uma recarga por página. A primeira
 instalação nunca recarrega.
 
-Ao voltar a `visible` por `visibilitychange` após pelo menos 30 minutos oculta, a tela só deixa
-de contar como tocada se ela própria tiver se declarado segura, se nenhuma das pendências acima
-existir e se o foco estiver fora de campos de digitação, com exceção do campo da conversa.
-Só a conversa se declara segura, quando não há pergunta aberta para responder, incluindo
-perguntas por botões, edição via **Mudar** e a cidade da cotação. A declaração é retirada quando
-a tela é desmontada. Edição avançada, configurações e lista de orçamentos, quando tocadas,
-esperam a troca de tela. Com menos de 30 minutos, a marca de toque permanece. Essas proteções
-da atualização funcionam sem novos avisos nem novos gatilhos de `beforeunload`.
+Voltar do segundo plano conserva a marca de toque. Se você ficar dias na mesma tela em que já
+interagiu, a versão nova só pode entrar quando você trocar de tela ou reabrir o app.
 
 **Cache entre versões.** Ao ativar, `sw.js` grava a data e a hora da ativação no próprio cache.
 Mantém o cache atual e o outro cache do app com a marca de ativação mais recente. Se nenhum

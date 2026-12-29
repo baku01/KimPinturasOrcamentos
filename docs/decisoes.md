@@ -98,8 +98,8 @@ O resto daqueles documentos continua valendo.
     todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
 
 24. **Atualização automática (29/12/2026, a pedido do usuário).** A versão entra sem perguntar.
-    A recarga segue a mesma regra em todas as abas. Para limpar a marca de toque ao voltar ao
-    app, a tela precisa se declarar segura. O cache prioriza a última versão que esteve ativa.
+    A recarga segue a mesma regra em todas as abas. Se houve interação com a tela, a atualização
+    espera a troca de tela ou a reabertura do app. O cache prioriza a última versão que esteve ativa.
     As regras e os limites estão na seção 5 de `arquitetura.md`.
 
 ## Tipos (`src/tipos.ts`)
