@@ -158,6 +158,8 @@ export const TINTA_CLIENTE = 'tinta-cliente';
 export const TINTA_PROFISSIONAL = 'tinta-profissional';
 export const LADO_MEDIDO = 'lado-medido:';
 export const ESTADO_PERDIDO = 'estado-perdido:';
+export const PULADA = 'pulada:';
+export const PESQUISA_FEITA = 'entrevista:pesquisa-feita';
 // Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
 export const MEDIDA_DITA = 'medida-dita:';
 
@@ -993,6 +995,9 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     respondidas: r.respondidas.filter(
       (id) =>
         id.startsWith(GERADO) ||
+        id === PESQUISA_FEITA ||
+        id === PULADA + 'regiao' ||
+        (id.startsWith(PULADA) && validas.has(id.slice(PULADA.length))) ||
         (id.startsWith(ESTADO_PERDIDO) && r.comodos.length > 0) ||
         (id.startsWith(TETO_GERAL) && r.comodos.some((c) => c.teto && id === TETO_GERAL + c.id)) ||
         (id.startsWith(MEDIDA_DITA) &&
@@ -1035,6 +1040,7 @@ export function responder(
       ...gravado.respondidas.filter(
         (x) =>
           x !== id &&
+          x !== PULADA + id &&
           !((estadoInterno || id.startsWith('teto')) && x === ESTADO_PERDIDO + superficie) &&
           !(p.id.startsWith('teto:') && x === TETO_GERAL + p.alvo) &&
           !(novaUmidade && x === 'conserto-umidade') &&

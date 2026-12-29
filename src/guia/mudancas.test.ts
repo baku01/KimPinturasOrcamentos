@@ -2,14 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { calcular } from '../calculo';
+import { listaDeCompras } from '../compras';
 import { INSTRUCOES_CONVERSA } from '../ia/conversa';
 import { aplicarRegiao, novoOrcamento } from '../padroes';
 import { gerarPdf, gerarPdfLista, montarDocumento } from '../pdf';
 import type { Orcamento, PerfilProfissional, Servico } from '../tipos';
 import { pinturaDoComodo } from './diagnostico';
+import { filaDaEntrevista, marcarPesquisa, pesquisaFeita, pular } from './entrevista';
 import { montar } from './montar';
 import { aplicarMudancas, lerMudancas, mudanca, obraParaIA, type Mudanca } from './mudancas';
-import { novasRespostas, perguntas, proxima, responder } from './perguntas';
+import { PULADA, novasRespostas, perguntas, proxima, responder, respostaEmTexto } from './perguntas';
 import type { Condicao, RespostasGuia, TipoComodo } from './tipos';
 
 const perfil: PerfilProfissional = {
@@ -170,6 +172,195 @@ const guiado = (respostas: [string, unknown][]): Orcamento => {
   );
   return montar(vazio(), r, perfil);
 };
+
+describe('entrevista', () => {
+  const novo = () => novoOrcamento('2000-01-01');
+  const semPerfil = { ...perfil, diaria: null, transporteDia: 0, alimentacaoDia: 0 };
+  const cidade: Mudanca = { tipo: 'cidade', cidade: 'Cidade Fictícia', uf: 'SP' };
+  const profissional: Mudanca = { ...cliente, quem: 'profissional' };
+  const fila = (o: Orcamento) => filaDaEntrevista(o, null).map((p) => p.id);
+
+  const percorrer = (passos: [string, Mudanca][]) => {
+    let o = novo();
+    for (const [id, m] of passos) {
+      expect(fila(o)[0]).toBe(id);
+      const volta = aplicarMudancas(o, [m], semPerfil);
+      expect(volta.recusadas).toEqual([]);
+      o = volta.orcamento;
+      expect(fila(o)).not.toContain(id);
+    }
+    expect(fila(o)).toEqual([]);
+  };
+  const equipeEMaterial: [string, Mudanca][] = [
+    ['perfil-diaria', equipe({ diariaReais: 200 })],
+    ['perfil-ajudante', equipe({ ajudantes: 0 })],
+    ['perfil-gastos', equipe({ transporteReais: 10, alimentacaoReais: 20 })],
+    ['materiais', profissional],
+    ['regiao', cidade],
+  ];
+
+  it('percorre um apartamento, com paredes e teto, só com mudanças', () => {
+    percorrer([
+      ['imovel', { tipo: 'imovel', imovel: 'apartamento' }],
+      ['elementos', ambos],
+      ['comodos', comodo('cozinha')],
+      ['tamanho:cozinha-1', comodo('cozinha', { acao: 'mudar', comprimentoM: 4, larguraM: 3 })],
+      ['vaos:cozinha-1', comodo('cozinha', { acao: 'mudar', portas: 1, janelas: 2 })],
+      ['azulejo:cozinha-1', comodo('cozinha', { acao: 'mudar', azulejoAteM: 1.5 })],
+      ['estado', estado(['descascando'])],
+      ['parte', estado([], { parte: '25' })],
+      ['teto', estado(['mofo'], { onde: 'teto' })],
+      ['parte-teto', estado([], { onde: 'teto', parte: 'pontos' })],
+      ['cor', cor({ transicao: 'escura-clara' })],
+      ['moveis', { tipo: 'moveis', moveis: 'poucos', horas: null }],
+      ['proteger', { tipo: 'piso', areaM2: null, proteger: true }],
+      ['execucao', { tipo: 'execucao', execucao: 'normal' }],
+      ...equipeEMaterial,
+    ]);
+  });
+
+  it('percorre uma casa com fachada, portas e piso, só com mudanças', () => {
+    percorrer([
+      ['imovel', { tipo: 'imovel', imovel: 'casa' }],
+      ['elementos', { ...ambos, incluir: ['fachada', 'portas', 'pisos'] }],
+      ['area:fachada', { ...muro, acao: 'mudar', area: 'fachada' }],
+      ['peca:portas', portas],
+      ['piso', { tipo: 'piso', areaM2: 20, proteger: null }],
+      ['estado:fachada', estado(['conservada'], { onde: 'fora', area: 'fachada' })],
+      ['cor:fachada', cor({ area: 'fachada', transicao: 'parecida' })],
+      ['execucao', { tipo: 'execucao', execucao: 'dificil' }],
+      ['andaime', { tipo: 'andaime', precisa: true, alturaM: 4, meses: 1 }],
+      ...equipeEMaterial,
+    ]);
+  });
+
+  it('não pergunta o perfil guardado, as opcionais nem o conserto da umidade', () => {
+    const o = casa(estado(['umidade', 'buracos']), cor({ transicao: 'viva' }));
+    const ids = filaDaEntrevista(o, perfil).map((p) => p.id);
+    expect(ids).toEqual([
+      'imovel', 'vaos:quarto-1', 'vaos:sala-1', 'parte', 'moveis', 'proteger', 'execucao', 'materiais',
+    ]);
+  });
+
+  it('a cidade sai se o cliente compra tudo e volta se o profissional compra tinta', () => {
+    const o = aplicar([portas], novo()).orcamento;
+    expect(fila(o).slice(-2)).toEqual(['materiais', 'regiao']);
+    const dele = aplicar([cliente], o).orcamento;
+    expect(fila(dele)).not.toContain('regiao');
+    const tinta = aplicar([{ ...cliente, quem: 'profissional', itens: 'tinta' }], dele).orcamento;
+    expect(fila(tinta)).toContain('regiao');
+    expect(fila(aplicar([cidade], tinta).orcamento)).not.toContain('regiao');
+  });
+
+  it('pular tudo ainda exige o que pintar e os cômodos se não há nenhum', () => {
+    let o = novo();
+    const guia = pular(novasRespostas(), fila(o));
+    o = montar(o, guia, semPerfil);
+    expect(fila(o)).toEqual(['elementos']);
+    const dentro = aplicarMudancas(o, [ambos], semPerfil).orcamento;
+    const g = pular(dentro.guia ?? novasRespostas(), fila(dentro));
+    expect(fila(montar(dentro, g, semPerfil))).toEqual(['comodos']);
+  });
+
+  it('fechar usa o tamanho médio e os padrões sem inventar diária ou cidade', () => {
+    const elementos = responder(novasRespostas(), 'elementos', ambos.incluir);
+    const guia = responder(elementos, 'comodos', { sala: 1 });
+    const base = { ...novo(), guia };
+    const g = pular(guia, fila(base));
+    const fechado = montar(base, g, semPerfil);
+    expect(fila(fechado)).toEqual([]);
+    expect(fechado.regiao).toBeNull();
+    expect(fechado.equipe?.voce).toBeNull();
+    expect(calcular(fechado).total).toBeNull();
+    expect(g).toMatchObject({
+      materiais: 'profissional', execucao: 'normal', moveis: 'vazio', protegerPiso: false,
+    });
+    expect(g.comodos[0]?.tamanho).toEqual({ modo: 'olho', referencia: 'sala-m' });
+    expect(fechado.ambientes[0]?.incerteza).toBeDefined();
+    const tamanho = filaDaEntrevista(base, null).find((p) => p.tipo === 'tamanho');
+    expect(tamanho && respostaEmTexto(g, tamanho)).toContain('Sala média');
+    expect(g.respondidas).not.toContain('tamanho:sala-1');
+    expect(guia.comodos[0]?.tamanho).toBeNull();
+  });
+
+  it('pular sobrevive a outra resposta e deixa o botão aberto até responder', () => {
+    const r = pular(novasRespostas(), ['imovel']);
+    const g = responder(r, 'elementos', ['portas']);
+    expect(fila({ ...novo(), guia: g })).not.toContain('imovel');
+    expect(proxima(g, { perfil, temRegiao: false })?.id).toBe('imovel');
+    const resposta = responder(g, 'imovel', 'casa');
+    expect(resposta.respondidas).not.toContain(PULADA + 'imovel');
+    expect(resposta.respondidas).toContain('imovel');
+  });
+
+  it('responder diária e cidade pela conversa retira as marcas das puladas', () => {
+    const guia = pular(novasRespostas(), ['perfil-diaria', 'regiao']);
+    const o = montar(novo(), guia, semPerfil);
+    const volta = aplicarMudancas(o, [cidade, equipe({ diariaReais: 200 })], semPerfil).orcamento;
+    expect(volta.guia?.respondidas.some((id) => id.startsWith(PULADA))).toBe(false);
+    expect(fila(volta)).not.toContain('perfil-diaria');
+    expect(fila(volta)).not.toContain('regiao');
+  });
+
+  it('a pergunta pulada acompanha a renumeração e sai com o cômodo', () => {
+    const o = aplicar([comodo('quarto', { quantidade: 2 })]).orcamento;
+    const g = pular(o.guia ?? novasRespostas(), ['vaos:quarto-2']);
+    const tirar = comodo('quarto', { acao: 'tirar', nome: 'Quarto 1' });
+    const um = aplicar([tirar], montar(o, g, perfil)).orcamento;
+    expect(um.guia?.respondidas).toContain(PULADA + 'vaos:quarto-1');
+    const fora = aplicar([tirar], um).orcamento;
+    expect(fora.guia?.respondidas).not.toContain(PULADA + 'vaos:quarto-1');
+    expect(fila(aplicar([comodo('quarto')], fora).orcamento)).toContain('vaos:quarto-1');
+  });
+
+  it('confirmar a transição de cor que já valia no cômodo responde à pergunta', () => {
+    const o = casa(estado(['conservada'], { comodo: 'sala' }));
+    expect(fila(o)).toContain('cor:sala-1');
+    const igual = cor({ comodo: 'sala', transicao: 'parecida' });
+    expect(fila(aplicar([igual], o).orcamento)).not.toContain('cor:sala-1');
+    const sala = aplicar([medido('sala', 3, 4), estado(['conservada'])]).orcamento;
+    expect(fila(sala)).toContain('cor');
+    expect(fila(aplicar([igual], sala).orcamento).some((id) => id.startsWith('cor'))).toBe(false);
+  });
+
+  it('a marca de pesquisa é única e fica só neste orçamento após remontar', () => {
+    const o = aplicar([medido('sala', 4, 3)], novo()).orcamento;
+    const marcado = marcarPesquisa(o);
+    expect(pesquisaFeita(o)).toBe(false);
+    expect(pesquisaFeita(marcado)).toBe(true);
+    expect(marcarPesquisa(marcado)).toBe(marcado);
+    const alterado = aplicar([medido('quarto', 3, 3), cidade], marcado).orcamento;
+    expect(pesquisaFeita(alterado)).toBe(true);
+    expect(pesquisaFeita(novo())).toBe(false);
+  });
+
+  it('só abre a entrevista sem guia se ainda não há serviços', () => {
+    expect(fila(novo())[0]).toBe('imovel');
+    expect(fila({ ...casa(), guia: undefined })).toEqual([]);
+  });
+
+  it('marcar a pesquisa nunca cria um guia', () => {
+    const avancado = { ...casa(), guia: undefined };
+    expect(marcarPesquisa(avancado)).toBe(avancado);
+    const vazio = novo();
+    expect(marcarPesquisa(vazio)).toBe(vazio);
+  });
+
+  it('a marca preserva a conta e a lista de compras com ou sem guia', () => {
+    const duasCores = casa(
+      cor({ comodo: 'sala', corNova: 'azul' }),
+      cor({ comodo: 'quarto', corNova: 'areia' }),
+    );
+    for (const o of [duasCores, { ...duasCores, guia: undefined }]) {
+      const antes = calcular(o);
+      const lista = listaDeCompras(o, antes);
+      const marcado = marcarPesquisa(o);
+      const depois = calcular(marcado);
+      expect(depois).toEqual(antes);
+      expect(listaDeCompras(marcado, depois)).toEqual(lista);
+    }
+  });
+});
 
 // --- Frases -------------------------------------------------------------------------------
 

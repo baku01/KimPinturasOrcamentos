@@ -8,6 +8,7 @@ import {
   AZULEJO_ATE_O_TETO,
   PECAS_PADRAO,
   PE_DIREITO_M,
+  POR_PORTE,
   REFERENCIAS,
   areaExterna,
   dimensoes,
@@ -19,6 +20,7 @@ import {
   EQUIPE_DITA,
   ESTADO_PERDIDO,
   LADO_MEDIDO,
+  PULADA,
   TINTA_CLIENTE,
   TINTA_PROFISSIONAL,
   marcadasDoEstado,
@@ -612,15 +614,6 @@ function acertarNomes(p: Passo): void {
   };
 }
 
-const POR_PORTE: Record<TipoComodo, [string, string, string]> = {
-  quarto: ['quarto-p', 'quarto-m', 'quarto-g'],
-  sala: ['sala-p', 'sala-m', 'sala-g'],
-  cozinha: ['cozinha-p', 'cozinha-m', 'cozinha-g'],
-  banheiro: ['banheiro-p', 'banheiro-m', 'banheiro-g'],
-  corredor: ['corredor', 'corredor', 'corredor'],
-  garagem: ['garagem-1', 'garagem-1', 'garagem-2'],
-  outro: ['quarto-p', 'quarto-m', 'quarto-g'],
-};
 const PORTE = { pequeno: 0, medio: 1, grande: 2 } as const;
 
 /** O tamanho que a mudança deixa no cômodo; null = não mexe no que há. */
@@ -716,6 +709,10 @@ function medirComodo(p: Passo, id: string, m: De<'comodo'>): void {
     const campos = ['comprimentoM', 'larguraM', 'alturaM', 'paredesM2', 'tetoM2'] as const;
     const ditos = campos.filter((campo) => m[campo] !== null);
     p.r = responder(p.r, `tamanho:${id}`, tamanho, ditos);
+    // A referência média já permite calcular, mas a pessoa ainda não disse o tamanho.
+    if (!ditos.length && m.porte === null) {
+      p.r = { ...p.r, respondidas: p.r.respondidas.filter((x) => x !== `tamanho:${id}`) };
+    }
     const marca = lado ? prefixo + lado : m.porte === null ? medido : undefined;
     if (tamanho.modo === 'olho' && marca) {
       p.r = { ...p.r, respondidas: [...p.r.respondidas, marca] };
@@ -1104,7 +1101,11 @@ function marcar(p: Passo, alvo: string | undefined, m: De<'estado'>, geral: stri
   gravar(p, `estado${sufixo(alvo)}`, [...marcas]);
 
   const nome = nomeDoAlvo(p.r, alvo, geral);
-  const comParte = m.condicoes.filter((c) => CONDICOES_COM_PARTE.includes(c));
+  // “Metade” responde à pergunta de extensão sem repetir o problema.
+  const condicoes = m.parte !== null && !m.condicoes.length
+    ? (antes?.condicoes ?? []).map((x) => x.condicao)
+    : m.condicoes;
+  const comParte = condicoes.filter((c) => CONDICOES_COM_PARTE.includes(c));
   if (m.parte !== null && comParte.length > 0) {
     const parte = parteDe(m.parte);
     gravar(p, `parte${sufixo(alvo)}`, Object.fromEntries(comParte.map((c) => [c, parte])));
@@ -1125,12 +1126,14 @@ function tetoPedido(m: De<'estado'>): Teto | null {
 
 /** Com paredes e teto, o teto tem a sua própria pergunta, mais curta. */
 function marcarTeto(p: Passo, alvo: string | undefined, m: De<'estado'>): void {
-  const teto = tetoPedido(m);
+  const c = p.r.comodos.find((x) => x.id === alvo);
+  const atual = c?.teto ?? p.r.teto;
+  const teto = tetoPedido(m) ??
+    (m.parte !== null && (atual === 'mofo' || atual === 'descascando') ? atual : null);
   if (teto === null) {
     p.recusadas.push('No teto o app anota mofo, descascando ou umidade.');
     return;
   }
-  const c = p.r.comodos.find((x) => x.id === alvo);
   const molhado = (x: Comodo): boolean =>
     tetoDoComodo(p.r, x).condicoes.some((y) => y.condicao === 'umidade');
   const temUmidade = c
@@ -1278,8 +1281,8 @@ function mudarCor(p: Passo, m: De<'cor'>): void {
   for (const alvo of alvosDoComodo(p, m.comodo, m.nome)) {
     const c = p.r.comodos.find((x) => x.id === alvo);
     if (!c) continue;
-    const mudou = m.transicao !== null && (c.diagnostico ?? p.r.paredes)?.cor !== m.transicao;
-    if (mudou) {
+    const propria = c.diagnostico || p.r.comodos.length === 1;
+    if (m.transicao !== null && (propria || p.r.paredes?.cor !== m.transicao)) {
       separar(p, c.id);
       gravar(p, `cor:${c.id}`, m.transicao);
     }
@@ -1397,7 +1400,10 @@ function mudarEquipe(p: Passo, m: De<'equipe'>, perfil: PerfilProfissional): voi
     EQUIPE_DITA,
     ...cobertas.flatMap((id) => (temPerfil ? [id, `${EQUIPE_DITA}:${id}`] : [id])),
   ].filter((id) => !guia.respondidas.includes(id));
-  const respondidas = [...guia.respondidas, ...marcas];
+  const respondidas = [
+    ...guia.respondidas.filter((x) => !cobertas.some((id) => x === PULADA + id)),
+    ...marcas,
+  ];
   p.o = { ...p.o, versao: 2, equipe, guia: { ...guia, respondidas } };
 
   if (m.diariaReais !== null && equipe.voce !== null) {
@@ -1420,6 +1426,9 @@ function mudarCidade(p: Passo, m: De<'cidade'>): void {
   const cidade = m.cidade.trim();
   const uf = m.uf.toUpperCase();
   if (!cidade) return;
+  if (p.r.respondidas.includes(PULADA + 'regiao')) {
+    p.r = { ...p.r, respondidas: p.r.respondidas.filter((id) => id !== PULADA + 'regiao') };
+  }
   const atual = p.o.regiao;
   if (!atual || simples(atual.cidade) !== simples(cidade) || atual.uf !== uf) {
     const cotados =
