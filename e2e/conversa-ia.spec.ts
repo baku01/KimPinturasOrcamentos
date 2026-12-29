@@ -1228,6 +1228,9 @@ test('sem a medida do teto, o PDF fica bloqueado e diz o que falta nos dois cami
   await expect(lista(page)).toContainText(falta);
   await verDetalhes(page).click();
   await expect(botao(secao(page, 'Resultado'), 'Gerar PDF')).toBeDisabled();
+  await botao(secao(page, 'Resultado'), 'Ir para o que falta').click();
+  await expect(perguntaAtiva(page).getByRole('heading', { name: 'Sala: qual o tamanho?' })).toBeFocused();
+  await expect(campo(perguntaAtiva(page), 'Teto (m²)')).toBeVisible();
   await conta(page, 'o teto da sala tem 12 m²', 'Anotei a medida que faltava.');
   await expect(gerar).toBeEnabled();
   await expect(secao(page, 'Resultado')).not.toContainText(falta);
@@ -1931,7 +1934,9 @@ test('ajudantes e cobrança são perguntas de cada obra, e não do perfil', asyn
   await expect(turno.getByRole('heading', { name: AJUDANTES, exact: true })).toBeFocused();
   await botao(turno, 'Mais: Ajudante').click();
   // Ter dito quantos são não responde quanto cada um ganha.
-  await expect(botao(turno, 'Continuar')).toBeDisabled();
+  await botao(turno, 'Continuar').click();
+  await expect(campo(turno, 'Diária de cada ajudante (R$)')).toBeFocused();
+  await expect(turno.getByRole('alert')).toHaveText('Falta preencher: Diária de cada ajudante (R$).');
   await campo(turno, 'Diária de cada ajudante (R$)').fill('150');
   await botao(turno, 'Continuar').click();
   expect(pedidos()).toHaveLength(1);

@@ -86,6 +86,7 @@ it('a edição avançada abre por botão, sem trocar de tela, e espera a IA resp
       mudar: () => {},
       aoEscolherCor: () => {},
       abrirPergunta: () => false,
+      aoRevisar: () => {},
       aoSalvar: () => {},
       aoEditar: livre ? () => {} : undefined,
       aviso: '',
@@ -295,13 +296,13 @@ describe('respostas por botões', () => {
       });
     const faltaPiso = direto(['paredes-internas', 'pisos'], 30, null);
     expect(faltaPiso).toContain('Piso (m²)');
-    expect(faltaPiso).toContain('disabled=""');
-    expect(direto(['paredes-internas', 'pisos'], 30, 12)).not.toContain('disabled=""');
-    expect(direto(['paredes-internas', 'tetos'], null, 12)).toContain('disabled=""');
+    expect(faltaPiso).toContain('data-incompleto=""');
+    expect(direto(['paredes-internas', 'pisos'], 30, 12)).not.toContain('data-incompleto');
+    expect(direto(['paredes-internas', 'tetos'], null, 12)).toContain('data-incompleto=""');
     const completo = direto(['paredes-internas', 'tetos', 'pisos'], 30, 12);
     expect(completo).toContain('Teto e piso (m²)');
     expect(completo.match(/<input /g)).toHaveLength(2);
-    expect(completo).not.toContain('disabled=""');
+    expect(completo).not.toContain('data-incompleto');
   });
 
   it('N3: edita um lote de portas e mantém os dois com os mesmos ids', () => {
