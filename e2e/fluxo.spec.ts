@@ -45,6 +45,7 @@ import {
   exportar,
   foto,
   grupo,
+  irParaTela,
   menu,
   naoEncoberto,
   novoOrcamento,
@@ -430,9 +431,9 @@ test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page })
   const enderecoB = page.url();
   const nome = campo(page, 'Nome do cliente');
 
-  await page.goto(enderecoA);
+  await irParaTela(page, enderecoA, 'Orçamento');
   await nome.fill('A em edição');
-  await page.goto(enderecoB);
+  await irParaTela(page, enderecoB, 'Orçamento');
   await expect(nome).toHaveValue('Cliente B');
   await nome.fill('B em edição');
 

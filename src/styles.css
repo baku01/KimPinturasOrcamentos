@@ -1343,6 +1343,56 @@ button[aria-disabled='true'] {
   height: 1.25rem;
 }
 
+@media (max-width: 40rem) and (orientation: portrait) {
+  /* Cinco linhas ou mais de opções curtas: o ícone ao lado libera altura. */
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) .escolha {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    min-width: 0;
+    min-height: max(44px, 2.75rem);
+    padding: 4px 22px 4px 8px;
+  }
+
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) .escolha > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) .escolha > .ic {
+    width: 20px;
+    height: 20px;
+  }
+
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) .marca-escolha {
+    top: 50%;
+    right: 5px;
+    transform: translateY(-50%);
+  }
+
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) .marca-escolha .ic {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+@media (max-width: 40rem) and (max-height: 44rem) and (orientation: portrait) {
+  /* O degradê só alcança os cartões quando eles passam atrás do Continuar. */
+  .pergunta > .campos > .escolhas:not(.largas):has(> .escolha:nth-child(9)) + .acoes::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 100%;
+    height: 0.75rem;
+    background: linear-gradient(transparent, var(--fundo));
+    pointer-events: none;
+  }
+}
+
 .mostra {
   width: 3.5rem;
   height: 3.5rem;

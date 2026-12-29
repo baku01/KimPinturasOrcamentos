@@ -18,6 +18,7 @@ import {
   secao,
   semCustosInternos,
   test,
+  titulo,
 } from './apoio';
 import {
   BASE,
@@ -179,6 +180,7 @@ test('o que foi resolvido no aviso pode ser desfeito', async ({ page }) => {
   await expect(resolvidos).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
   await campo(grupo(page, TINTA), PRECO_POR_LITRO).fill('');
   await expect(barra(page)).toContainText('Total parcial');
   await page.goto('./#/');

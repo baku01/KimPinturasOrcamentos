@@ -2,6 +2,7 @@ import type { Content, ContentText, TableCell, TDocumentDefinitions, TVirtualFil
 import { calcular, materiaisPorCor, type MaterialPorCor } from './calculo';
 import {
   GRUPOS_DA_LISTA,
+  detalhesDasPecas,
   enumerar,
   listaDeCompras,
   nomeSemCor,
@@ -12,6 +13,7 @@ import { exclusoesPorUmidade } from './guia/consistencia';
 import { pinturaDoComodo } from './guia/diagnostico';
 import { tudoAzulejado } from './guia/medidas';
 import { alvosDoGuia } from './guia/montar';
+import { perguntarImovel } from './guia/perguntas';
 import type { Condicao, Imovel } from './guia/tipos';
 import { tintaDe } from './telas/conversa/cores';
 import type {
@@ -231,7 +233,11 @@ const DETALHE = 9.5;
 const larguraUtilTabela = (colunas: number): number => LARGURA - 2 * RECUO_CELULA * colunas;
 
 const secao = (texto: string): Content => ({ text: texto, style: 'secao', headlineLevel: 1 });
-const titulo = (texto: string): Content => ({ text: texto, style: 'ambiente', headlineLevel: 1 });
+const nomeComDetalhes = (nome: string, detalhes: string): ContentText['text'] =>
+  detalhes ? [nome, { text: ` · ${detalhes}`, style: 'detalhe', bold: false }] : nome;
+const titulo = (nome: string, detalhes = ''): Content => ({
+  text: nomeComDetalhes(nome, detalhes), style: 'ambiente', headlineLevel: 1,
+});
 
 const pincelada = (): Content => ({
   canvas: [
@@ -260,8 +266,7 @@ const layoutAlternado = {
   fillColor: (i: number) => (i % 2 === 0 ? PAPEL : null),
 };
 
-function duasColunas(corpo: TableCell[][]): Content {
-  const larguraValor = 104;
+function duasColunas(corpo: TableCell[][], larguraValor = 104): Content {
   return {
     table: { widths: [larguraUtilTabela(2) - larguraValor, larguraValor], body: corpo, dontBreakRows: true },
     layout: layoutAlternado,
@@ -337,7 +342,9 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     nomes: string[];
     linhas: string[];
     cor: string;
+    detalhes: string;
   }
+  const pecas = new Map(detalhesDasPecas(o).map((p) => [p.id, p.detalhes]));
   const entradas = new Map<string, Entrada>();
   for (const a of o.ambientes) {
     const servicos = o.servicos.filter((s) => s.ambienteId === a.id);
@@ -348,21 +355,22 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
       ? o.guia?.externas.find((x) => x.id === a.id)?.diagnostico?.corNova
       : null;
     const cor = externa ?? pintura.paredes ?? pintura.teto ?? '';
-    const chave = detalhado ? a.id : JSON.stringify([linhas, cor]);
+    const detalhes = pecas.get(a.id) ?? '';
+    const chave = detalhado ? a.id : JSON.stringify([linhas, cor, detalhes]);
     const entrada = entradas.get(chave);
     if (entrada) entrada.nomes.push(a.nome);
-    else entradas.set(chave, { ambiente: a, nomes: [a.nome], linhas, cor });
+    else entradas.set(chave, { ambiente: a, nomes: [a.nome], linhas, cor, detalhes });
   }
-  return [...entradas.values()].map(({ ambiente, nomes, linhas, cor }): Content => {
+  return [...entradas.values()].map(({ ambiente, nomes, linhas, cor, detalhes }): Content => {
     const nome = enumerar(nomes);
     const medida = detalhado ? medidas(o, ambiente) : '';
     // Blocos pequenos podem passar inteiros. Os maiores ocupam o espaço que sobra na página.
     const curto = linhas.length <= 5 &&
-      nome.length + medida.length + cor.length + linhas.join('').length <= 390;
+      nome.length + medida.length + cor.length + detalhes.length + linhas.join('').length <= 390;
     return {
       unbreakable: curto,
       stack: [
-        titulo(nome),
+        titulo(nome, detalhes),
         ...(medida ? [{ text: medida, style: 'detalhe' }] : []),
         ...(cor ? [amostra(cor)] : []),
         { ul: linhas },
@@ -431,6 +439,7 @@ function materiaisDaProposta(o: Orcamento, r: Resultado): Content[] {
 }
 
 function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | null): Content {
+  const larguraValor = 120; // Comporta valores na casa dos milhões no Total em corpo 15.
   const linha = ([rotulo, valor]: [string, Centavos | null]): TableCell[] => [
     { text: rotulo },
     { text: reais(valor), alignment: 'right', noWrap: true },
@@ -445,7 +454,7 @@ function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | 
           { text: 'Total', style: 'total' },
           { text: reais(total), style: 'total', alignment: 'right', noWrap: true },
         ],
-      ]),
+      ], larguraValor),
     ],
   };
 }
@@ -707,7 +716,7 @@ export function montarDocumento(
   const vistas = condicoesVistas(o);
   const visitas = r.prazo?.visitas ?? 0;
   const prazo = visitas > 0 ? `${comUnidade(visitas, visitas === 1 ? 'dia' : 'dias')} de obra` : '';
-  const imovel = o.guia?.imovel;
+  const imovel = o.guia && perguntarImovel(o.guia) ? o.guia.imovel : null;
   const subtitulo = imovel ? PINTURA_DE[imovel] : '';
   const id = o.id.slice(0, 8);
   const prestador = o.prestador.nome.trim();
@@ -791,9 +800,13 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
     o.prestador.nome && `Prestador: ${o.prestador.nome}`,
     o.cliente.nome && `Cliente: ${o.cliente.nome}`,
   ]);
+  const areas = detalhesDasPecas(o).map(({ nome, detalhes }): Content => ({
+    text: nomeComDetalhes(nome, detalhes),
+  }));
   return pagina('Lista de compras', o.id.slice(0, 8), [
     pincelada(),
     { text: 'Lista de compras', style: 'titulo' },
+    ...areas,
     { text: data(hoje), style: 'detalhe' },
     ...(metadados ? [{ text: metadados }] : []),
     ...(grupos.length ? grupos : ['Não há materiais para comprar.']),

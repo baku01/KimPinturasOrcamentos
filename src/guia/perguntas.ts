@@ -19,7 +19,7 @@
 //   horas-buracos, horas-moveis   número, ou null em "Não sei agora"
 //   piso              número
 //   conserto-umidade  'sim' | 'nao'
-//   area:<id>         { larguraM, alturaM, areaM2 }, com null no que não informou
+//   area:<id>         medidas, e para 'outros' também nome, material, estadoPeca e acabamento
 //   peca:<elemento>   Peca sem `id` e `elemento`, ou uma lista delas
 //   moveis            'vazio' | 'poucos' | 'muitos'
 //   proteger          'sim' | 'nao'
@@ -39,8 +39,12 @@ import {
   AZULEJO_ATE_O_TETO,
   PECAS_PADRAO,
   REFERENCIAS,
+  areaDeAlvenaria,
   areaExterna,
+  areasSomaveis,
   dimensoes,
+  faltaIdentificarArea,
+  somarMedidasDeArea,
   vaosPadrao,
 } from './medidas';
 import type {
@@ -164,6 +168,9 @@ export const GASTO_EM_ABERTO = 'gasto-em-aberto:';
 export const PESQUISA_FEITA = 'entrevista:pesquisa-feita';
 // Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
 export const MEDIDA_DITA = 'medida-dita:';
+export const medidaDaAreaFoiDita = (respondidas: readonly string[], id: string): boolean =>
+  respondidas.includes(`${MEDIDA_DITA}${id}:todos`);
+export const somaDaArea = (id: string): string => `${MEDIDA_DITA}${id}:soma:`;
 
 export function quemCompraTinta(r: RespostasGuia): 'cliente' | 'profissional' {
   if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'profissional';
@@ -265,10 +272,12 @@ const CORES = [
   opcao('viva', 'Cor forte', 'balde', 'Amarelo, vermelho, laranja...'),
 ];
 
-// Em apartamento não se oferece área de fora nem portão.
-const FORA_DO_APARTAMENTO: readonly string[] = ['paredes-externas', 'fachada', 'muro', 'portoes'];
-const cabeNoImovel = (imovel: Imovel | null, elemento: string): boolean =>
-  imovel !== 'apartamento' || !FORA_DO_APARTAMENTO.includes(elemento);
+const FORA_DO_APARTAMENTO: readonly Elemento[] = ['paredes-externas', 'fachada', 'muro', 'portoes'];
+export const permiteApartamento = (r: RespostasGuia): boolean =>
+  !r.elementos.some((e) => FORA_DO_APARTAMENTO.includes(e));
+
+export const perguntarImovel = (r: RespostasGuia): boolean =>
+  r.elementos.some((e) => INTERNOS.includes(e) || e === 'paredes-externas' || e === 'fachada');
 
 const INTERNOS: Elemento[] = ['paredes-internas', 'tetos'];
 const EXTERNOS = ['paredes-externas', 'fachada', 'muro', 'outros'] as const;
@@ -297,7 +306,7 @@ const diagnosticos = (r: RespostasGuia): Diagnostico[] =>
   [
     ...r.comodos.map((c) => c.diagnostico ?? r.paredes),
     ...(temParedesETetos(r) ? r.comodos.map((c) => tetoDoComodo(r, c)) : []),
-    ...r.externas.map((a) => a.diagnostico),
+    ...r.externas.filter(areaDeAlvenaria).map((a) => a.diagnostico),
   ].filter((d): d is Diagnostico => d !== null && d !== undefined);
 
 const tem = (r: RespostasGuia, condicao: Condicao): boolean =>
@@ -342,10 +351,21 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     });
   }
 
-  perguntar('imovel', 'obra', 'uma', 'Qual o tipo de imóvel?', { opcoes: IMOVEIS });
-  perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', {
-    opcoes: ELEMENTOS.filter((o) => cabeNoImovel(r.imovel, o.valor)),
-  });
+  const outras = r.externas.filter((a) => a.elemento === 'outros');
+  const legado = outras.length > 0 && outras.every((a) => a.material === undefined);
+  if (!legado) perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', { opcoes: ELEMENTOS });
+  if (legado || perguntarImovel(r)) {
+    perguntar('imovel', 'obra', 'uma', 'Qual o tipo de imóvel?', {
+      opcoes: permiteApartamento(r) ? IMOVEIS : IMOVEIS.filter((o) => o.valor !== 'apartamento'),
+    });
+  }
+  if (legado) {
+    perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', {
+      opcoes: r.imovel === 'apartamento'
+        ? ELEMENTOS.filter((o) => !FORA_DO_APARTAMENTO.some((e) => e === o.valor))
+        : ELEMENTOS,
+    });
+  }
 
   if (temInterno(r)) {
     perguntar('comodos', 'obra', 'contadores', 'Quais cômodos?', { opcoes: COMODOS });
@@ -464,12 +484,20 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     }
   }
 
+  const [primeiraOutraLegada] = areasSomaveis(r.externas, 'outros');
   for (const area of r.externas) {
-    perguntar(`area:${area.id}`, 'tamanho', 'area', `${area.nome}: qual o tamanho?`, {
+    const faltaIdentificar = faltaIdentificarArea(area);
+    const texto = faltaIdentificar
+      ? 'O que é, de que material e qual o tamanho?'
+      : `${area.nome}: qual o tamanho?`;
+    perguntar(`area:${area.id}`, 'tamanho', 'area', texto, {
       alvo: area.id,
       ajuda: 'Largura e altura, ou os metros quadrados.',
     });
-    if (area.id === area.elemento) {
+    const diagnosticoProprio = area.elemento === 'outros'
+      ? area.material !== undefined || area === primeiraOutraLegada
+      : area.id === area.elemento;
+    if (diagnosticoProprio && areaDeAlvenaria(area)) {
       diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
     }
   }
@@ -735,23 +763,48 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       };
     }
     case 'area': {
-      const medidas = valor as Pick<AreaExterna, 'larguraM' | 'alturaM' | 'areaM2'>;
-      const externas = r.externas.map((x) => (x.id === alvo ? { ...x, ...medidas } : x));
-      // A segunda área só se junta à primeira quando conhecemos as duas medidas.
-      const elemento = externas.find((x) => x.id === alvo)?.elemento;
-      const [primeira, outra] = externas.filter((x) => x.elemento === elemento);
-      if (!primeira || !outra || !(areaExterna(primeira) > 0 && areaExterna(outra) > 0)) {
-        return { ...r, externas };
-      }
+      const { somar = true, ...dados } = valor as Partial<Pick<
+        AreaExterna, 'larguraM' | 'alturaM' | 'areaM2' | 'nome' | 'material' | 'estadoPeca' | 'acabamento'
+      >> & { somar?: boolean };
+      const externas = r.externas.map((x) => {
+        if (x.id !== alvo) return x;
+        if (x.elemento === 'outros' && x.material === undefined &&
+            dados.material === 'alvenaria' && (dados.nome ?? x.nome) === x.nome) {
+          // O cartão preenche alvenaria por padrão ao editar um registro antigo.
+          return {
+            ...x,
+            larguraM: dados.larguraM === undefined ? x.larguraM : dados.larguraM,
+            alturaM: dados.alturaM === undefined ? x.alturaM : dados.alturaM,
+            areaM2: dados.areaM2 === undefined ? x.areaM2 : dados.areaM2,
+          };
+        }
+        return { ...x, ...dados };
+      });
+      const area = externas.find((x) => x.id === alvo);
+      const respondidas = r.respondidas.filter((x) => !x.startsWith(somaDaArea(alvo ?? '')));
+      const atualizado = { ...r, externas, respondidas };
+      if (!somar || !area) return atualizado;
+      const [primeira, segunda] = areasSomaveis(externas, area.elemento);
+      if (!primeira || !segunda || (area !== primeira && area !== segunda)) return atualizado;
+      const outra = area === primeira ? segunda : primeira;
+      const medida = areaExterna(area);
+      const medidaDaOutra = areaExterna(outra);
+      if (!(medida > 0 && medidaDaOutra > 0)) return atualizado;
+      const areaM2 = somarMedidasDeArea(medida, medidaDaOutra);
+      // Só consulte a edição avançada ao remontar se a outra parcela não foi dita neste turno.
+      const baseDaSoma = medidaDaAreaFoiDita(respondidas, outra.id)
+        ? []
+        : [`${somaDaArea(primeira.id)}${outra.id}:${medidaDaOutra}:${medida}`];
       return {
-        ...r,
-        respondidas:
-          alvo === outra.id ? [...r.respondidas, `${MEDIDA_DITA}${primeira.id}:todos`] : r.respondidas,
-        externas: externas.filter((x) => x !== outra).map((x) => {
-          if (x.id !== outra.elemento) return x;
-          const areaM2 = Math.round((areaExterna(x) + areaExterna(outra)) * 100) / 100;
-          return { ...x, areaM2, larguraM: null, alturaM: null };
-        }),
+        ...atualizado,
+        respondidas: [
+          ...respondidas.filter((x) => !x.startsWith(somaDaArea(primeira.id))),
+          `${MEDIDA_DITA}${primeira.id}:todos`,
+          ...baseDaSoma,
+        ],
+        externas: externas.filter((x) => x !== segunda).map((x) =>
+          x === primeira ? { ...x, areaM2, larguraM: null, alturaM: null } : x,
+        ),
       };
     }
     case 'peca': {
@@ -889,7 +942,8 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   // O que veio do cômodo já foi respondido: não perguntar de novo.
   const antes =
     r === depois ? anterior : { ...anterior, paredes: r.paredes, teto: r.teto };
-  r = { ...r, elementos: r.elementos.filter((e) => cabeNoImovel(r.imovel, e)) };
+  const reverImovel = r.imovel === 'apartamento' && !permiteApartamento(r);
+  if (reverImovel) r = { ...r, imovel: null };
   r = trocarSuperficie(antes, r);
   const interno = temInterno(r);
   const externas = EXTERNOS.filter((e) => r.elementos.includes(e)).flatMap(
@@ -900,7 +954,8 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
         {
           id: elemento,
           elemento,
-          nome: NOME_EXTERNO[elemento],
+          nome: elemento === 'outros' ? '' : NOME_EXTERNO[elemento],
+          ...(elemento === 'outros' ? { material: null } : {}),
           larguraM: null,
           alturaM: null,
           areaM2: null,
@@ -957,9 +1012,10 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
 
   // Respostas que precisam ser dadas de novo.
   const refazer = new Set<string>(mudouFachada ? ['andaime'] : []);
+  if (reverImovel) refazer.add('imovel');
   if (antes.consertoAntes && !r.consertoAntes) refazer.add('conserto-umidade');
   for (const a of r.externas) {
-    if (!(areaExterna(a) > 0)) refazer.add(`area:${a.id}`);
+    if (!(areaExterna(a) > 0) || faltaIdentificarArea(a)) refazer.add(`area:${a.id}`);
   }
   for (const c of r.comodos) {
     const t = c.tamanho;
@@ -971,8 +1027,6 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     const faltaTeto = (r.elementos.includes('tetos') || r.elementos.includes('pisos')) && !t.tetoM2;
     if (faltaParede || faltaTeto) refazer.add(`tamanho:${c.id}`);
   }
-  // O tipo de imóvel tirou tudo o que estava marcado.
-  if (depois.elementos.length > 0 && r.elementos.length === 0) refazer.add('elementos');
   if (antes.teto !== r.teto) refazer.add('parte-teto');
   for (const x of r.comodos) {
     if (antes.comodos.find((y) => y.id === x.id)?.teto !== x.teto) {
@@ -1003,7 +1057,9 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
         id.startsWith(GERADO) ||
         id === PESQUISA_FEITA ||
         id === PULADA + 'regiao' ||
-        (id.startsWith(PULADA) && validas.has(id.slice(PULADA.length))) ||
+        (id.startsWith(PULADA) && validas.has(id.slice(PULADA.length)) &&
+          !(reverImovel && id === PULADA + 'imovel')) ||
+        (id === 'imovel' && !refazer.has(id)) ||
         (id.startsWith(ESTADO_PERDIDO) && r.comodos.length > 0) ||
         (id.startsWith(TETO_GERAL) && r.comodos.some((c) => c.teto && id === TETO_GERAL + c.id)) ||
         (id.startsWith(MEDIDA_DITA) &&
@@ -1026,7 +1082,17 @@ export function responder(
   camposMedidos: string[] = ['todos'],
 ): RespostasGuia {
   const p = perguntas(r, { perfil: null, temRegiao: false }).find((x) => x.id === id);
-  if (!p) return r;
+  if (id === 'imovel' && valor === 'apartamento' && !permiteApartamento(r)) return r;
+  if (!p) {
+    // O texto pode informar o imóvel antes de dizer o que vai pintar.
+    if (id === 'imovel' && r.elementos.length === 0 && typeof valor === 'string') {
+      const imovel = IMOVEIS.find((o) => o.valor === valor)?.valor as Imovel | undefined;
+      if (imovel) {
+        return { ...r, imovel, respondidas: [...r.respondidas.filter((x) => x !== id), id] };
+      }
+    }
+    return r;
+  }
   const gravado = gravar(r, p, valor);
   const estadoInterno = id.startsWith('estado') && !r.externas.some((a) => a.id === p.alvo);
   const superficie =
@@ -1146,12 +1212,15 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
       const nomes = r.comodos.filter((x) => x.diagnostico).map((x) => x.nome);
       return nomes.length > 0 ? nomes.join(', ') : 'Todos iguais';
     }
-    case 'area':
-      return area
-        ? area.areaM2 !== null
-          ? `${decimal(area.areaM2)} m²`
-          : `${decimal(area.larguraM)} × ${decimal(area.alturaM)} m`
-        : '';
+    case 'area': {
+      if (!area) return '';
+      const tamanho = area.areaM2 !== null
+        ? `${decimal(area.areaM2)} m²`
+        : `${decimal(area.larguraM)} × ${decimal(area.alturaM)} m`;
+      return area.elemento === 'outros' && area.material
+        ? `${area.nome}, ${area.material}, ${tamanho}`
+        : tamanho;
+    }
     case 'peca':
       return r.pecas
         .filter((x) => x.elemento === p.alvo)

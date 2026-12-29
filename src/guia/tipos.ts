@@ -96,6 +96,9 @@ export interface AreaExterna {
   alturaM: number | null;
   areaM2: number | null;
   diagnostico: Diagnostico | null;
+  material?: 'alvenaria' | Peca['material'] | null; // só em "outros"; ausente = alvenaria antiga
+  estadoPeca?: Peca['estado'];
+  acabamento?: Peca['acabamento'];
 }
 
 export interface Peca {
@@ -113,7 +116,7 @@ export interface Peca {
 export interface RespostasGuia {
   teto: Teto | null;
   tetoParte?: Parte; // quanto do teto, com mofo ou descascando
-  imovel: Imovel | null; // apartamento não tem área de fora nem portão; sai na proposta
+  imovel: Imovel | null; // só aparece na proposta quando a obra pede tipo de imóvel
   elementos: Elemento[];
   jeitoDeMedir: 'medidas' | 'direto' | 'olho' | null;
   comodos: Comodo[];

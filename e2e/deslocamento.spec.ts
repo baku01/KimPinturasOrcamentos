@@ -35,6 +35,7 @@ import {
   foto,
   grupo,
   guardarChave,
+  irParaTela,
   legivel,
   mapaSimulado,
   menu,
@@ -60,6 +61,20 @@ const bloco = (page: Page) => grupo(page, 'Ida e volta até a obra');
 const km = (page: Page) => campo(bloco(page), 'Km de ida e volta');
 const dias = (page: Page) => campo(bloco(page), 'Dias de deslocamento');
 const porDia = (page: Page) => campo(bloco(page), 'Custo por dia (R$)');
+const precoCombustivel = (page: Page) =>
+  campo(secao(page, 'Veículo'), 'Preço do combustível por litro (R$)');
+
+async function abrirConfiguracaoDoDeslocamento(page: Page): Promise<void> {
+  await botao(bloco(page), 'Configurar deslocamento').click();
+  await expect(page.getByRole('heading', { name: 'De onde você sai', exact: true })).toBeFocused();
+}
+
+async function alterarPrecoDoCombustivel(page: Page, preco: string): Promise<void> {
+  await abrirConfiguracaoDoDeslocamento(page);
+  const combustivel = precoCombustivel(page);
+  await combustivel.fill(preco);
+  await expect(combustivel).toHaveValue(preco);
+}
 
 /**
  * O CEP do local de saída responde com cidade e rua que não aparecem em mais nenhum lugar; a
@@ -86,14 +101,14 @@ async function saidaPorCep(
 async function preencherVeiculo(page: Page): Promise<void> {
   const veiculo = secao(page, 'Veículo');
   await campo(veiculo, 'Consumo (km por litro)').fill('10');
-  await campo(veiculo, 'Preço do combustível por litro (R$)').fill('6');
+  await precoCombustivel(page).fill('6');
   await campo(veiculo, 'Outros gastos por dia (R$)').fill('12,50');
 }
 
 /** Local de saída e veículo guardados antes de abrir o orçamento. */
 async function configurarViagem(page: Page, rede: Rede): Promise<void> {
   simularCepDaSaida(rede);
-  await page.goto('./#/config');
+  await irParaTela(page, './#/config', 'Configurações');
   await saidaPorCep(page);
   await preencherVeiculo(page);
 }
@@ -185,6 +200,7 @@ test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA'
   await configurarViagem(page, rede);
   await montarOrcamento(page);
   await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toBeFocused();
   await dias(page).fill('3');
   await expect(doResumo(page, 'Total')).toHaveText('R$ 686,68');
   await salvar(page);
@@ -278,10 +294,9 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
   await expect(botao(bloco(page), 'Usar minhas configurações')).toHaveCount(0);
   await expect(km(page)).toHaveValue('');
 
-  await botao(bloco(page), 'Configurar deslocamento').click();
+  await abrirConfiguracaoDoDeslocamento(page);
   await expect(titulo(page, 'Configurações')).toBeVisible();
   await expect(page).toHaveURL(/#\/config\/[0-9a-f-]{36}$/);
-  await expect(page.getByRole('heading', { name: 'De onde você sai' })).toBeFocused();
   const saida = secao(page, 'De onde você sai');
   await botao(saida, 'Usar minha localização').click();
   await expect(saida).toContainText('Você sai de: Cidade de Teste - SP.');
@@ -301,8 +316,7 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
   await expect(botao(bloco(page), 'Recalcular')).toHaveCount(0);
 
   // Combustível mais caro: o orçamento só muda quando a pessoa aceita recalcular.
-  await botao(bloco(page), 'Configurar deslocamento').click();
-  await campo(secao(page, 'Veículo'), 'Preço do combustível por litro (R$)').fill('8');
+  await alterarPrecoDoCombustivel(page, '8');
   await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
   await expect(porDia(page)).toHaveValue('30,50');
   await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
@@ -321,8 +335,11 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
 
   // O mesmo vale para o orçamento já salvo, aberto depois de outra mudança.
   await menu(page, 'Configurações');
+  await expect(titulo(page, 'Configurações')).toBeFocused();
   await expect(page.getByRole('link', { name: 'Voltar ao orçamento' })).toHaveCount(0);
-  await campo(secao(page, 'Veículo'), 'Outros gastos por dia (R$)').fill('20');
+  const gastos = campo(secao(page, 'Veículo'), 'Outros gastos por dia (R$)');
+  await gastos.fill('20');
+  await expect(gastos).toHaveValue('20');
   await menu(page, 'Orçamentos');
   await expect(secao(page, 'Rascunhos não salvos')).toHaveCount(0);
   await botao(page, `Abrir orçamento de ${CLIENTE}`).click();
@@ -331,7 +348,7 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
   await expect(botao(bloco(page), 'Recalcular')).toBeVisible();
 
   // Apagar o local de saída também não mexe no que já foi calculado.
-  await botao(bloco(page), 'Configurar deslocamento').click();
+  await abrirConfiguracaoDoDeslocamento(page);
   await botao(secao(page, 'De onde você sai'), 'Apagar local de saída').click();
   await expect(secao(page, 'De onde você sai')).toContainText('Nenhum local de saída informado.');
   await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
@@ -352,6 +369,7 @@ test('o deslocamento não cria rolagem horizontal em 320 px', async ({ page, red
 
   await montarOrcamento(page);
   await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toBeFocused();
   await dias(page).fill('3');
   await expect(bloco(page)).toContainText('R$ 91,50');
   expect(await larguraTotal(), 'orçamento com deslocamento').toBeLessThanOrEqual(320);
@@ -422,12 +440,12 @@ test('custo por dia digitado sobrevive ao Recalcular', async ({ page, rede }) =>
   await configurarViagem(page, rede);
   await montarOrcamento(page);
   await botao(bloco(page), 'Usar minhas configurações').click();
+  await expect(km(page)).toBeFocused();
   await porDia(page).fill('45');
   await expect(doResumo(page, 'Total')).toHaveText('R$ 634,74');
 
   // Combustível mais caro faz o Recalcular aparecer.
-  await botao(bloco(page), 'Configurar deslocamento').click();
-  await campo(secao(page, 'Veículo'), 'Preço do combustível por litro (R$)').fill('8');
+  await alterarPrecoDoCombustivel(page, '8');
   await page.getByRole('link', { name: 'Voltar ao orçamento' }).click();
   const pergunta = confirmacao(page, true);
   await botao(bloco(page), 'Recalcular').click();

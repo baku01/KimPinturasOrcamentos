@@ -1,10 +1,12 @@
-// Só fotos e PDFs, para conferência visual: nada aqui julga a aparência. Saem em
+// Fotos, PDFs e verificações de layout. Os artefatos saem em
 // test-results/telas/, que o CI guarda como o artefato "telas".
 import { join } from 'node:path';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import type { Orcamento } from '../src/tipos';
 import {
+  ELEMENTOS_DA_OBRA,
   ORIGEM,
+  PRIMEIRA_PERGUNTA_DA_OBRA,
   abrirHistorico,
   baixarPdf,
   barra,
@@ -16,6 +18,7 @@ import {
   historico,
   linkDoMenu,
   menu,
+  naoEncoberto,
   salvarSimples,
   secao,
   tabAte,
@@ -25,6 +28,8 @@ import {
 import {
   BASE,
   ESTADO,
+  PORTAO,
+  cidade,
   comPerfil,
   conversar,
   mais,
@@ -306,14 +311,17 @@ for (const width of LARGURAS) {
     await comPerfil(page);
     await salvarSimples(page, 'Cliente Foto');
     await guardarChave(page, 'openai');
-    const texto = 'Quero pintar a sala da minha casa';
-    const resposta = 'Anotei que é uma casa.';
+    const texto = 'Quero pintar as paredes de uma casa';
+    const resposta = 'Anotei as paredes da casa.';
     rede.simular(ORIGEM.openai, () => fluxoOpenAI({
       status: 'completed',
       usage: { input_tokens: 100, output_tokens: 50 },
       output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
         texto: resposta,
-        mudancas: [{ tipo: 'imovel', imovel: 'casa' }],
+        mudancas: [
+          { tipo: 'elementos', comodo: null, nome: null, incluir: ['paredes-internas'], tirar: [] },
+          { tipo: 'imovel', imovel: 'casa' },
+        ],
         suposicoes: [],
         pergunta: '',
         respostas: [],
@@ -346,3 +354,153 @@ for (const width of LARGURAS) {
     await fotografar(page, info, '13-privacidade');
   });
 }
+
+test('fotos do roteiro de um portão por botões em 390 px', async ({ page }, info) => {
+  test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await comPerfil(page);
+  await page.goto('./');
+  const roteiro: Roteiro = [
+    [/Quem compra o material/, tocar('Eu compro')],
+    [/Em que cidade/, cidade],
+    ...PORTAO,
+  ];
+  await conversar(page, roteiro, {
+    antes: async (id, turno) => {
+      await expect(turno).toBeVisible();
+      await fotografar(page, info, `portao-${id.replaceAll(':', '-')}`, { inteira: id.startsWith('peca:') });
+    },
+  });
+  await expect(resultado(page)).toBeVisible();
+  await fotografar(page, info, 'portao-resultado', { inteira: true });
+});
+
+test.describe('primeira pergunta no celular em pé', () => {
+  test.use({ hasTouch: true });
+
+  test('opções inteiras, alcançáveis por toque e com letra ampliada', async ({ page }, info) => {
+    test.skip(info.project.name !== 'computador', 'um navegador basta para conferir e fotografar');
+    await comPerfil(page);
+    const turno = perguntaAtiva(page);
+    const continuar = botao(turno, 'Continuar');
+    const ultima = botao(turno, 'Outra coisa');
+    const acoes = turno.locator('form > .acoes');
+
+    const esperarLayout = async () => {
+      await page.evaluate(async () => { await document.fonts.ready; });
+      await expect.poll(() => turno.evaluate(async (el) => {
+        const medir = () => {
+          const rodape = document.querySelector<HTMLElement>('.conversa .rodape');
+          const raiz = document.documentElement;
+          const alturaDaBarra = parseFloat(raiz.style.getPropertyValue('--barra'));
+          if (!rodape || alturaDaBarra !== rodape.offsetHeight) return null;
+          const caixas = [el, rodape, ...el.querySelectorAll('button')].map((alvo) => {
+            const { x, y, width, height } = alvo.getBoundingClientRect();
+            return [x, y, width, height];
+          });
+          return JSON.stringify([window.scrollY, raiz.scrollHeight, caixas]);
+        };
+        const quadro = () => new Promise<ReturnType<typeof medir>>((pronto) => {
+          requestAnimationFrame(() => pronto(medir()));
+        });
+        const antes = await quadro();
+        return antes !== null && antes === (await quadro());
+      }), { message: 'geometria da primeira pergunta estável entre dois quadros' }).toBe(true);
+    };
+
+    const abrir = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      // Mudar a query abre outro documento, sem reaproveitar a rolagem da largura anterior.
+      await page.goto(`./?largura=${width}#/nova`);
+      await expect(turno.getByRole('heading', { name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true }))
+        .toHaveAttribute('id', 'pergunta-elementos');
+      const opcoes = turno.locator('button.escolha');
+      await expect(opcoes).toHaveCount(ELEMENTOS_DA_OBRA.length);
+      for (const [indice, nome] of ELEMENTOS_DA_OBRA.entries()) {
+        await expect(opcoes.nth(indice)).toHaveAccessibleName(nome);
+        await expect(opcoes.nth(indice)).toHaveAttribute('aria-pressed', 'false');
+      }
+      await expect(barra(page)).toContainText('0 respondidas');
+      await esperarLayout();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    };
+
+    const inteiroELivre = async (alvo: Locator) => {
+      await expect(alvo).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => alvo.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const pontos = [[0.5, 0.5], [0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75]] as const;
+        return pontos.every(([dx, dy]) =>
+          el.contains(document.elementFromPoint(x + dx * width, y + dy * height)),
+        );
+      }), { message: `${alvo.toString()} descoberto` }).toBe(true);
+    };
+
+    await abrir(390, 844);
+    await fotografar(page, info, 'primeira-pergunta-390');
+    for (const nome of ELEMENTOS_DA_OBRA) {
+      const opcao = botao(turno, nome);
+      await naoEncoberto(page, opcao);
+      await inteiroELivre(opcao);
+      const [cartao, faixa, topo] = await Promise.all([
+        opcao.boundingBox(), acoes.boundingBox(), page.locator('header.topo').boundingBox(),
+      ]);
+      if (!cartao || !faixa || !topo) throw new Error(`Não foi possível medir ${nome}`);
+      expect(cartao.height, nome).toBeGreaterThanOrEqual(44);
+      expect(cartao.y, nome).toBeGreaterThanOrEqual(topo.y + topo.height);
+      expect(cartao.y + cartao.height, nome).toBeLessThanOrEqual(faixa.y);
+    }
+    await naoEncoberto(page, continuar);
+    await inteiroELivre(continuar);
+    await inteiroELivre(barra(page));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+    await abrir(360, 640);
+    await fotografar(page, info, 'primeira-pergunta-360');
+    await expect.poll(() => acoes.evaluate((faixa) => {
+      const { top, bottom } = faixa.getBoundingClientRect();
+      return Array.from(faixa.parentElement?.querySelectorAll('.escolha') ?? []).some((opcao) => {
+        const caixa = opcao.getBoundingClientRect();
+        const inicio = Math.max(top, caixa.top);
+        const fim = Math.min(bottom, caixa.bottom);
+        return inicio < fim && faixa.contains(
+          document.elementFromPoint(caixa.x + caixa.width / 2, (inicio + fim) / 2),
+        );
+      });
+    }), { message: 'parte da lista passa atrás da faixa de Continuar em 360 × 640' }).toBe(true);
+    await ultima.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await naoEncoberto(page, ultima);
+    await inteiroELivre(ultima);
+    // O degradê não participa do hit test, mas também precisa ficar abaixo do cartão.
+    await expect.poll(() => acoes.evaluate((faixa) => {
+      const cartao = faixa.parentElement?.querySelector('.escolha:last-child');
+      const degrade = getComputedStyle(faixa, '::before');
+      const altura = degrade.content === 'none' ? 0 : parseFloat(degrade.height);
+      return cartao
+        ? cartao.getBoundingClientRect().bottom + altura - faixa.getBoundingClientRect().top
+        : Infinity;
+    }), { message: 'Outra coisa inteira acima do degradê de Continuar' }).toBeLessThanOrEqual(0);
+    await ultima.tap();
+    await expect(ultima).toHaveAttribute('aria-pressed', 'true');
+    await expect(continuar).toBeEnabled();
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    const fonte = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)))
+      .toBe(2 * fonte);
+    await esperarLayout();
+    await expect.poll(() => page.evaluate(() => {
+      const raiz = document.documentElement;
+      return raiz.scrollWidth - raiz.clientWidth;
+    })).toBeLessThanOrEqual(0);
+    for (const nome of ELEMENTOS_DA_OBRA) {
+      const opcao = botao(turno, nome);
+      const { scrollWidth, clientWidth } = await opcao.evaluate((el) => ({
+        scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+      }));
+      expect(scrollWidth, nome).toBeLessThanOrEqual(clientWidth);
+    }
+  });
+});

@@ -268,18 +268,22 @@ interface Alerta { id: string; nivel: 'indispensavel' | 'sugestao'; texto: strin
 function verificar(o: Orcamento, r: Resultado): Alerta[];          // menos os descartados; indispensável não se descarta
 ```
 
-**Ordem das perguntas:** perfil (só na primeira vez: quanto quer ganhar por dia; ajudante;
-"Quanto gasta por dia com transporte e alimentação?", somando todos que vão à obra) → "Qual o
-tipo de imóvel?" (casa, apartamento, comércio, outro) → o que pintar → quais cômodos → por cômodo: tamanho (o jeito de medir se troca no próprio cartão), portas
-e janelas (já vêm 1 e 1, é confirmar), azulejo (cozinha e banheiro) → "Como estão as paredes?" (condições, "com brilho" e
-"quero bem lisa") → parte afetada → "Como está o teto?" (Bom, Mofo, Descascando, Umidade, Igual
-às paredes) → parte do teto (mofo ou descascando) → como a cor muda → "Qual a cor nova?" (opcional,
-só se a cor muda; nomes prontos, texto livre ou "Definir depois") → "Algum cômodo está
-diferente?" (o diferente tem estado, teto e cor próprios) → áreas externas → horas de buracos →
-conserto da umidade → peças → piso → móveis → proteger piso → execução → andaime (só externo ou
-pé-direito > 3 m) → quem compra o material → cidade (se o profissional compra ou há andaime, que
-tem preço por estado). Nome do cliente só na proposta. Repintar um quarto sem mudar a cor: 12
-perguntas depois do perfil.
+**Ordem das perguntas.** Quando falta o perfil, o guia pergunta a diária, se
+há ajudante e o gasto com transporte e alimentação. A primeira pergunta da
+obra é **O que vai pintar?** (`elementos`), com todas as superfícies. Em
+seguida, **Qual o tipo de imóvel?** (`imovel`) só aparece se houver paredes
+de dentro, tetos, paredes de fora ou fachada.
+
+Para paredes internas e tetos, o guia pede os cômodos e, conforme a superfície,
+tamanho, vãos, azulejos, estado, parte afetada e cor. O que vem depois depende
+da seleção: medidas e estado de áreas externas e peças, piso, móveis e proteção,
+acesso, andaime quando indicado, responsável pelos materiais e cidade quando
+for preciso um preço regional. O nome do cliente só é pedido na proposta.
+
+Um portão avulso, com perfil já salvo, passa pela seleção inicial, pela
+descrição da peça (quantidade, medidas, material, tipo, estado e acabamento),
+pelo acesso e pela compra de materiais. A cidade aparece se for necessária.
+A regra de altura que já existe decide se cabe perguntar pelo andaime.
 
 **Tamanho:** não há pergunta "como quer medir". `tamanho:<id>` existe sempre, com as referências
 em `opcoes`; responder grava `jeitoDeMedir` = o `modo` usado. Cada cômodo pode ser medido de um
@@ -298,9 +302,23 @@ cômodo (ou a geral, se só há um) apaga essa escolha. A resposta mais nova val
 `null` indica superfície sem pintura e `''`, cor a definir. Se só o teto é pintado, recebe a cor
 do cômodo. Se as paredes também são pintadas, elas recebem essa cor e o teto fica branco.
 
-**Tipo de imóvel:** em `apartamento` não se oferecem paredes externas, fachada, muro nem portões;
-trocar para ele apaga o que estava marcado desses (e, se não sobra nada, pergunta de novo o que
-pintar). O tipo sai na proposta como subtítulo.
+**Tipo de imóvel.** Paredes de fora, fachada, muro ou portão tornam
+**Apartamento** indisponível. Se a pessoa acrescentar um desses a um
+apartamento, o elemento entra. O guia pede o imóvel novamente quando a
+seleção ainda requer essa pergunta. Só portão, grade, porta, janela, muro,
+piso ou outra coisa dispensa a pergunta e usa uma descrição da obra sem
+atribuir casa ou cômodo à peça.
+
+**Outra coisa.** A pessoa informa um nome curto e escolhe alvenaria, ferro ou
+madeira. A alvenaria usa o diagnóstico existente de área externa. Ferro e
+madeira usam os preparos e acabamentos das peças, como remoção de ferrugem,
+esmalte ou verniz, com a área em m² e as referências que já estão no catálogo.
+O que falta de referência segue pendente e aparece no orçamento. O nome da
+peça acompanha o resumo, a lista de compras e a proposta.
+
+**Orçamentos anteriores.** O esquema aceita os dados sem os campos novos.
+`outros` sem material vale como alvenaria. Reabrir rascunhos e salvos preserva
+o total e as respostas gravadas, inclusive o imóvel quando foi informado.
 
 **Respostas que mudam outras:** se sobra um cômodo só e ele era diferente (e já descrito), o
 diagnóstico dele vira o geral; se a fachada entra ou sai, o andaime é perguntado de novo (o tipo
@@ -397,7 +415,7 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
 - Em nenhum PDF aparece a origem do preço nem "Pesquisado por IA".
 - Com incerteza ou `nao-sei`: "Orçamento preliminar, sujeito à confirmação das medidas no local."
 - Se houver nome do profissional, ele fica em destaque e **Orçamento de pintura** vira subtítulo.
-  O cabeçalho indica o tipo de imóvel quando for casa, apartamento ou comércio. As exclusões
+  O cabeçalho indica o tipo de imóvel quando ele se aplica: casa, apartamento ou comércio. As exclusões
   por umidade valem em qualquer superfície pintada, teto inclusive.
 - **Lista de compras:** "O cliente compra", "Eu compro", "Confira se já tem", com quantidade e
   embalagem por cor nas tintas de parede e teto. Vai por texto no WhatsApp ou em PDF, sem preços.

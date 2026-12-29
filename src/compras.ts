@@ -213,6 +213,25 @@ export function listaDeCompras(o: Orcamento, r: Resultado): ListaDeCompras {
   };
 }
 
+export function detalhesDasPecas(o: Orcamento): { id: string; nome: string; detalhes: string }[] {
+  const materiais = new Map<string, string>();
+  const registrar = (id: string, material: string, acabamento?: string): void => {
+    materiais.set(id, acabamento
+      ? `Material: ${material} · Acabamento: ${acabamento}`
+      : `Material: ${material}`);
+  };
+  for (const p of o.guia?.pecas ?? []) registrar(p.id, p.material, p.acabamento);
+  for (const a of o.guia?.externas ?? []) {
+    if (a.elemento !== 'outros' || !a.material) continue;
+    registrar(a.id, a.material, a.material === 'alvenaria' ? undefined : a.acabamento);
+  }
+  const comServico = new Set(o.servicos.map((s) => s.ambienteId));
+  return o.ambientes.flatMap(({ id, nome }) => {
+    const detalhes = materiais.get(id);
+    return detalhes && comServico.has(id) ? [{ id, nome, detalhes }] : [];
+  });
+}
+
 /** Para o WhatsApp: sem preço, endereço nem telefone. */
 export function textoDaLista(o: Orcamento, r: Resultado): string {
   const lista = listaDeCompras(o, r);
@@ -221,5 +240,6 @@ export function textoDaLista(o: Orcamento, r: Resultado): string {
       ? []
       : [[`${titulo}:`, ...lista[chave].map((i) => `- ${i.nome}: ${i.quantidade}`)].join('\n')],
   );
-  return ['Lista de compras da pintura', ...blocos].join('\n\n');
+  const pecas = detalhesDasPecas(o).map(({ nome, detalhes }) => `- ${nome} — ${detalhes}`);
+  return ['Lista de compras da pintura', ...(pecas.length ? [pecas.join('\n')] : []), ...blocos].join('\n\n');
 }

@@ -10,12 +10,14 @@ import {
   gravarRascunho,
   guardarChave,
   guardarMenuRecolhido,
+  guardarTextoDaConversa,
   importarDados,
   itensIgnorados,
   lerChave,
   lerConfig,
   lerMenuRecolhido,
   lerRascunho,
+  lerTextoDaConversa,
   listar,
   listarRascunhos,
   obter,
@@ -24,7 +26,11 @@ import {
   salvarConfig,
 } from './armazenamento';
 import { calcular } from './calculo';
-import type { Diagnostico } from './guia/tipos';
+import { montar } from './guia/montar';
+import { novasRespostas, proxima, responder } from './guia/perguntas';
+import type { Diagnostico, RespostasGuia } from './guia/tipos';
+import { novoOrcamento } from './padroes';
+import { PERFIL_INICIAL } from './telas/perfil';
 import type { MensagemConversa, Orcamento } from './tipos';
 
 class ArmazenamentoFalso {
@@ -234,6 +240,61 @@ describe('orçamentos', () => {
     };
     salvar(o);
     expect(obter(o.id)?.insumos[0]?.embalagens[0]?.preco.origem).toMatchObject({ url: null });
+  });
+});
+
+describe('texto não enviado', () => {
+  it('guarda um texto por ID só na aba e remove o registro ao esvaziar', () => {
+    guardarTextoDaConversa('a', ' Primeira linha\nSegunda linha ');
+    guardarTextoDaConversa('b', 'Outra conversa');
+
+    expect(lerTextoDaConversa('a')).toBe(' Primeira linha\nSegunda linha ');
+    expect(lerTextoDaConversa('b')).toBe('Outra conversa');
+    expect(lerTextoDaConversa('nova')).toBe('');
+    expect(local.length).toBe(0);
+
+    vi.stubGlobal('sessionStorage', new ArmazenamentoFalso());
+    expect(lerTextoDaConversa('a')).toBe('');
+    vi.stubGlobal('sessionStorage', sessao);
+
+    guardarTextoDaConversa('a', '');
+    expect(sessao.length).toBe(1);
+    expect(lerTextoDaConversa('a')).toBe('');
+    expect(lerTextoDaConversa('b')).toBe('Outra conversa');
+  });
+
+  it('fica fora do orçamento e da exportação e some ao excluir', () => {
+    salvar(exemplo('a'));
+    guardarTextoDaConversa('a', 'Texto privado');
+    guardarTextoDaConversa('b', 'Outro texto');
+
+    expect(obter('a')).toEqual(exemplo('a'));
+    expect(exportarDados()).not.toContain('Texto privado');
+
+    excluir('a');
+    expect(lerTextoDaConversa('a')).toBe('');
+    expect(lerTextoDaConversa('b')).toBe('Outro texto');
+  });
+
+  it('só apaga com o rascunho se não houver um orçamento salvo', () => {
+    salvar(exemplo('a'));
+    for (const id of ['a', 'b']) {
+      gravarRascunho(exemplo(id));
+      guardarTextoDaConversa(id, 'Em edição');
+      apagarRascunho(id);
+    }
+    expect(lerTextoDaConversa('a')).toBe('Em edição');
+    expect(lerTextoDaConversa('b')).toBe('');
+  });
+
+  it('tolera falta de espaço e indisponibilidade da sessão', () => {
+    sessao.cheio = true;
+    expect(() => guardarTextoDaConversa('a', 'Em edição')).not.toThrow();
+    expect(lerTextoDaConversa('a')).toBe('');
+
+    vi.stubGlobal('sessionStorage', undefined);
+    expect(lerTextoDaConversa('a')).toBe('');
+    expect(() => guardarTextoDaConversa('a', '')).not.toThrow();
   });
 });
 
@@ -904,5 +965,55 @@ describe('menu recolhido', () => {
     vi.stubGlobal('localStorage', { getItem: bloqueado, setItem: bloqueado });
     expect(lerMenuRecolhido()).toBe(false);
     expect(() => guardarMenuRecolhido(true)).not.toThrow();
+  });
+});
+
+describe('G7: leitura do orçamento guiado de antes do novo roteiro', () => {
+  const perfil = { ...PERFIL_INICIAL, diaria: 20000 };
+  const antigas: RespostasGuia = {
+    ...novasRespostas(),
+    imovel: 'casa',
+    elementos: ['outros'],
+    externas: [{
+      id: 'outros', elemento: 'outros', nome: 'Outra área',
+      larguraM: null, alturaM: null, areaM2: 12, diagnostico: null,
+    }],
+    execucao: 'normal',
+    materiais: 'cliente',
+    andaime: 'nao',
+    respondidas: ['imovel', 'elementos', 'area:outros', 'estado:outros', 'cor:outros', 'execucao', 'andaime', 'materiais'],
+  };
+
+  it('preserva preço e respostas no salvo e no rascunho antigos', () => {
+    const montado = montar(novoOrcamento('2027-01-01'), antigas, perfil);
+    const antigo = {
+      ...montado,
+      guia: { ...antigas, respondidas: montado.guia?.respondidas ?? antigas.respondidas },
+    };
+    const antes = calcular(antigo);
+    expect(antes.total).not.toBeNull();
+    salvar(antigo);
+    expect(gravarRascunho(antigo)).toBe(true);
+    for (const lido of [obter(antigo.id), lerRascunho(antigo.id)]) {
+      if (!lido?.guia) throw new Error('Faltou o guia antigo');
+      expect(lido.guia).toEqual(antigo.guia);
+      expect(calcular(lido).total).toBe(antes.total);
+      expect(proxima(lido.guia, { perfil, temRegiao: false })).toBeNull();
+      expect(lido.servicos.map((s) => s.catalogoId)).toEqual(['pintura-parede-externa']);
+      expect(calcular(montar(lido, lido.guia, perfil)).total).toBe(antes.total);
+    }
+  });
+
+  it('persiste o material, o acabamento e o nome de uma nova área', () => {
+    const base = responder(novasRespostas(), 'elementos', ['outros']);
+    const g = responder(base, 'area:outros', {
+      nome: 'Pergolado', material: 'madeira', estadoPeca: 'nova',
+      acabamento: 'verniz', areaM2: 12, larguraM: null, alturaM: null,
+    });
+    const o = montar(novoOrcamento('2027-01-01'), g, perfil);
+    salvar(o);
+    expect(obter(o.id)?.guia?.externas[0]).toMatchObject({
+      nome: 'Pergolado', material: 'madeira', estadoPeca: 'nova', acabamento: 'verniz', areaM2: 12,
+    });
   });
 });

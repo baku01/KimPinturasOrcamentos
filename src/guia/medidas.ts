@@ -1,6 +1,6 @@
 // Das respostas de tamanho para ambientes do orçamento. Tamanhos de referência:
 // docs/pesquisa/estimativas-e-preco.md, seção 1.
-import type { Ambiente, Vao } from '../tipos';
+import type { Ambiente, Orcamento, Vao } from '../tipos';
 import type { AreaExterna, Comodo, Peca, TipoComodo, Vaos } from './tipos';
 
 export const PE_DIREITO_M = 2.6; // hipótese
@@ -201,8 +201,35 @@ export function rolosDeFita(a: Ambiente): number {
   return metros > 0 ? (metros * 1.1) / ROLO_DE_FITA_M : 0;
 }
 
+export function faltaIdentificarArea(a: AreaExterna): boolean {
+  return a.elemento === 'outros' && a.material !== undefined &&
+    (a.material === null || !a.nome.trim());
+}
+
+export function areaDeAlvenaria(a: AreaExterna): boolean {
+  return !faltaIdentificarArea(a) && a.material !== 'ferro' && a.material !== 'madeira';
+}
+
 export function areaExterna(a: AreaExterna): number {
   return a.areaM2 ?? duasCasas((a.larguraM ?? NaN) * (a.alturaM ?? NaN));
+}
+
+export const somarMedidasDeArea = (a: number, b: number): number => duasCasas(a + b);
+
+export function areasSomaveis(externas: readonly AreaExterna[], elemento: AreaExterna['elemento']): AreaExterna[] {
+  return externas.filter((a) => a.elemento === elemento &&
+    (elemento !== 'outros' || a.material === undefined));
+}
+
+export function areaComMedidaAvancada(o: Orcamento, a: AreaExterna): AreaExterna {
+  const anterior = o.guia?.externas.find((x) => x.id === a.id);
+  const area = areaExterna(a);
+  // Uma resposta no turno tem precedência sobre a medida anterior da edição avançada.
+  if (!anterior || !Object.is(areaExterna(anterior), area)) return a;
+  const medida = o.ambientes.find((x) => x.id === a.id)?.medidas;
+  if (medida?.tipo !== 'area' || !(medida.areaM2 > 0) ||
+      !Number.isFinite(medida.areaM2) || medida.areaM2 === area) return a;
+  return { ...a, larguraM: null, alturaM: null, areaM2: medida.areaM2 };
 }
 
 export const areaDaPeca = (p: Peca): number =>

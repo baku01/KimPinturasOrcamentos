@@ -1,6 +1,7 @@
 // A conversa como tela: recarregar e ficar sem internet, larguras, alvos de toque e teclado.
 import type { Locator, Page } from '@playwright/test';
 import {
+  PRIMEIRA_PERGUNTA_DA_OBRA,
   ROTA_DE_CONVERSA,
   TITULO_CONVERSA,
   aguardarControle,
@@ -24,6 +25,7 @@ import {
   MEDIDO,
   comPerfil,
   conversar,
+  escolherElementos,
   marcar,
   opcao,
   perguntaAtiva,
@@ -90,9 +92,12 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   const outra = await context.newPage();
   const pergunta = 'Qual o tipo de imóvel?';
   const inicio = (aba: Page) => perguntaAtiva(aba).getByRole('heading', {
-    name: pergunta, exact: true,
+    name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true,
   });
-  const escolherImovel = (aba: Page, nome: string) => opcao(perguntaAtiva(aba), nome).click();
+  const responderImovel = async (aba: Page, nome: string) => {
+    await escolherElementos(aba, 'Paredes de dentro');
+    await opcao(perguntaAtiva(aba), nome).click();
+  };
   const resposta = (aba: Page, nome: string) =>
     aba.getByRole('listitem')
       .filter({ has: botao(aba, `Mudar: ${pergunta}`) })
@@ -104,21 +109,28 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(inicio(page)).toBeVisible();
   await outra.goto('./');
   await expect(inicio(outra)).toBeVisible();
-  await escolherImovel(outra, 'Apartamento');
+  await responderImovel(outra, 'Apartamento');
   await expect(resposta(outra, 'Apartamento')).toBeVisible();
+  await expect.poll(() => new URL(outra.url()).hash).toMatch(ROTA_DE_CONVERSA);
+  const enderecoDoApartamento = outra.url();
 
   const novaAba = await context.newPage();
   await novaAba.goto('./');
   await expect(resposta(novaAba, 'Apartamento')).toBeVisible();
+  await expect(novaAba).toHaveURL(enderecoDoApartamento);
   await novaAba.close();
 
   await page.reload();
   await expect(inicio(page)).toBeVisible();
   await expect(resposta(page, 'Apartamento')).toHaveCount(0);
-  await escolherImovel(page, 'Casa');
+  await responderImovel(page, 'Casa');
   await expect(resposta(page, 'Casa')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash).toMatch(ROTA_DE_CONVERSA);
+  const enderecoDaCasa = page.url();
+  expect(enderecoDaCasa).not.toBe(enderecoDoApartamento);
 
   await outra.reload();
+  await expect(outra).toHaveURL(enderecoDoApartamento);
   await expect(resposta(outra, 'Apartamento')).toBeVisible();
   await expect(resposta(outra, 'Casa')).toHaveCount(0);
 
@@ -131,6 +143,7 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(inicio(outra)).toBeVisible();
   await expect(resposta(outra, 'Apartamento').or(resposta(outra, 'Casa'))).toHaveCount(0);
   await page.reload();
+  await expect(page).toHaveURL(enderecoDaCasa);
   await expect(resposta(page, 'Casa')).toBeVisible();
 });
 
@@ -140,17 +153,19 @@ test('a primeira resposta em Nova conversa troca só o endereço e mantém o foc
   await comPerfil(page);
   await page.goto('./#/nova');
   await expect(page).toHaveURL(/#\/nova$/);
-  const imovel = perguntaAtiva(page).getByRole('heading', { name: 'Qual o tipo de imóvel?', exact: true });
-  await expect(imovel).toBeVisible();
+  const elementos = perguntaAtiva(page).getByRole('heading', {
+    name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true,
+  });
+  await expect(elementos).toBeVisible();
   const principal = page.locator('main');
   const abertura = titulo(page, TITULO_CONVERSA);
   await abertura.evaluate((e) => { e.dataset.aberturaDoTeste = 'original'; });
   await principal.evaluate((e) => { e.dataset.paginaDoTeste = 'original'; });
   const entradasAntes = await page.evaluate(() => history.length);
 
-  await opcao(perguntaAtiva(page), 'Casa').click();
+  await escolherElementos(page, 'Paredes de dentro');
   await expect.poll(() => new URL(page.url()).hash).toMatch(ROTA_DE_CONVERSA);
-  const seguinte = perguntaAtiva(page).getByRole('heading', { name: 'O que vai pintar?', exact: true });
+  const seguinte = perguntaAtiva(page).getByRole('heading', { name: 'Qual o tipo de imóvel?', exact: true });
   await expect(seguinte).toBeFocused();
   await expect(principal).toHaveAttribute('data-pagina-do-teste', 'original');
   await expect(abertura).toHaveAttribute('data-abertura-do-teste', 'original');
@@ -256,8 +271,8 @@ test('só com o teclado, e cada pergunta nova recebe o foco', async ({ page }, i
     [/quer ganhar por dia/, digitar({ 'Por dia de trabalho (R$)': '200' })],
     [/ajudante/i, (turno) => acionar(botao(turno, 'Trabalho sozinho'))],
     [/gasta/i, digitar({ 'Condução por dia (R$)': '12', 'Comida por dia (R$)': '25' })],
-    [/tipo de imóvel/, escolher('Casa')],
     [/O que vai pintar/, marcarCom('Paredes de dentro')],
+    [/tipo de imóvel/, escolher('Casa')],
     [/Quais cômodos/, somar('Quarto')],
     [/Como quer medir/, escolher('No olho')],
     [/qual o tamanho/, escolher('Quarto médio')],

@@ -6,6 +6,7 @@ import {
   apagarRascunho,
   gravarRascunho,
   lerConfig,
+  lerTextoDaConversa,
   obter,
   salvar,
   salvarConfig,
@@ -38,7 +39,7 @@ import { Icone, Lata } from '../icones';
 import { contarOrcamentosGuardados, nomeDoOrcamento } from '../historico';
 import { usePdf } from '../orcamento/Resumo';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
-import { adotarEnderecoDaConversa, guardarConversa, obterConversa } from './atual';
+import { adotarEnderecoDaConversa, guardarConversa, lerConversa, obterConversa } from './atual';
 import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
@@ -57,15 +58,18 @@ const PERGUNTA_CIDADE: Pergunta = {
 };
 
 /** A conversa aberta reabre de onde parou; o orçamento novo só é gravado na primeira resposta. */
-function carregar(nova: boolean, id: string | null): { o: Orcamento; guardado: boolean } {
-  const guardado = obterConversa(nova, id);
+function carregar(nova: boolean, id: string | null) {
+  const alvo = id ?? (nova ? null : lerConversa());
+  const guardado = obterConversa(true, alvo);
   const { prestador } = lerConfig();
   if (!guardado) {
-    return { o: { ...novoOrcamento(new Date().toISOString(), prestador), versao: 2 }, guardado: false };
+    const o = novoOrcamento(new Date().toISOString(), prestador);
+    const retomado = alvo !== null && lerTextoDaConversa(alvo) !== '';
+    return { o: { ...o, id: retomado ? alvo : o.id, versao: 2 as const }, guardado: false, retomado };
   }
   // Nome informado em Configurações depois de começar também vale: sem ele o PDF sai anônimo.
   const o = !guardado.prestador.nome && prestador.nome ? { ...guardado, prestador } : guardado;
-  return { o, guardado: true };
+  return { o, guardado: true, retomado: false };
 }
 
 /** A pergunta inteira acima da barra fixa; o que não couber na tela começa pelo alto. */
@@ -191,6 +195,11 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     aoAbrir,
     aoPedirCidade: () => setEditando('cotar'),
     aguardandoCidade: editando === 'cotar',
+    identificarConversa: () => {
+      if (inicial.guardado || inicial.retomado || window.location.hash !== endereco) return;
+      guardarConversa(o.id);
+      adotarEnderecoDaConversa(endereco, o.id);
+    },
     aoEnviar: () => {
       adotarEnderecoDaConversa(endereco, o.id);
       setEditando(null);
@@ -266,7 +275,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
   }, [modo, ativa, falas, esperando, estadoDosPrecos]);
   useLayoutEffect(() => {
-    if (inicial.guardado) {
+    if (inicial.guardado || inicial.retomado) {
       guardarConversa(inicial.o.id);
       adotarEnderecoDaConversa(endereco, inicial.o.id);
     } else if (nova) {

@@ -107,7 +107,7 @@ export function Compositor({
           rows={1}
           value={ia.texto}
           maxLength={2000}
-          placeholder={destaque ? 'Ou conte tudo de uma vez' : 'Escreva sua resposta'}
+          placeholder={destaque ? 'Ex.: um portão de ferro ou as paredes da sala' : 'Escreva sua resposta'}
           aria-describedby={ia.avisoPendente ? 'aviso-ia' : undefined}
           onChange={(e) => ia.setTexto(e.target.value)}
           onKeyDown={tecla}
@@ -141,6 +141,10 @@ export function Falas({ o, ia, fila, editando }: {
   const online = useOnline();
   const conversa = editando ? (o.conversa ?? []) : falasDaEntrevista(o, fila);
   const atual = !editando && fila.length ? conversa.at(-1) : null;
+  const idAtual = atual?.perguntaId;
+  const opcoesAtuais = idAtual === 'elementos' || idAtual === 'imovel'
+    ? fila.find((p) => p.id === idAtual)?.opcoes.map((o) => o.rotulo)
+    : atual?.respostas;
   // Na abertura não há contagem nem "Fechar": vêm depois da primeira resposta.
   const comecou = o.guia !== undefined || (o.conversa?.length ?? 0) > 0;
   const ultimaAnotada = conversa.findLast((m) => m.anotado?.length)?.id;
@@ -211,7 +215,7 @@ export function Falas({ o, ia, fila, editando }: {
             {m === atual ? (
               <>
                 <div className="atalhos" role="group" aria-label={m.pergunta}>
-                  {[...new Set([...(m.respostas ?? []), 'Não sei'])].map((opcao) => (
+                  {[...new Set([...(opcoesAtuais ?? []), 'Não sei'])].map((opcao) => (
                     <button
                       key={opcao}
                       type="button"

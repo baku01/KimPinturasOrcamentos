@@ -371,6 +371,20 @@ importada traz o guia de orçamentos salvos. Mensagens da conversa e chaves
 ficam fora da cópia. Guardar uma chave permite continuar por texto a partir
 das respostas já dadas por botões.
 
+O roteiro de `src/guia` serve à conversa por botões e à IA. `elementos` vem
+antes de `imovel`. A seleção determina se o imóvel e os cômodos são relevantes
+e quais imóveis podem ser escolhidos. Acrescentar uma superfície incompatível
+com apartamento mantém a seleção e volta a pedir o imóvel quando necessário.
+As instruções da IA seguem essa fila. Por exemplo, uma mensagem com o material,
+as medidas e a ferrugem do portão alimenta a resposta da peça e segue para o
+que ainda falta.
+
+Em **Outra coisa**, o nome acompanha a superfície no resultado, nas compras
+e na proposta. O cálculo usa as regras existentes de alvenaria ou de peças
+de ferro e madeira, em m². O armazenamento aceita os campos novos ausentes e
+trata as áreas antigas sem material como alvenaria. A leitura mantém a conta
+e as respostas gravadas.
+
 Blocos do orçamento:
 
 1. **Cliente e região:** GPS ou CEP/cidade; negar o GPS mostra os campos.
