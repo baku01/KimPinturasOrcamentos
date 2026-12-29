@@ -201,6 +201,15 @@ export function rolosDeFita(a: Ambiente): number {
   return metros > 0 ? (metros * 1.1) / ROLO_DE_FITA_M : 0;
 }
 
+export function faltaIdentificarArea(a: AreaExterna): boolean {
+  return a.elemento === 'outros' && a.material !== undefined &&
+    (a.material === null || !a.nome.trim());
+}
+
+export function areaDeAlvenaria(a: AreaExterna): boolean {
+  return !faltaIdentificarArea(a) && a.material !== 'ferro' && a.material !== 'madeira';
+}
+
 export function areaExterna(a: AreaExterna): number {
   return a.areaM2 ?? duasCasas((a.larguraM ?? NaN) * (a.alturaM ?? NaN));
 }

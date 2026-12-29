@@ -12,7 +12,7 @@ import {
 import { ambienteDoComodo, areaExterna, dimensoes, REFERENCIAS, tudoAzulejado } from '../../guia/medidas';
 import { montar } from '../../guia/montar';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
-import { novasRespostas, perguntas, PULADA, type Pergunta } from '../../guia/perguntas';
+import { novasRespostas, perguntarImovel, perguntas, PULADA, type Pergunta } from '../../guia/perguntas';
 import type { RespostasGuia, Tamanho } from '../../guia/tipos';
 import type { PedidoConversa, RespostaConversa } from '../../ia/conversa';
 import type { Cotacao, ItemDePreco } from '../../ia/cotacao';
@@ -104,7 +104,9 @@ export function falasDaEntrevista(o: Orcamento, fila: Pergunta[]): MensagemConve
   const vencida =
     ultima?.perguntaId &&
     (!item || (item.texto !== ultima.pergunta && TEXTOS_QUE_MUDAM.includes(ultima.pergunta ?? '')));
-  if (!primeira || (ultima?.pergunta && !vencida)) return falas;
+  const imovelAntigo = !ultima?.perguntaId && ultima?.pergunta === 'Qual o tipo de imóvel?' &&
+    primeira?.id !== 'imovel';
+  if (!primeira || (ultima?.pergunta && !vencida && !imovelAntigo)) return falas;
   return [
     ...falas,
     { id: `pergunta-${ultima?.id ?? 'inicio'}`, de: 'ia', texto: '', ...perguntaDoGuia(primeira) },
@@ -681,8 +683,12 @@ export function fecharTurno(a: {
     const alvo = restantes.find((p) => p.id === citada?.id) ?? primeira;
     // O texto do assunto citado mudou (era o outro gasto): vale a pergunta do app.
     const mudou = alvo.id === citada?.id && alvo.texto !== citada.texto;
+    // O escopo pode abrir ou fechar a pergunta de imóvel no meio da resposta.
+    const mudouEscopo = (o.guia?.elementos ?? []).join() !== g.elementos.join();
+    const usarFila = primeira.id === 'imovel' ||
+      (mudouEscopo && g.elementos.length > 0 && !perguntarImovel(g));
     const doGuia =
-      indispensavel ?? repetida ?? (!resposta.pergunta ? primeira : mudou ? alvo : null);
+      indispensavel ?? repetida ?? (usarFila || !resposta.pergunta ? primeira : mudou ? alvo : null);
     if (doGuia) {
       Object.assign(fala, perguntaDoGuia(doGuia));
     } else {

@@ -27,6 +27,8 @@ import {
   marcadasDoEstado,
   novasRespostas,
   perguntas,
+  perguntarImovel,
+  permiteApartamento,
   quemCompraTinta,
   responder,
   tamanhoEmTexto,
@@ -168,6 +170,10 @@ export const mudanca = z.union([
     larguraM: metros.describe('Largura ou comprimento.'),
     alturaM: metros,
     areaM2: area,
+    nome: texto.nullable().describe('Nome curto para outra coisa, somente com area "outros".'),
+    material: z.enum(['alvenaria', 'madeira', 'ferro']).nullable(),
+    estadoPeca: z.enum(['nova', 'boa', 'ruim', 'ferrugem']).nullable(),
+    acabamento: z.enum(['esmalte', 'verniz']).nullable(),
   }),
   z.strictObject({
     tipo: z.literal('peca'),
@@ -277,6 +283,9 @@ export interface ObraParaIA {
     nome: string;
     tamanho: string | null;
     estado: EstadoParaIA | null;
+    material?: AreaExterna['material'];
+    estadoPeca?: AreaExterna['estadoPeca'];
+    acabamento?: AreaExterna['acabamento'];
   }[];
   pecas: Omit<Peca, 'id'>[];
   pisoM2: number | null;
@@ -302,7 +311,7 @@ export function obraParaIA(r: RespostasGuia): ObraParaIA {
         }
       : null;
   return {
-    imovel: r.imovel,
+    imovel: perguntarImovel(r) ? r.imovel : null,
     elementos: r.elementos,
     comodos: r.comodos.map((c) => ({
       nome: c.nome,
@@ -322,6 +331,11 @@ export function obraParaIA(r: RespostasGuia): ObraParaIA {
       nome: a.nome,
       tamanho: medidaDeFora(a),
       estado: estado(a.diagnostico),
+      ...(a.elemento === 'outros' ? {
+        material: a.material === undefined ? 'alvenaria' : a.material,
+        estadoPeca: a.estadoPeca,
+        acabamento: a.acabamento,
+      } : {}),
     })),
     pecas: r.pecas.map((p) => ({
       elemento: p.elemento,
@@ -520,13 +534,9 @@ const contar = (comodos: readonly Comodo[]): Partial<Record<TipoComodo, number>>
   return total;
 };
 
-/** Põe um elemento no que vai ser pintado. Falso: não cabe no tipo de imóvel. */
-function garantir(p: Passo, elemento: Elemento): boolean {
-  if (p.r.elementos.includes(elemento)) return true;
-  gravar(p, 'elementos', [...p.r.elementos, elemento]);
-  if (p.r.elementos.includes(elemento)) return true;
-  p.recusadas.push(`Em apartamento o app não orça ${ELEMENTO[elemento]}.`);
-  return false;
+/** Põe um elemento no que vai ser pintado. */
+function garantir(p: Passo, elemento: Elemento): void {
+  if (!p.r.elementos.includes(elemento)) gravar(p, 'elementos', [...p.r.elementos, elemento]);
 }
 
 function mudarElementos(p: Passo, m: De<'elementos'>): void {
@@ -535,9 +545,6 @@ function mudarElementos(p: Passo, m: De<'elementos'>): void {
   gravar(p, 'elementos', pedidos);
   for (const e of m.incluir) {
     if (p.r.elementos.includes(e)) p.feitas.push(`Vai pintar: ${ELEMENTO[e]}`);
-    else if (!m.tirar.includes(e)) {
-      p.recusadas.push(`Em apartamento o app não orça ${ELEMENTO[e]}.`);
-    }
   }
   for (const e of m.tirar) p.feitas.push(`Sem ${ELEMENTO[e]}`);
 }
@@ -895,7 +902,7 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     p.recusadas.push(`Não há ${ELEMENTO[m.area]} no orçamento. Quer incluir?`);
     return;
   }
-  if (!garantir(p, m.area)) return;
+  garantir(p, m.area);
   const [atual, outra] = p.r.externas.filter((a) => a.elemento === m.area);
   if (!atual) return;
   const anterior = p.o.guia?.externas.find((a) => a.id === atual.id);
@@ -908,7 +915,8 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     alvo = {
       ...atual,
       id: `${m.area}-2`,
-      nome: `${atual.nome} 2`,
+      nome: m.area === 'outros' ? '' : `${atual.nome} 2`,
+      ...(m.area === 'outros' ? { material: null, estadoPeca: undefined, acabamento: undefined } : {}),
       larguraM: null,
       alturaM: null,
       areaM2: null,
@@ -928,10 +936,22 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
       };
     }
   }
+  const id = `area:${alvo.id}`;
+  const nome = m.nome?.trim();
+  if (m.area === 'outros' && (nome || m.material || m.estadoPeca || m.acabamento)) {
+    const material = m.material ?? (alvo.material === undefined ? 'alvenaria' : alvo.material);
+    const estado = m.estadoPeca ?? alvo.estadoPeca ?? 'boa';
+    p.r = responder(p.r, id, {
+      ...(nome ? { nome } : {}),
+      material,
+      estadoPeca: material === 'madeira' && estado === 'ferrugem' ? 'ruim' : estado,
+      acabamento: material === 'ferro' ? 'esmalte' : m.acabamento ?? alvo.acabamento ?? 'esmalte',
+    });
+  }
   if (m.areaM2 !== null) {
-    p.r = responder(p.r, `area:${alvo.id}`, { larguraM: null, alturaM: null, areaM2: m.areaM2 });
+    p.r = responder(p.r, id, { larguraM: null, alturaM: null, areaM2: m.areaM2 });
   } else if (m.larguraM !== null || m.alturaM !== null) {
-    p.r = responder(p.r, `area:${alvo.id}`, {
+    p.r = responder(p.r, id, {
       larguraM: m.larguraM ?? alvo.larguraM,
       alturaM: m.alturaM ?? alvo.alturaM,
       areaM2: null,
@@ -939,8 +959,10 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
   }
   const a = p.r.externas.find((x) => x.id === alvo.id) ?? p.r.externas.find((x) => x.id === m.area);
   if (a) {
-    p.feitas = p.feitas.filter((s) => !s.startsWith(`${a.nome}: `));
-    p.feitas.push(`${a.nome}: ${medidaDeFora(a) ?? 'falta o tamanho'}`);
+    const nome = a.nome || 'Outra coisa';
+    const medida = medidaDeFora(a) ?? 'falta o tamanho';
+    p.feitas = p.feitas.filter((s) => !s.startsWith(`${nome}: `));
+    p.feitas.push(`${nome}: ${a.material ? `${a.material}, ` : ''}${medida}`);
   }
 }
 
@@ -983,7 +1005,7 @@ function mudarPeca(p: Passo, m: De<'peca'>): void {
       p.recusadas.push(`Quantas ${ELEMENTO[elemento]} são?`);
       return;
     }
-    if (!garantir(p, elemento)) return;
+    garantir(p, elemento);
     const padrao = PECAS_PADRAO[elemento];
     const larguraM = m.larguraM ?? base?.larguraM ?? padrao.larguraM;
     const alturaM = m.alturaM ?? base?.alturaM ?? padrao.alturaM;
@@ -1015,7 +1037,8 @@ function mudarPiso(p: Passo, m: De<'piso'>): void {
   if (m.areaM2 !== null) {
     if (p.r.comodos.length > 0) {
       p.recusadas.push('Com cômodos, a área do piso vem do tamanho de cada um.');
-    } else if (garantir(p, 'pisos')) {
+    } else {
+      garantir(p, 'pisos');
       gravar(p, 'piso', m.areaM2);
       p.feitas.push(`Piso: ${decimal(m.areaM2)} m²`);
     }
@@ -1203,10 +1226,10 @@ function mudarEstado(p: Passo, m: De<'estado'>): void {
     return;
   }
   if (m.onde === 'teto' && !p.r.elementos.includes('tetos')) {
-    if (!garantir(p, 'tetos')) return;
+    garantir(p, 'tetos');
     p.supostas.push('Pintar o teto de todos os cômodos');
   }
-  if (m.onde === 'paredes' && !garantir(p, 'paredes-internas')) return;
+  if (m.onde === 'paredes') garantir(p, 'paredes-internas');
   const paredes = p.r.elementos.includes('paredes-internas');
   const alvos = alvosDoComodo(p, m.comodo, m.nome);
   for (const alvo of alvos) {
@@ -1500,14 +1523,6 @@ export function aplicarMudancas(
 
   const comodos = de('comodo');
   for (const m of de('cidade')) mudarCidade(p, m);
-  for (const m of de('imovel')) {
-    const antes = p.r.elementos;
-    gravar(p, 'imovel', m.imovel);
-    p.feitas.push(`Imóvel: ${m.imovel === 'comercio' ? 'comércio' : m.imovel}`);
-    for (const e of antes) {
-      if (!p.r.elementos.includes(e)) p.feitas.push(`Sem ${ELEMENTO[e]} em apartamento`);
-    }
-  }
   const elementos = de('elementos');
   // Uma troca em dois itens não pode apagar o cômodo entre tirar as paredes e incluir o teto.
   if (elementos.length > 0) {
@@ -1605,6 +1620,18 @@ export function aplicarMudancas(
   }
   for (const m of de('andaime')) mudarAndaime(p, m);
 
+  for (const m of de('imovel')) {
+    if (m.imovel === 'apartamento' && !permiteApartamento(p.r)) {
+      if (perguntarImovel(p.r)) p.recusadas.push('Escolha outro tipo de imóvel para o que vai pintar.');
+      continue;
+    }
+    if (p.r.elementos.length > 0 && !perguntarImovel(p.r)) continue;
+    gravar(p, 'imovel', m.imovel);
+    if (perguntarImovel(p.r)) p.feitas.push(`Imóvel: ${m.imovel === 'comercio' ? 'comércio' : m.imovel}`);
+  }
+  if (inicial.imovel === 'apartamento' && p.r.imovel === null && perguntarImovel(p.r)) {
+    p.feitas.push('Mantive o que vai pintar. Escolha o tipo de imóvel de novo.');
+  }
   if (p.r !== inicial) p.o = montar(p.o, p.r, perfil);
 
   if (demaos.length > 0) {

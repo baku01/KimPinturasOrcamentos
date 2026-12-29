@@ -19,7 +19,7 @@
 //   horas-buracos, horas-moveis   número, ou null em "Não sei agora"
 //   piso              número
 //   conserto-umidade  'sim' | 'nao'
-//   area:<id>         { larguraM, alturaM, areaM2 }, com null no que não informou
+//   area:<id>         medidas, e para 'outros' também nome, material, estadoPeca e acabamento
 //   peca:<elemento>   Peca sem `id` e `elemento`, ou uma lista delas
 //   moveis            'vazio' | 'poucos' | 'muitos'
 //   proteger          'sim' | 'nao'
@@ -39,8 +39,10 @@ import {
   AZULEJO_ATE_O_TETO,
   PECAS_PADRAO,
   REFERENCIAS,
+  areaDeAlvenaria,
   areaExterna,
   dimensoes,
+  faltaIdentificarArea,
   vaosPadrao,
 } from './medidas';
 import type {
@@ -265,10 +267,12 @@ const CORES = [
   opcao('viva', 'Cor forte', 'balde', 'Amarelo, vermelho, laranja...'),
 ];
 
-// Em apartamento não se oferece área de fora nem portão.
-const FORA_DO_APARTAMENTO: readonly string[] = ['paredes-externas', 'fachada', 'muro', 'portoes'];
-const cabeNoImovel = (imovel: Imovel | null, elemento: string): boolean =>
-  imovel !== 'apartamento' || !FORA_DO_APARTAMENTO.includes(elemento);
+const FORA_DO_APARTAMENTO: readonly Elemento[] = ['paredes-externas', 'fachada', 'muro', 'portoes'];
+export const permiteApartamento = (r: RespostasGuia): boolean =>
+  !r.elementos.some((e) => FORA_DO_APARTAMENTO.includes(e));
+
+export const perguntarImovel = (r: RespostasGuia): boolean =>
+  r.elementos.some((e) => INTERNOS.includes(e) || e === 'paredes-externas' || e === 'fachada');
 
 const INTERNOS: Elemento[] = ['paredes-internas', 'tetos'];
 const EXTERNOS = ['paredes-externas', 'fachada', 'muro', 'outros'] as const;
@@ -297,7 +301,7 @@ const diagnosticos = (r: RespostasGuia): Diagnostico[] =>
   [
     ...r.comodos.map((c) => c.diagnostico ?? r.paredes),
     ...(temParedesETetos(r) ? r.comodos.map((c) => tetoDoComodo(r, c)) : []),
-    ...r.externas.map((a) => a.diagnostico),
+    ...r.externas.filter(areaDeAlvenaria).map((a) => a.diagnostico),
   ].filter((d): d is Diagnostico => d !== null && d !== undefined);
 
 const tem = (r: RespostasGuia, condicao: Condicao): boolean =>
@@ -342,10 +346,12 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     });
   }
 
-  perguntar('imovel', 'obra', 'uma', 'Qual o tipo de imóvel?', { opcoes: IMOVEIS });
-  perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', {
-    opcoes: ELEMENTOS.filter((o) => cabeNoImovel(r.imovel, o.valor)),
-  });
+  perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', { opcoes: ELEMENTOS });
+  if (perguntarImovel(r)) {
+    perguntar('imovel', 'obra', 'uma', 'Qual o tipo de imóvel?', {
+      opcoes: permiteApartamento(r) ? IMOVEIS : IMOVEIS.filter((o) => o.valor !== 'apartamento'),
+    });
+  }
 
   if (temInterno(r)) {
     perguntar('comodos', 'obra', 'contadores', 'Quais cômodos?', { opcoes: COMODOS });
@@ -465,11 +471,15 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
   }
 
   for (const area of r.externas) {
-    perguntar(`area:${area.id}`, 'tamanho', 'area', `${area.nome}: qual o tamanho?`, {
+    const faltaIdentificar = faltaIdentificarArea(area);
+    const texto = faltaIdentificar
+      ? 'O que é, de que material e qual o tamanho?'
+      : `${area.nome}: qual o tamanho?`;
+    perguntar(`area:${area.id}`, 'tamanho', 'area', texto, {
       alvo: area.id,
       ajuda: 'Largura e altura, ou os metros quadrados.',
     });
-    if (area.id === area.elemento) {
+    if (area.id === area.elemento && areaDeAlvenaria(area)) {
       diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
     }
   }
@@ -735,11 +745,18 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       };
     }
     case 'area': {
-      const medidas = valor as Pick<AreaExterna, 'larguraM' | 'alturaM' | 'areaM2'>;
-      const externas = r.externas.map((x) => (x.id === alvo ? { ...x, ...medidas } : x));
+      const dados = valor as Partial<Pick<
+        AreaExterna, 'larguraM' | 'alturaM' | 'areaM2' | 'nome' | 'material' | 'estadoPeca' | 'acabamento'
+      >>;
+      const externas = r.externas.map((x) => (x.id === alvo ? { ...x, ...dados } : x));
       // A segunda área só se junta à primeira quando conhecemos as duas medidas.
       const elemento = externas.find((x) => x.id === alvo)?.elemento;
-      const [primeira, outra] = externas.filter((x) => x.elemento === elemento);
+      const areasDoTipo = externas.filter((x) => x.elemento === elemento);
+      // Por exemplo, um pergolado e uma quadra têm nomes e preparos próprios.
+      if (elemento === 'outros' && areasDoTipo.some((x) => x.material !== undefined)) {
+        return { ...r, externas };
+      }
+      const [primeira, outra] = areasDoTipo;
       if (!primeira || !outra || !(areaExterna(primeira) > 0 && areaExterna(outra) > 0)) {
         return { ...r, externas };
       }
@@ -889,7 +906,8 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   // O que veio do cômodo já foi respondido: não perguntar de novo.
   const antes =
     r === depois ? anterior : { ...anterior, paredes: r.paredes, teto: r.teto };
-  r = { ...r, elementos: r.elementos.filter((e) => cabeNoImovel(r.imovel, e)) };
+  const reverImovel = r.imovel === 'apartamento' && !permiteApartamento(r);
+  if (reverImovel) r = { ...r, imovel: null };
   r = trocarSuperficie(antes, r);
   const interno = temInterno(r);
   const externas = EXTERNOS.filter((e) => r.elementos.includes(e)).flatMap(
@@ -900,7 +918,8 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
         {
           id: elemento,
           elemento,
-          nome: NOME_EXTERNO[elemento],
+          nome: elemento === 'outros' ? '' : NOME_EXTERNO[elemento],
+          ...(elemento === 'outros' ? { material: null } : {}),
           larguraM: null,
           alturaM: null,
           areaM2: null,
@@ -957,9 +976,10 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
 
   // Respostas que precisam ser dadas de novo.
   const refazer = new Set<string>(mudouFachada ? ['andaime'] : []);
+  if (reverImovel) refazer.add('imovel');
   if (antes.consertoAntes && !r.consertoAntes) refazer.add('conserto-umidade');
   for (const a of r.externas) {
-    if (!(areaExterna(a) > 0)) refazer.add(`area:${a.id}`);
+    if (!(areaExterna(a) > 0) || faltaIdentificarArea(a)) refazer.add(`area:${a.id}`);
   }
   for (const c of r.comodos) {
     const t = c.tamanho;
@@ -971,8 +991,6 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     const faltaTeto = (r.elementos.includes('tetos') || r.elementos.includes('pisos')) && !t.tetoM2;
     if (faltaParede || faltaTeto) refazer.add(`tamanho:${c.id}`);
   }
-  // O tipo de imóvel tirou tudo o que estava marcado.
-  if (depois.elementos.length > 0 && r.elementos.length === 0) refazer.add('elementos');
   if (antes.teto !== r.teto) refazer.add('parte-teto');
   for (const x of r.comodos) {
     if (antes.comodos.find((y) => y.id === x.id)?.teto !== x.teto) {
@@ -1003,7 +1021,9 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
         id.startsWith(GERADO) ||
         id === PESQUISA_FEITA ||
         id === PULADA + 'regiao' ||
-        (id.startsWith(PULADA) && validas.has(id.slice(PULADA.length))) ||
+        (id.startsWith(PULADA) && validas.has(id.slice(PULADA.length)) &&
+          !(reverImovel && id === PULADA + 'imovel')) ||
+        (id === 'imovel' && !refazer.has(id)) ||
         (id.startsWith(ESTADO_PERDIDO) && r.comodos.length > 0) ||
         (id.startsWith(TETO_GERAL) && r.comodos.some((c) => c.teto && id === TETO_GERAL + c.id)) ||
         (id.startsWith(MEDIDA_DITA) &&
@@ -1026,7 +1046,17 @@ export function responder(
   camposMedidos: string[] = ['todos'],
 ): RespostasGuia {
   const p = perguntas(r, { perfil: null, temRegiao: false }).find((x) => x.id === id);
-  if (!p) return r;
+  if (id === 'imovel' && valor === 'apartamento' && !permiteApartamento(r)) return r;
+  if (!p) {
+    // O texto pode informar o imóvel antes de dizer o que vai pintar.
+    if (id === 'imovel' && r.elementos.length === 0 && typeof valor === 'string') {
+      const imovel = IMOVEIS.find((o) => o.valor === valor)?.valor as Imovel | undefined;
+      if (imovel) {
+        return { ...r, imovel, respondidas: [...r.respondidas.filter((x) => x !== id), id] };
+      }
+    }
+    return r;
+  }
   const gravado = gravar(r, p, valor);
   const estadoInterno = id.startsWith('estado') && !r.externas.some((a) => a.id === p.alvo);
   const superficie =
@@ -1146,12 +1176,15 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
       const nomes = r.comodos.filter((x) => x.diagnostico).map((x) => x.nome);
       return nomes.length > 0 ? nomes.join(', ') : 'Todos iguais';
     }
-    case 'area':
-      return area
-        ? area.areaM2 !== null
-          ? `${decimal(area.areaM2)} m²`
-          : `${decimal(area.larguraM)} × ${decimal(area.alturaM)} m`
-        : '';
+    case 'area': {
+      if (!area) return '';
+      const tamanho = area.areaM2 !== null
+        ? `${decimal(area.areaM2)} m²`
+        : `${decimal(area.larguraM)} × ${decimal(area.alturaM)} m`;
+      return area.elemento === 'outros' && area.material
+        ? `${area.nome}, ${area.material}, ${tamanho}`
+        : tamanho;
+    }
     case 'peca':
       return r.pecas
         .filter((x) => x.elemento === p.alvo)

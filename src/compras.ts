@@ -213,6 +213,14 @@ export function listaDeCompras(o: Orcamento, r: Resultado): ListaDeCompras {
   };
 }
 
+export function nomesDasAreasPersonalizadas(o: Orcamento): string[] {
+  const comServico = new Set(o.servicos.map((s) => s.ambienteId));
+  const ids = new Set(o.guia?.externas
+    .filter((a) => a.elemento === 'outros' && a.material && comServico.has(a.id))
+    .map((a) => a.id));
+  return o.ambientes.filter((a) => ids.has(a.id)).map((a) => a.nome);
+}
+
 /** Para o WhatsApp: sem preço, endereço nem telefone. */
 export function textoDaLista(o: Orcamento, r: Resultado): string {
   const lista = listaDeCompras(o, r);
@@ -221,5 +229,7 @@ export function textoDaLista(o: Orcamento, r: Resultado): string {
       ? []
       : [[`${titulo}:`, ...lista[chave].map((i) => `- ${i.nome}: ${i.quantidade}`)].join('\n')],
   );
-  return ['Lista de compras da pintura', ...blocos].join('\n\n');
+  const areas = nomesDasAreasPersonalizadas(o);
+  const titulo = areas.length ? `Lista de compras da pintura — ${enumerar(areas)}` : 'Lista de compras da pintura';
+  return [titulo, ...blocos].join('\n\n');
 }

@@ -194,6 +194,9 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
       alturaM: medida,
       areaM2: medida,
       diagnostico: diagnostico.nullable(),
+      material: z.enum(['alvenaria', 'madeira', 'ferro']).nullable().optional(),
+      estadoPeca: z.enum(['nova', 'boa', 'ruim', 'ferrugem']).optional(),
+      acabamento: z.enum(['esmalte', 'verniz']).optional(),
     }),
   ),
   pecas: z.array(

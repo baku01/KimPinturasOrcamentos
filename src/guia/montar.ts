@@ -33,8 +33,10 @@ import {
 import {
   ambienteDoComodo,
   areaDaPeca,
+  areaDeAlvenaria,
   areaDoPiso,
   areaExterna,
+  faltaIdentificarArea,
   rolosDeFita,
   tudoAzulejado,
 } from './medidas';
@@ -73,10 +75,12 @@ export function alvosDoGuia(r: RespostasGuia): Alvo[] {
     }
     return alvos;
   });
-  const externas = r.externas.map((a): Alvo => {
-    const diagnostico = a.diagnostico ?? SEM_DIAGNOSTICO;
-    return { ambienteId: a.id, superficie: 'area', onde: 'externa', diagnostico };
-  });
+  const externas = r.externas
+    .filter(areaDeAlvenaria)
+    .map((a): Alvo => ({
+      ambienteId: a.id, superficie: 'area', onde: 'externa',
+      diagnostico: a.diagnostico ?? SEM_DIAGNOSTICO,
+    }));
   return [...comodos, ...externas];
 }
 
@@ -102,7 +106,9 @@ const MADEIRA_E_FERRO: Record<string, string> = {
   'repintura-metal': 'Acabamento em esmalte.',
 };
 
-function servicosDaPeca(p: Peca): { catalogoId: string; demaos?: number }[] {
+type PreparoDaPeca = Pick<Peca, 'material' | 'estado' | 'acabamento'>;
+
+function servicosDaPeca(p: PreparoDaPeca): { catalogoId: string; demaos?: number }[] {
   const ruim = p.estado === 'ruim' || p.estado === 'ferrugem';
   let ids: string[];
   if (p.material === 'madeira') {
@@ -242,9 +248,30 @@ function planejar(r: RespostasGuia): Plano {
     for (const [superficie, s] of servicos) incluir(c.id, superficie, s);
   }
 
+  const incluirPeca = (id: string, dados: PreparoDaPeca): void => {
+    for (const { catalogoId, demaos } of servicosDaPeca(dados)) {
+      incluir(id, 'area', {
+        ...inteiro(catalogoId, MADEIRA_E_FERRO[catalogoId] ?? ''),
+        ...(demaos === undefined ? {} : { demaos }),
+      });
+    }
+  };
+
   for (const a of r.externas) {
+    if (faltaIdentificarArea(a)) {
+      falta(a.id, a.nome || 'Outra coisa: informe o nome e o material');
+      continue;
+    }
     ambientes.push(ambientePorArea(a.id, a.nome, areaExterna(a)));
-    for (const [superficie, s] of doAmbiente(a.id)) incluir(a.id, superficie, s);
+    if (a.material === 'ferro' || a.material === 'madeira') {
+      incluirPeca(a.id, {
+        material: a.material,
+        estado: a.estadoPeca ?? 'boa',
+        acabamento: a.material === 'ferro' ? 'esmalte' : a.acabamento ?? 'esmalte',
+      });
+    } else {
+      for (const [superficie, s] of doAmbiente(a.id)) incluir(a.id, superficie, s);
+    }
   }
 
   for (const p of r.pecas) {
@@ -252,12 +279,7 @@ function planejar(r: RespostasGuia): Plano {
     const iguais = r.pecas.filter((x) => x.elemento === p.elemento);
     const numero = iguais.length > 1 ? ` ${String(iguais.indexOf(p) + 1)}` : '';
     ambientes.push(ambientePorArea(p.id, `${NOME_DA_PECA[p.elemento]}${numero}`, area));
-    for (const { catalogoId, demaos } of servicosDaPeca(p)) {
-      incluir(p.id, 'area', {
-        ...inteiro(catalogoId, MADEIRA_E_FERRO[catalogoId] ?? ''),
-        ...(demaos === undefined ? {} : { demaos }),
-      });
-    }
+    incluirPeca(p.id, p);
   }
 
   const piso = r.pisoM2 ?? NaN;

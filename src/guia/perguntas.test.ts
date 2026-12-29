@@ -80,8 +80,8 @@ describe('caminho mínimo', () => {
 
   it('repintura simples de um quarto: 12 perguntas depois do perfil', () => {
     expect(percorrer()).toEqual([
-      'imovel',
       'elementos',
+      'imovel',
       'comodos',
       'tamanho:quarto-1',
       'vaos:quarto-1',
@@ -206,7 +206,7 @@ describe('perguntas que aparecem conforme as respostas', () => {
       texto: 'Quanto gasta por dia com transporte e alimentação?',
       ajuda: 'Somando todos que vão à obra.',
     });
-    expect(proxima(novasRespostas(), contexto)?.id).toBe('imovel');
+    expect(proxima(novasRespostas(), contexto)?.id).toBe('elementos');
   });
 
   it('com a cidade já escolhida, não pergunta a região', () => {
@@ -241,57 +241,63 @@ describe('perguntas que aparecem conforme as respostas', () => {
   });
 });
 
-describe('tipo de imóvel', () => {
-  const elementosDe = (imovel: string): string[] =>
-    perguntas(conversar([['imovel', imovel]]), contexto)
-      .find((p) => p.id === 'elementos')
-      ?.opcoes.map((o) => o.valor) ?? [];
-  const FORA = ['paredes-externas', 'fachada', 'muro', 'portoes'];
+describe('escopo antes do tipo de imóvel', () => {
+  const fora = ['paredes-externas', 'fachada', 'muro', 'portoes'];
 
-  it('é a primeira pergunta depois do perfil', () => {
-    const p = proxima(novasRespostas(), contexto);
-    expect(p).toMatchObject({ id: 'imovel', texto: 'Qual o tipo de imóvel?' });
-    expect(p?.opcoes.map((o) => o.valor)).toEqual(['casa', 'apartamento', 'comercio', 'outro']);
-  });
-
-  it('apartamento não oferece área de fora nem portão', () => {
-    const casa = elementosDe('casa');
-    expect(casa).toEqual(expect.arrayContaining(FORA));
-    expect(elementosDe('apartamento')).toEqual(casa.filter((e) => !FORA.includes(e)));
-  });
-
-  it('trocar para apartamento apaga o que deixou de valer', () => {
-    const r = conversar([
-      ['imovel', 'casa'],
-      ['elementos', ['paredes-internas', 'fachada', 'muro', 'portoes', 'portas']],
-      ['andaime', { alturaM: 4, meses: 1 }],
-      [
-        'peca:portoes',
-        {
-          quantidade: 1,
-          larguraM: 3,
-          alturaM: 2,
-          material: 'ferro',
-          forma: 'chapa',
-          estado: 'boa',
-          acabamento: 'esmalte',
-        },
-      ],
-      ['imovel', 'apartamento'],
+  it('G1: abre com todas as opções, inclusive ao editar um apartamento', () => {
+    const primeira = proxima(novasRespostas(), contexto);
+    const apto = conversar([['elementos', ['paredes-internas']], ['imovel', 'apartamento']]);
+    expect(primeira).toMatchObject({ id: 'elementos', texto: 'O que vai pintar?' });
+    expect(primeira?.opcoes.map((o) => o.valor)).toEqual([
+      'paredes-internas', 'tetos', 'paredes-externas', 'fachada', 'muro', 'portas',
+      'janelas', 'grades', 'portoes', 'pisos', 'outros',
     ]);
-    expect(r.elementos).toEqual(['paredes-internas', 'portas']);
-    expect([r.externas, r.pecas, r.andaime]).toEqual([[], [], null]);
-    expect(r.respondidas).toEqual(['elementos', 'imovel']);
+    expect(perguntas(apto, contexto).find((p) => p.id === 'elementos')?.opcoes).toEqual(primeira?.opcoes);
   });
 
-  it('se nada do que estava marcado serve, pergunta de novo o que pintar', () => {
+  it.each(['paredes-internas', 'tetos', 'paredes-externas', 'fachada'])(
+    'G2: %s pede imóvel em seguida', (elemento) => {
+      const r = conversar([['elementos', [elemento]]]);
+      expect(proxima(r, contexto)).toMatchObject({ id: 'imovel', texto: 'Qual o tipo de imóvel?' });
+    },
+  );
+
+  it.each(['portoes', 'grades', 'portas', 'janelas', 'muro', 'pisos', 'outros'])(
+    'G2: %s sozinho dispensa imóvel e cômodos', (elemento) => {
+      const r = conversar([['elementos', [elemento]]]);
+      expect(ids(r)).not.toContain('imovel');
+      expect(ids(r)).not.toContain('comodos');
+    },
+  );
+
+  it.each(fora)('G3: acrescentar %s reabre o imóvel e preserva a escolha', (elemento) => {
+    const apto = conversar([['elementos', ['paredes-internas']], ['imovel', 'apartamento']]);
+    const escopo = ['paredes-internas', elemento];
+    const r = responder(apto, 'elementos', escopo);
+    expect(r.elementos).toEqual(escopo);
+    expect(r.imovel).toBeNull();
+    expect(r.respondidas).not.toContain('imovel');
+    const p = proxima(r, contexto);
+    expect(p?.id).toBe('imovel');
+    expect(p?.opcoes.map((opcao) => opcao.valor)).toEqual(['casa', 'comercio', 'outro']);
+    expect(responder(r, 'imovel', 'apartamento')).toBe(r);
+    expect(responder(r, 'imovel', 'casa').elementos).toEqual(escopo);
+  });
+
+  it('G4: um portão tem só o cartão da peça, execução, comprador e cidade quando necessária', () => {
+    const portao = conversar([['elementos', ['portoes']]]);
+    expect(ids(portao)).toEqual(['elementos', 'peca:portoes', 'execucao', 'materiais']);
     const r = conversar([
-      ['imovel', 'casa'],
-      ['elementos', ['muro']],
-      ['imovel', 'apartamento'],
-    ]);
-    expect(r.elementos).toEqual([]);
-    expect(proxima(r, contexto)?.id).toBe('elementos');
+      ['peca:portoes', {
+        quantidade: 1, larguraM: 3, alturaM: 2, material: 'ferro',
+        forma: 'chapa', estado: 'ferrugem', acabamento: 'esmalte',
+      }],
+      ['execucao', 'normal'],
+      ['materiais', 'profissional'],
+    ], portao);
+    expect(ids(r)).toEqual(['elementos', 'peca:portoes', 'execucao', 'materiais', 'regiao']);
+    expect(proxima(r, contexto)?.id).toBe('regiao');
+    expect(proxima(responder(r, 'materiais', 'cliente'), contexto)).toBeNull();
   });
 });
 

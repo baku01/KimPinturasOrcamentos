@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { corDoComodo } from '../../guia/diagnostico';
 import { PECAS_PADRAO, PE_DIREITO_M, REFERENCIAS, vaosPadrao } from '../../guia/medidas';
 import { PARTES, marcadasDoEstado, type Pergunta } from '../../guia/perguntas';
-import type { Parte, Peca, RespostasGuia, Vaos } from '../../guia/tipos';
+import type { AreaExterna, Parte, Peca, RespostasGuia, Vaos } from '../../guia/tipos';
 import type { PerfilProfissional, Regiao } from '../../tipos';
 import { Localizar } from '../Localizar';
 import { CampoEscolha, CampoNumero, CampoTexto } from '../campos';
@@ -566,14 +566,45 @@ function Piso({ g, aoResponder }: PropsDaPergunta) {
 
 function Area({ p, g, aoResponder }: PropsDaPergunta) {
   const atual = g.externas.find((a) => a.id === p.alvo);
+  const outra = atual?.elemento === 'outros';
+  const [nome, setNome] = useState(atual?.nome ?? '');
+  const [material, setMaterial] = useState(atual?.material === undefined ? 'alvenaria' : atual.material);
+  const [estadoPeca, setEstadoPeca] = useState<Peca['estado']>(atual?.estadoPeca ?? 'boa');
+  const [acabamento, setAcabamento] = useState<Peca['acabamento']>(atual?.acabamento ?? 'esmalte');
   const [larguraM, setLargura] = useState(atual?.larguraM ?? null);
   const [alturaM, setAltura] = useState(atual?.alturaM ?? null);
   const [areaM2, setArea] = useState(atual?.areaM2 ?? null);
+  const medidasValidas = positivo(areaM2) || (areaM2 === null && positivo(larguraM) && positivo(alturaM));
   return (
     <Formulario
-      pode={positivo(areaM2) || (areaM2 === null && positivo(larguraM) && positivo(alturaM))}
-      aoEnviar={() => aoResponder({ larguraM, alturaM, areaM2 })}
+      pode={medidasValidas && (!outra || (!!nome.trim() && material !== null))}
+      aoEnviar={() => aoResponder({
+        larguraM, alturaM, areaM2,
+        ...(outra ? { nome: nome.trim(), material, estadoPeca, acabamento } : {}),
+      })}
     >
+      {outra ? (
+        <>
+          <CampoTexto rotulo="O que é?" valor={nome} maxLength={100} aoMudar={setNome} />
+          <CampoEscolha rotulo="Material" valor={material ?? ''} aoMudar={(v) => {
+            const novo = v as NonNullable<AreaExterna['material']> | '';
+            setMaterial(novo || null);
+            if (novo !== 'ferro' && estadoPeca === 'ferrugem') setEstadoPeca('ruim');
+            if (novo === 'ferro') setAcabamento('esmalte');
+          }}>
+            <option value="">Escolha</option>
+            <option value="alvenaria">Alvenaria</option>
+            <option value="ferro">Ferro</option>
+            <option value="madeira">Madeira</option>
+          </CampoEscolha>
+          {material === 'ferro' || material === 'madeira' ? (
+            <EstadoEAcabamento
+              material={material} estado={estadoPeca} acabamento={acabamento}
+              aoEstado={setEstadoPeca} aoAcabamento={setAcabamento}
+            />
+          ) : null}
+        </>
+      ) : null}
       <div className="grade-curta">
         <CampoNumero rotulo="Largura (m)" valor={larguraM} casas={2} aoMudar={setLargura} />
         <CampoNumero rotulo="Altura (m)" valor={alturaM} casas={2} aoMudar={setAltura} />
@@ -678,8 +709,12 @@ export function editarLote(lotes: Peca[], id: string, dados: Partial<Peca>): Pec
   });
 }
 
-function CamposDoLote({ lote, mudar }: { lote: Peca; mudar: (dados: Partial<Peca>) => void }) {
-  const { elemento, quantidade, larguraM, alturaM, material, forma, estado, acabamento } = lote;
+function EstadoEAcabamento({
+  material, estado, acabamento, aoEstado, aoAcabamento,
+}: Pick<Peca, 'material' | 'estado' | 'acabamento'> & {
+  aoEstado: (estado: Peca['estado']) => void;
+  aoAcabamento: (acabamento: Peca['acabamento']) => void;
+}) {
   const estados: [Peca['estado'], string][] = [
     ['nova', 'Nova'],
     ['boa', 'Boa'],
@@ -687,6 +722,26 @@ function CamposDoLote({ lote, mudar }: { lote: Peca; mudar: (dados: Partial<Peca
     ...(material === 'ferro' ? [['ferrugem', 'Com ferrugem'] as [Peca['estado'], string]] : []),
   ];
 
+  return (
+    <>
+      <Opcoes legenda="Como está" opcoes={estados} valor={estado} aoMudar={aoEstado} />
+      {material === 'madeira' ? (
+        <Opcoes
+          legenda="Acabamento"
+          opcoes={[
+            ['esmalte', 'Esmalte'],
+            ['verniz', 'Verniz'],
+          ]}
+          valor={acabamento}
+          aoMudar={aoAcabamento}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function CamposDoLote({ lote, mudar }: { lote: Peca; mudar: (dados: Partial<Peca>) => void }) {
+  const { elemento, quantidade, larguraM, alturaM, material, forma, estado, acabamento } = lote;
   return (
     <>
       <Contador
@@ -727,18 +782,11 @@ function CamposDoLote({ lote, mudar }: { lote: Peca; mudar: (dados: Partial<Peca
           </option>
         ))}
       </CampoEscolha>
-      <Opcoes legenda="Como está" opcoes={estados} valor={estado} aoMudar={(estado) => mudar({ estado })} />
-      {material === 'madeira' ? (
-        <Opcoes
-          legenda="Acabamento"
-          opcoes={[
-            ['esmalte', 'Esmalte'],
-            ['verniz', 'Verniz'],
-          ]}
-          valor={acabamento}
-          aoMudar={(acabamento) => mudar({ acabamento })}
-        />
-      ) : null}
+      <EstadoEAcabamento
+        material={material} estado={estado} acabamento={acabamento}
+        aoEstado={(estado) => mudar({ estado })}
+        aoAcabamento={(acabamento) => mudar({ acabamento })}
+      />
     </>
   );
 }

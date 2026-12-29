@@ -2,10 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { calcular } from '../calculo';
-import { listaDeCompras } from '../compras';
+import { listaDeCompras, textoDaLista } from '../compras';
 import { INSTRUCOES_CONVERSA } from '../ia/conversa';
 import { aplicarRegiao, novoOrcamento } from '../padroes';
-import { gerarPdf, gerarPdfLista, montarDocumento } from '../pdf';
+import { gerarPdf, gerarPdfLista, montarDocumento, montarLista } from '../pdf';
 import type { Orcamento, PerfilProfissional, Servico } from '../tipos';
 import { pinturaDoComodo } from './diagnostico';
 import {
@@ -124,6 +124,10 @@ const muro: De<'area-externa'> = {
   larguraM: 12,
   alturaM: 2,
   areaM2: null,
+  nome: null,
+  material: null,
+  estadoPeca: null,
+  acabamento: null,
 };
 
 const cliente: De<'material'> = { tipo: 'material', quem: 'cliente', itens: 'tudo' };
@@ -207,8 +211,8 @@ describe('entrevista', () => {
 
   it('percorre um apartamento, com paredes e teto, só com mudanças', () => {
     percorrer([
-      ['imovel', { tipo: 'imovel', imovel: 'apartamento' }],
       ['elementos', ambos],
+      ['imovel', { tipo: 'imovel', imovel: 'apartamento' }],
       ['comodos', comodo('cozinha')],
       ['tamanho:cozinha-1', comodo('cozinha', { acao: 'mudar', comprimentoM: 4, larguraM: 3 })],
       ['vaos:cozinha-1', comodo('cozinha', { acao: 'mudar', portas: 1, janelas: 2 })],
@@ -227,8 +231,8 @@ describe('entrevista', () => {
 
   it('percorre uma casa com fachada, portas e piso, só com mudanças', () => {
     percorrer([
-      ['imovel', { tipo: 'imovel', imovel: 'casa' }],
       ['elementos', { ...ambos, incluir: ['fachada', 'portas', 'pisos'] }],
+      ['imovel', { tipo: 'imovel', imovel: 'casa' }],
       ['area:fachada', { ...muro, acao: 'mudar', area: 'fachada' }],
       ['peca:portas', portas],
       ['piso', { tipo: 'piso', areaM2: 20, proteger: null }],
@@ -244,7 +248,7 @@ describe('entrevista', () => {
     const o = casa(estado(['umidade', 'buracos']), cor({ transicao: 'viva' }));
     const ids = filaDaEntrevista(o, perfil).map((p) => p.id);
     expect(ids).toEqual([
-      'imovel', 'elementos', 'vaos:quarto-1', 'vaos:sala-1', 'parte', 'moveis', 'proteger',
+      'elementos', 'imovel', 'vaos:quarto-1', 'vaos:sala-1', 'parte', 'moveis', 'proteger',
       'execucao', 'materiais',
     ]);
   });
@@ -291,8 +295,9 @@ describe('entrevista', () => {
   });
 
   it('pular sobrevive a outra resposta e deixa o botão aberto até responder', () => {
-    const r = pular(novasRespostas(), ['imovel']);
-    const g = responder(r, 'elementos', ['portas']);
+    const paredes = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const r = pular(paredes, ['imovel']);
+    const g = responder(r, 'elementos', ['paredes-internas', 'portas']);
     expect(fila({ ...novo(), guia: g })).not.toContain('imovel');
     expect(proxima(g, { perfil, temRegiao: false })?.id).toBe('imovel');
     const resposta = responder(g, 'imovel', 'casa');
@@ -342,7 +347,7 @@ describe('entrevista', () => {
   });
 
   it('só abre a entrevista sem guia se ainda não há serviços', () => {
-    expect(fila(novo())[0]).toBe('imovel');
+    expect(fila(novo())[0]).toBe('elementos');
     expect(fila({ ...casa(), guia: undefined })).toEqual([]);
   });
 
@@ -1059,9 +1064,17 @@ describe('o que a mensagem não pediu fica como está', () => {
     expect(volta.feitas).toContain('Paredes: umidade (sem o conserto não entra pintura)');
   });
 
-  it('apartamento não tem muro', () => {
-    const volta = aplicar([muro, { tipo: 'imovel', imovel: 'apartamento' }]);
-    expect(volta.recusadas).toEqual(['Em apartamento o app não orça muro.']);
+  it('G3: inclui muro mesmo se o imóvel anterior era apartamento', () => {
+    const apto = aplicar([ambos, { tipo: 'imovel', imovel: 'apartamento' }]).orcamento;
+    const volta = aplicar([muro], apto);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia).toMatchObject({
+      elementos: [...ambos.incluir, 'muro'],
+      imovel: null,
+      externas: [{ elemento: 'muro', larguraM: 12, alturaM: 2 }],
+    });
+    expect(filaDaEntrevista(volta.orcamento, perfil)[0]?.id).toBe('imovel');
+    expect(filaDaEntrevista(volta.orcamento, perfil)[0]?.opcoes.map((o) => o.valor)).not.toContain('apartamento');
   });
 
   it('cor sem nada para pintar não é anotada', () => {
@@ -1528,5 +1541,49 @@ describe('o que vai e o que volta da IA', () => {
       Object.values(objeto).forEach(conferir);
     };
     conferir(z.toJSONSchema(mudanca));
+  });
+});
+
+describe('outra coisa por área', () => {
+  it.each([
+    ['alvenaria', 'Quadra', 'boa', 'esmalte', ['pintura-parede-externa']],
+    ['ferro', 'Estrutura do telhado', 'ferrugem', 'esmalte',
+      ['remocao-metal', 'repintura-fundo-metal', 'repintura-metal']],
+    ['madeira', 'Pergolado', 'nova', 'verniz', ['lixamento-madeira', 'verniz-madeira']],
+  ] as const)('G5: usa a área e os serviços de %s', (material, nome, estadoPeca, acabamento, ids) => {
+    const o = guiado([
+      ['elementos', ['outros']],
+      ['area:outros', { nome, material, estadoPeca, acabamento, areaM2: 12, larguraM: null, alturaM: null }],
+    ]);
+    const r = calcular(o);
+    expect(o.ambientes).toEqual([
+      expect.objectContaining({ id: 'outros', nome, medidas: { tipo: 'area', areaM2: 12 } }),
+    ]);
+    expect(o.servicos.map((s) => s.catalogoId)).toEqual(ids);
+    expect(r.areas).toHaveLength(ids.length);
+    expect(r.areas.every((a) => a.areaM2 === 12)).toBe(true);
+    expect(textoDaLista(o, r)).toContain(nome);
+    expect(JSON.stringify(montarLista(o, r, '2000-01-01'))).toContain(nome);
+    expect(JSON.stringify(montarDocumento(o, r, '2000-01-01'))).toContain(nome);
+  });
+
+  it('G5: entende outra coisa no texto e deixa preços sem referência pendentes', () => {
+    const lida = lerMudancas([{
+      tipo: 'area-externa', acao: 'incluir', area: 'outros', nome: 'Pergolado',
+      material: 'madeira', estadoPeca: 'nova', acabamento: 'verniz', areaM2: 12,
+    }]);
+    expect(lida.ignoradas).toBe(0);
+    const o = aplicar(lida.mudancas, novoOrcamento('2000-01-01')).orcamento;
+    expect(o.guia?.externas[0]).toMatchObject({ nome: 'Pergolado', material: 'madeira', areaM2: 12 });
+    expect(filaDaEntrevista(o, perfil).map((p) => p.id)).not.toContain('area:outros');
+    expect(calcular(o).total).toBeNull();
+    expect(calcular(o).pendencias).toContainEqual(expect.objectContaining({ motivo: 'preco' }));
+  });
+
+  it('G7: aceita mudança de área sem nenhum dos campos novos', () => {
+    const lida = lerMudancas([{
+      tipo: 'area-externa', acao: 'incluir', area: 'muro', larguraM: 12, alturaM: 2,
+    }]);
+    expect(lida).toEqual({ mudancas: [muro], ignoradas: 0 });
   });
 });

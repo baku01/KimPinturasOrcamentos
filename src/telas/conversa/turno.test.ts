@@ -12,12 +12,13 @@ import {
   supostasDoPulo,
 } from '../../guia/entrevista';
 import { montar } from '../../guia/montar';
-import type { Mudanca } from '../../guia/mudancas';
+import { lerMudancas, type Mudanca } from '../../guia/mudancas';
 import { PULADA, novasRespostas, responder, type Pergunta } from '../../guia/perguntas';
 import type { Peca, RespostasGuia } from '../../guia/tipos';
 import type { RespostaConversa } from '../../ia/conversa';
 import { aplicarPrecos, type Cotacao, type Opcao } from '../../ia/cotacao';
 import { aplicarRegiao, novoOrcamento } from '../../padroes';
+import { montarDocumento } from '../../pdf';
 import type { Orcamento, PerfilProfissional } from '../../tipos';
 import { trocarProvedor } from '../Config';
 import { dinheiro, textoDoTotal } from '../comum';
@@ -143,6 +144,31 @@ describe('respostas por botões', () => {
       aoResponder: () => {}, aoPerfil: () => {}, aoRegiao: () => {},
     }));
 
+  it('G4: o cartão de portão reúne quantidade, medidas, material, formato e estado', () => {
+    const g = responder(novasRespostas(), 'elementos', ['portoes']);
+    const html = campos(pergunta('peca:portoes', { tipo: 'peca', alvo: 'portoes' }), g);
+    for (const rotulo of ['Quantidade', 'Largura (m)', 'Altura (m)', 'Madeira', 'Formato', 'Com ferrugem']) {
+      expect(html).toContain(rotulo);
+    }
+    expect(html).not.toContain('Cômodo');
+  });
+
+  it('G5: o cartão da área pede o nome e permite escolher alvenaria, ferro ou madeira', () => {
+    const g = responder(novasRespostas(), 'elementos', ['outros']);
+    const p = pergunta('area:outros', { tipo: 'area', alvo: 'outros' });
+    const html = campos(p, g);
+    for (const rotulo of ['O que é?', 'Alvenaria', 'Ferro', 'Madeira', 'Ou a área (m²)']) {
+      expect(html).toContain(rotulo);
+    }
+    const nomeada = responder(g, p.id, {
+      nome: 'Pergolado', material: 'madeira', areaM2: 12, estadoPeca: 'boa', acabamento: 'verniz',
+    });
+    const madeira = campos(p, nomeada);
+    expect(madeira).toContain('Pergolado');
+    expect(madeira).toContain('Acabamento');
+    expect(madeira).toContain('Verniz');
+  });
+
   it('N14: mudar só a largura mantém o comprimento ajustado na edição avançada', () => {
     const p = pergunta('tamanho:quarto-1', { tipo: 'tamanho', alvo: 'quarto-1' });
     const elementos = responder(novasRespostas(), 'elementos', ['paredes-internas', 'tetos']);
@@ -242,33 +268,66 @@ describe('entrevista', () => {
     return renderToStaticMarkup(createElement(Total));
   };
 
-  it('abre com as quatro opções do imóvel e envia a pergunta junto da primeira resposta', () => {
+  it('G1: abre com as opções do que pintar e envia a primeira pergunta', () => {
     const o = vazio();
     const html = falas(o);
-    expect(html).toContain('Qual o tipo de imóvel?');
-    for (const nome of ['Casa', 'Apartamento', 'Comércio', 'Outro', 'Não sei']) {
+    expect(html).toContain('O que vai pintar?');
+    expect(html).not.toContain('Qual o tipo de imóvel?');
+    for (const nome of ['Paredes de dentro', 'Portões', 'Outra coisa', 'Não sei']) {
       expect(html).toContain(`>${nome}</button>`);
     }
     // Na abertura não há contagem nem "Fechar": vêm depois da primeira resposta.
     expect(html).not.toContain(FECHAR);
     expect(html).not.toContain('Faltam');
-    const casa = turno(o, resposta({ mudancas: [{ tipo: 'imovel', imovel: 'casa' }] }));
-    expect(falas(casa.orcamento)).toContain('Faltam 4 perguntas');
-    expect(falas(casa.orcamento)).toContain(`>${FECHAR}</button>`);
+    const selecionou = turno(o, resposta({ mudancas: lerMudancas([
+      { tipo: 'elementos', incluir: ['paredes-internas'] },
+    ]).mudancas }));
+    expect(falas(selecionou.orcamento)).toContain('Qual o tipo de imóvel?');
+    expect(falas(selecionou.orcamento)).toContain(`>${FECHAR}</button>`);
     expect(o.conversa).toBeUndefined();
-    const pedido = pedidoDaConversa(o, 'Casa', perfil);
+    const pedido = pedidoDaConversa(o, 'Paredes de dentro', perfil);
     expect(pedido.historico).toEqual([
-      { de: 'ia', texto: 'Qual o tipo de imóvel?' }, { de: 'pessoa', texto: 'Casa' },
+      { de: 'ia', texto: 'O que vai pintar?' }, { de: 'pessoa', texto: 'Paredes de dentro' },
     ]);
     expect(pedido.faltam).toEqual(filaDaEntrevista(o, perfil).map((p, i) => ({
       n: i + 1, pergunta: p.texto,
     })));
   });
 
+  it('G6: orça um portão de ferro enferrujado em um turno, sem imóvel ou cômodo', () => {
+    const lida = lerMudancas([{
+      tipo: 'peca', acao: 'incluir', peca: 'portoes', quantidade: 1, material: 'ferro',
+      larguraM: 3, alturaM: 2, estado: 'ferrugem',
+    }]);
+    expect(lida.ignoradas).toBe(0);
+    const t = fecharTurno({
+      o: vazio(), mensagem: 'quero orçar um portão de ferro de 3 por 2 com ferrugem',
+      resposta: resposta({ mudancas: lida.mudancas, pergunta: 'Qual o tipo de imóvel?' }),
+      perfil, passo: null, ids: ['portao-p', 'portao-ia'],
+    });
+    const o = t.orcamento;
+    expect(o.guia).toMatchObject({
+      imovel: null, elementos: ['portoes'], comodos: [], andaime: null,
+      pecas: [{
+        quantidade: 1, material: 'ferro', larguraM: 3, alturaM: 2, estado: 'ferrugem', acabamento: 'esmalte',
+      }],
+    });
+    expect(o.servicos.map((s) => s.catalogoId)).toEqual(['remocao-metal', 'repintura-fundo-metal', 'repintura-metal']);
+    expect(ultima(o)?.perguntaId).toBe('execucao');
+    expect(pedidoDaConversa(o, 'normal', perfil).obra).toMatchObject({ imovel: null, comodos: [] });
+    const antigo = o.guia && { ...o, guia: { ...o.guia, imovel: 'casa' as const } };
+    if (!antigo) throw new Error('Faltou o guia');
+    expect(pedidoDaConversa(antigo, 'normal', perfil).obra.imovel).toBeNull();
+    const pdf = JSON.stringify(montarDocumento(antigo, calcular(antigo), '2000-01-01'));
+    expect(pdf).toContain('Portões');
+    expect(pdf).not.toContain('Pintura de casa');
+  });
+
   it('anuncia a pergunta, oferece apenas as respostas atuais e as desativa durante o envio', () => {
-    const t = turno(vazio(), resposta({
+    const guia = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const t = turno({ ...vazio(), guia }, resposta({
       texto: 'Uma casa.', mudancas: [{ tipo: 'imovel', imovel: 'casa' }],
-      pergunta: 'Vai pintar o quê?', respostas: ['Sala', 'Quarto'],
+      pergunta: 'Quais cômodos vai pintar?', respostas: ['Sala', 'Quarto'],
     }));
     const html = falas(t.orcamento);
     expect(html).not.toContain('>Casa</button>');
@@ -276,21 +335,33 @@ describe('entrevista', () => {
     expect(html).toContain('>Quarto</button>');
     expect(html.match(/>Não sei<\/button>/g)).toHaveLength(1);
     expect(falas(t.orcamento, null, true).match(/disabled=""/g)).toHaveLength(4);
-    expect(t.anuncio).toContain('Vai pintar o quê?');
+    expect(t.anuncio).toContain('Quais cômodos vai pintar?');
     expect(pedidoDaConversa(t.orcamento, 'Sala', perfil).historico.at(-2)).toEqual({
-      de: 'ia', texto: 'Uma casa.\nVai pintar o quê?',
+      de: 'ia', texto: 'Uma casa.\nQuais cômodos vai pintar?',
     });
   });
 
   it('retoma uma conversa antiga e usa a próxima pergunta do guia quando a IA não pergunta', () => {
     const o = { ...vazio(), conversa: [{ id: 'antiga', de: 'ia' as const, texto: 'Certo.' }] };
-    expect(falas(o)).toContain('Qual o tipo de imóvel?');
-    const t = turno(o, resposta({ mudancas: [{ tipo: 'imovel', imovel: 'casa' }] }));
-    expect(t.orcamento.conversa?.[1]?.pergunta).toBe('Qual o tipo de imóvel?');
+    expect(falas(o)).toContain('O que vai pintar?');
+    const t = turno(o, resposta({ mudancas: lerMudancas([
+      { tipo: 'elementos', incluir: ['paredes-internas'] },
+    ]).mudancas }));
+    expect(t.orcamento.conversa?.[1]?.pergunta).toBe('O que vai pintar?');
     expect(ultima(t.orcamento)).toMatchObject({
-      pergunta: 'O que vai pintar?', respostas: [],
+      pergunta: 'Qual o tipo de imóvel?', respostas: ['Casa', 'Apartamento', 'Comércio', 'Outro'],
     });
-    expect(t.anuncio).toContain('O que vai pintar?');
+    expect(t.anuncio).toContain('Qual o tipo de imóvel?');
+  });
+
+  it('G7: uma conversa antiga sem escopo volta a perguntar o que pintar', () => {
+    const o = {
+      ...vazio(),
+      conversa: [{ id: 'antiga', de: 'ia' as const, texto: '', pergunta: 'Qual o tipo de imóvel?' }],
+    };
+    expect(pedidoDaConversa(o, 'um portão', perfil).ultima?.id).toBe('elementos');
+    expect(falas(o)).toContain('>Portões</button>');
+    expect(falas(o)).not.toContain('>Apartamento</button>');
   });
 
   it('pula pela numeração anterior, sem supor o que a própria mensagem respondeu', () => {
@@ -299,12 +370,12 @@ describe('entrevista', () => {
     const n = (id: string) => fila.findIndex((p) => p.id === id) + 1;
     const t = turno(o, resposta({
       mudancas: [comodo('quarto', 3, 3), { tipo: 'material', quem: 'cliente', itens: 'tudo' }],
-      puladas: [n('materiais'), n('imovel'), n('elementos')],
+      puladas: [n('materiais'), n('elementos')],
     }));
     expect(ultima(t.orcamento)?.texto).toBe('Anotado.');
     expect(t.orcamento.guia?.materiais).toBe('cliente');
     expect(ultima(t.orcamento)?.supostos ?? []).not.toContain('você compra o material');
-    expect(filaDaEntrevista(t.orcamento, perfil).some((p) => p.id === 'imovel')).toBe(false);
+    expect(filaDaEntrevista(t.orcamento, perfil).some((p) => p.id === 'imovel')).toBe(true);
     expect(t.orcamento.guia?.respondidas).not.toContain('imovel');
   });
 
@@ -584,11 +655,12 @@ describe('a IA conduz sem se perder', () => {
     }
   });
 
-  it('D4: sem botões prontos quando um toque não responde tudo', () => {
-    const o = { ...vazio(), guia: responder(novasRespostas(), 'imovel', 'casa') };
+  it('D4: a pergunta de cômodos não tem respostas prontas', () => {
+    const paredes = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const o = { ...vazio(), guia: responder(paredes, 'imovel', 'casa') };
     const html = falas(o);
-    expect(html).toContain('O que vai pintar?');
-    expect(html).not.toContain('>Paredes de dentro</button>');
+    expect(html).toContain('Quais cômodos?');
+    expect(html).not.toContain('>Quarto</button>');
     expect(html).toContain('>Não sei</button>');
   });
 
@@ -748,8 +820,8 @@ describe('uma mensagem', () => {
     ]);
     expect(ultima(t.orcamento)).toEqual({
       id: 'i2', de: 'ia', texto: 'Está no resumo.',
-      pergunta: 'Qual o tipo de imóvel?', perguntaId: 'imovel',
-      respostas: ['Casa', 'Apartamento', 'Comércio', 'Outro'],
+      pergunta: 'O que vai pintar?', perguntaId: 'elementos',
+      respostas: [],
     });
     expect(t.passo).toBe(primeiro.passo);
     expect(mudouAObra(primeiro.orcamento, t.orcamento)).toBe(false);
@@ -766,6 +838,7 @@ describe('uma mensagem', () => {
       },
     }));
     expect(campo(null)).toContain('vai para OpenAI');
+    expect(campo(null)).toContain('um portão de ferro');
     const o = comQuarto().orcamento;
     const html = campo(o);
     expect(html).not.toContain('aviso-ia');
@@ -1177,7 +1250,7 @@ describe('o que vai para a IA', () => {
     expect(p.historico).toHaveLength(12);
     expect(p.historico.at(-1)).toEqual({ de: 'pessoa', texto: 'mais uma' });
     expect(p.historico[0]).toEqual({ de: 'pessoa', texto: 'fala 10' });
-    expect(p.historico.at(-2)).toEqual({ de: 'ia', texto: 'Qual o tipo de imóvel?' });
+    expect(p.historico.at(-2)).toEqual({ de: 'ia', texto: 'O que vai pintar?' });
     expect(p.faltam.length).toBeGreaterThan(0);
     expect(JSON.stringify(p)).not.toContain('Cidade Fictícia');
   });

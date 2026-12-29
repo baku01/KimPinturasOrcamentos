@@ -1,6 +1,6 @@
 // Lista de compras na tela, por WhatsApp (só texto, sem preço) e em PDF.
 import { useState } from 'react';
-import { GRUPOS_DA_LISTA, listaDeCompras, textoDaLista } from '../../compras';
+import { GRUPOS_DA_LISTA, enumerar, listaDeCompras, nomesDasAreasPersonalizadas, textoDaLista } from '../../compras';
 import { baixarArquivo, compartilhar, gerarPdfLista, podeCompartilhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
 import { hojeIso, mensagemDeErro } from '../comum';
@@ -16,6 +16,7 @@ export function ListaCompras({ o, r }: { o: Orcamento; r: Resultado }) {
   const avisar = (texto: string) => setAviso({ texto, de: conteudo });
 
   const lista = listaDeCompras(o, r);
+  const areas = nomesDasAreasPersonalizadas(o);
   const grupos = GRUPOS_DA_LISTA.filter(([chave]) => lista[chave].length > 0);
   // Faltando medida ou quantidade, a lista sairia errada.
   const comQuantidade = new Set([...o.servicos, ...o.insumos].map((x) => x.id));
@@ -40,6 +41,7 @@ export function ListaCompras({ o, r }: { o: Orcamento; r: Resultado }) {
   return (
     <details>
       <summary>Lista de compras</summary>
+      {areas.length ? <p>{enumerar(areas)}</p> : null}
       {grupos.length === 0 ? <p>A lista aparece quando houver serviços.</p> : null}
       {grupos.map(([chave, titulo]) => (
         <div key={chave}>

@@ -4,6 +4,7 @@ import {
   GRUPOS_DA_LISTA,
   enumerar,
   listaDeCompras,
+  nomesDasAreasPersonalizadas,
   nomeSemCor,
   quantidadeDe,
   quantoPrecisa,
@@ -12,6 +13,7 @@ import { exclusoesPorUmidade } from './guia/consistencia';
 import { pinturaDoComodo } from './guia/diagnostico';
 import { tudoAzulejado } from './guia/medidas';
 import { alvosDoGuia } from './guia/montar';
+import { perguntarImovel } from './guia/perguntas';
 import type { Condicao, Imovel } from './guia/tipos';
 import type {
   Ambiente,
@@ -524,7 +526,7 @@ export function montarDocumento(
   const vistas = condicoesVistas(o);
   const visitas = r.prazo?.visitas ?? 0;
   const termino = o.terminoPrevisto.trim();
-  const imovel = o.guia?.imovel;
+  const imovel = o.guia && perguntarImovel(o.guia) ? o.guia.imovel : null;
   const subtitulo = imovel ? PINTURA_DE[imovel] : '';
 
   const content: Content[] = [
@@ -611,8 +613,10 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
       ? []
       : [secao(nome), { ul: lista[chave].map((i) => caber(`${i.nome}: ${i.quantidade}`)) }],
   );
+  const areas = nomesDasAreasPersonalizadas(o);
   return pagina('Lista de compras', [
     { text: 'Lista de compras', style: 'titulo' },
+    ...(areas.length ? [caber(enumerar(areas))] : []),
     { text: data(hoje), style: 'detalhe' },
     caber(
       juntar([

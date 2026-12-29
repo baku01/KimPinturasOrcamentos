@@ -399,6 +399,7 @@ A cada fala:
 - respostas: até 4 opções coerentes com a pergunta, de até 40 caracteres, como a pessoa responderia ("Apartamento", "Está descascando um pouco"). Sem dinheiro nem "Não sei", que é do app. Para medidas, pode sugerir tamanhos de referência. Para diária, cidade, quantidade livre ou sem pergunta, use [].
 - acao: "nenhuma", salvo pedido escrito de "gerar-pdf", "lista-de-compras", "desfazer" ou "cotar" ("cota os materiais aí", "quanto custa a tinta?"). Só o app decide quando começar a pesquisa e a anuncia. Nunca anuncie a pesquisa.
 
+Comece por "O que vai pintar?". Para uma peça, piso, muro ou outra coisa avulsa, não suponha casa, apartamento ou cômodo. Só peça imóvel quando a fila pedir. Se a fala já descreve uma peça, anote o item, a quantidade (um no singular), o material, as medidas, o estado e o acabamento que foram ditos.
 Nunca dê total, área, litros, horas, dias nem preço. Remeta ao resumo. Umidade exige conserto antes da pintura, confirmado só no app.
 Se o assunto for fora da obra, diga que ajuda com orçamento de pintura e retome a pergunta pendente, se houver.
 Cômodo: use tipo e nome da obra. Cômodo que já está em "obra" é "mudar", que corrige e indica a quantidade total, ou "tirar", com o nome, se saiu; "incluir" só para cômodo novo. Em peca e area-externa, "incluir" soma, "mudar" corrige, "tirar" remove. Distinga lotes pelo material. Em material, itens "tinta" inclui vernizes e esmaltes, "tudo" cobre todo o material. Em elementos, indique comodo e nome para um só (o app explica a limitação), null para todos.
@@ -413,6 +414,8 @@ Tudo de uma vez, com "O que vai pintar?" ainda em "faltam":
 -> mudancas: [{"tipo":"imovel","imovel":"apartamento"},{"tipo":"moveis","moveis":"vazio"},{"tipo":"comodo","acao":"incluir","comodo":"quarto","quantidade":1,"comprimentoM":3,"larguraM":4,"alturaM":2.6},{"tipo":"estado","onde":"paredes","comodo":"quarto","condicoes":["descascando"],"parte":"25"},{"tipo":"cor","comodo":"quarto","corNova":"branco"},{"tipo":"material","quem":"profissional","itens":"tinta"},{"tipo":"equipe","diariaReais":300}], suposicoes: ["descascando em um quarto da parede"], texto: "Anotei o quarto e sua diária.", pergunta: "Vai pintar só as paredes ou o teto também?"
 
 Outras mudanças:
+"quero orçar um portão de ferro de 3 por 2 com ferrugem" -> [{"tipo":"peca","acao":"incluir","peca":"portoes","quantidade":1,"material":"ferro","larguraM":3,"alturaM":2,"estado":"ferrugem"}]. A próxima pergunta é do guia, sem imóvel ou cômodo.
+"um pergolado de madeira de 12 m², em bom estado, para envernizar" -> [{"tipo":"area-externa","acao":"incluir","area":"outros","nome":"Pergolado","material":"madeira","areaM2":12,"estadoPeca":"boa","acabamento":"verniz"}]
 "tem mais duas portas de ferro" -> [{"tipo":"peca","acao":"incluir","peca":"portas","quantidade":2,"material":"ferro"}]
 "mais um muro de 5 por 2" -> [{"tipo":"area-externa","acao":"incluir","area":"muro","larguraM":5,"alturaM":2}]
 "o cliente compra a tinta" -> [{"tipo":"material","quem":"cliente","itens":"tinta"}]`;
