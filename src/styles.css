@@ -873,6 +873,10 @@ progress {
   padding: 2rem 0 0.5rem;
 }
 
+.heroi.curto {
+  padding-top: 0;
+}
+
 .heroi img {
   border-radius: 0.875rem;
 }
@@ -1273,7 +1277,7 @@ button.icone.enviar {
 
 .andamento-ia {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 0 0.5rem;
 }

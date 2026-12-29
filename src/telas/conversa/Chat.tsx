@@ -139,6 +139,8 @@ export function Falas({ o, ia, fila, editando }: {
   const online = useOnline();
   const conversa = editando ? (o.conversa ?? []) : falasDaEntrevista(o, fila);
   const atual = !editando && fila.length ? conversa.at(-1) : null;
+  // Na abertura não há contagem nem "Fechar": vêm depois da primeira resposta.
+  const comecou = o.guia !== undefined || (o.conversa?.length ?? 0) > 0;
   const ultimaAnotada = conversa.findLast((m) => m.anotado?.length)?.id;
 
   const anotei = (m: MensagemConversa, frases: string[]) => {
@@ -169,7 +171,12 @@ export function Falas({ o, ia, fila, editando }: {
             <p>{m.texto}</p>
           </li>
         ) : (
-          <li key={m.id} className="msg">
+          // Sem pergunta aberta, é a última fala que recebe o foco.
+          <li
+            key={m.id}
+            className="msg"
+            tabIndex={!atual && m === conversa.at(-1) ? -1 : undefined}
+          >
             {m.texto ? <p>{m.texto}</p> : null}
             {m.anotado?.length ? anotei(m, m.anotado) : null}
             {m.supostos?.length ? <p className="suposto">{linhaDoSuposto(m.supostos)}</p> : null}
@@ -205,17 +212,19 @@ export function Falas({ o, ia, fila, editando }: {
                     </button>
                   ))}
                 </div>
-                <div className="andamento-ia">
-                  <span className="nota">{andamentoDaEntrevista(fila.length)}</span>
-                  <button
-                    type="button"
-                    className="discreto"
-                    disabled={ia.esperando !== null}
-                    onClick={ia.fechar}
-                  >
-                    {FECHAR}
-                  </button>
-                </div>
+                {comecou ? (
+                  <div className="andamento-ia">
+                    <span className="nota">{andamentoDaEntrevista(fila)}</span>
+                    <button
+                      type="button"
+                      className="discreto"
+                      disabled={ia.esperando !== null}
+                      onClick={ia.fechar}
+                    >
+                      {FECHAR}
+                    </button>
+                  </div>
+                ) : null}
               </>
             ) : null}
           </li>

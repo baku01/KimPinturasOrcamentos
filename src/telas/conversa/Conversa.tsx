@@ -226,11 +226,14 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     const chegou = falas > falasAnteriores.current;
     falasAnteriores.current = falas;
     if (modo !== 'conversa' || ativa) return;
-    const ultima = document.querySelector('.falas > li:last-child');
+    const ultima = document.querySelector<HTMLElement>('.falas > li:last-child');
+    const pergunta = ultima?.querySelector<HTMLElement>('.pergunta-ia[tabindex]');
+    // Quem tocou numa resposta perdeu o botão: o foco vai à pergunta nova ou, no fim, à última
+    // fala, mesmo com a pesquisa já começando. Quem digitou continua no campo.
+    if (chegou && document.activeElement === document.body) {
+      (pergunta ?? ultima)?.focus({ preventScroll: true });
+    }
     if (chegou && !esperando) {
-      const pergunta = ultima?.querySelector<HTMLElement>('.pergunta-ia');
-      // Quem tocou numa resposta perdeu o botão. Quem digitou continua no campo.
-      if (document.activeElement === document.body) pergunta?.focus({ preventScroll: true });
       ultima?.scrollIntoView({ block: pergunta ? 'end' : 'nearest' });
       return;
     }
@@ -349,8 +352,11 @@ export function TelaConversa({ nova }: { nova: boolean }) {
           Que pintura vamos orçar?
         </h1>
       ) : (
-        <div className="heroi">
-          <img src="icones/icone-192.png" alt="" width={56} height={56} />
+        // Com IA, a abertura tem de caber na tela do celular: a marca já está no topo.
+        <div className={modo === 'inicio' ? 'heroi curto' : 'heroi'}>
+          {modo === 'inicio' ? null : (
+            <img src="icones/icone-192.png" alt="" width={56} height={56} />
+          )}
           <h1 tabIndex={-1}>Que pintura vamos orçar?</h1>
           <p className="nota">
             {modo === 'inicio'

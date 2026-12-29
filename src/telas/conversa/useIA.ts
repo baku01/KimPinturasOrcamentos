@@ -124,6 +124,11 @@ export function useIA({
   };
 
   const cotar = async (base: Orcamento) => {
+    // Antes de marcar: sem internet a pesquisa do orçamento não pode ser dada por feita.
+    if (!navigator.onLine) {
+      setAviso('Sem internet: a pesquisa precisa de conexão. Quando voltar, toque em Cotar materiais.');
+      return;
+    }
     const { regiao } = base;
     const inicio = regiao ? comecar() : null;
     if (!acesso || !regiao || !inicio) return;
@@ -203,6 +208,7 @@ export function useIA({
       perfil: atual.current.perfil,
       passo,
       ids: [crypto.randomUUID(), crypto.randomUUID()],
+      semRede: !navigator.onLine,
     }));
   };
 
