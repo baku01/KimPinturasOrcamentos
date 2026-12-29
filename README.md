@@ -142,7 +142,7 @@ O modelo é fixo em cada provedor:
 | Provedor | Modelo | Esforço |
 | --- | --- | --- |
 | Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
-| OpenAI | GPT-6.3-Astra (`gpt-6.3-astra`) | alto |
+| OpenAI | GPT-6.2 Sol (`gpt-6.2-sol`) | alto |
 
 - Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.

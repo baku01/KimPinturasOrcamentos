@@ -163,9 +163,9 @@ como "OpenAI (a mesma chave de API usada no Codex)". Entrar no Codex com a conta
 ChatGPT não é o mesmo que ter chave de API [20]; o app precisa da chave (inferência:
 assinatura do ChatGPT não pode ser usada por um site estático).
 
-**Mudou em 29/12/2026:** a pedido do usuário, o app usa `gpt-6.3-astra` com esforço alto, e o
-provedor aparece só como "OpenAI" (`docs/decisoes.md`, item 9). A recomendação acima e o
-"(padrão)" da tabela abaixo ficam como registro do que se pesquisou antes.
+**Decisão atual:** o app voltou ao `gpt-6.2-sol` com esforço alto após usar `gpt-6.3-astra`
+na mudança de 29/12/2026. O provedor aparece como "OpenAI" (`docs/decisoes.md`, item 9).
+A recomendação acima e a tabela abaixo registram a pesquisa original.
 
 | Modelo | US$/1M (entrada/saída) | Busca na web | Saída estruturada |
 |---|---|---|---|

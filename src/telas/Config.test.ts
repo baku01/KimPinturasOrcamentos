@@ -9,7 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 function tela(provedor: 'anthropic' | 'openai'): string {
   const gravado = JSON.stringify({
     provedor,
-    modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6-luna' },
+    modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.3-astra' },
     prestador: { nome: '', documento: '', contato: '' },
   });
   vi.stubGlobal('localStorage', {
@@ -20,14 +20,14 @@ function tela(provedor: 'anthropic' | 'openai'): string {
 
 describe('seletor de modelo', () => {
   it.each([
-    ['openai', 'GPT-6.3-Astra, esforço alto'],
+    ['openai', 'GPT-6.2 Sol, esforço alto'],
     ['anthropic', 'Sonnet 5.6, esforço alto'],
   ] as const)('%s: travado em uma opção, seja qual for o gravado', (provedor, opcao) => {
     const html = tela(provedor);
     const seletor = /<select[^>]*disabled=""[^>]*>(.*?)<\/select>/.exec(html);
     expect(seletor?.[1]).toBe(`<option>${opcao}</option>`);
     expect(html).toContain('O aplicativo usa sempre este modelo.');
-    expect(html).not.toContain('gpt-6-luna');
+    expect(html).not.toContain('gpt-6.3-astra');
     expect(html).not.toContain('claude-opus-5-6');
     expect(html).not.toContain('Codex');
   });
