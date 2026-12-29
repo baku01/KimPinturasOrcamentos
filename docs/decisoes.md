@@ -78,6 +78,9 @@ O resto daqueles documentos continua valendo.
 
 22. **Conversa livre com IA:** contrato em `conversa-ia.md`. A IA preenche as respostas do guia; o
     app calcula. A busca de preços da decisão 8 continua, agora também a partir da conversa.
+    Em 28/12/2026 o usuário pediu um módulo mais simples, que faça o mesmo e também **cote os
+    materiais em lojas da região**: a cotação virou a ação principal da conversa, usa as lojas do
+    mapa e só aceita preço com página.
 
 ## Tipos (`src/tipos.ts`)
 
