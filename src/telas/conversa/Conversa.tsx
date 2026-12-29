@@ -1,7 +1,7 @@
 // Orçamento guiado: uma pergunta por vez, cada resposta vira uma bolha que dá para mudar. Com
 // chave de IA, a mesma obra também se conta escrevendo. As perguntas e a montagem do orçamento
 // são de src/guia; aqui só se mostra e se grava.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   apagarRascunho,
   gravarRascunho,
@@ -24,6 +24,7 @@ import {
 } from '../../guia/perguntas';
 import type { RespostasGuia } from '../../guia/tipos';
 import { novoOrcamento } from '../../padroes';
+import { declararTelaSeguraAoVoltar } from '../../pwa';
 import type { Orcamento, PerfilProfissional, Regiao } from '../../tipos';
 import {
   anunciar,
@@ -197,6 +198,11 @@ export function TelaConversa({ nova }: { nova: boolean }) {
       : lista.find((p) => p.id === editando) ?? (modo === 'botoes' ? pendente : null);
   const visiveis = modo === 'botoes' ? lista : ativa ? [ativa] : [];
   const fila = modo === 'botoes' ? [] : filaDaEntrevista(o, perfil);
+  const seguraAoVoltar = ativa === null;
+  useLayoutEffect(() => {
+    declararTelaSeguraAoVoltar(seguraAoVoltar);
+    return () => declararTelaSeguraAoVoltar(false);
+  }, [seguraAoVoltar]);
 
   // A nova pergunta recebe o foco, e é assim que o leitor de tela a anuncia.
   const foco = ativa

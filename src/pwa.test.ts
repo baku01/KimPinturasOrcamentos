@@ -51,11 +51,16 @@ class PedidoFalso {
 
 type Evento = Record<string, unknown>;
 
-function carregarSw(nomesDeCache: string[] = []) {
+function carregarSw(nomesDeCache: string[] = [], versao = 'v2', marcas = new Map<string, Response>()) {
   const ouvintes = new Map<string, (evento: Evento) => void>();
   const self = {
-    __PRECACHE: { versao: 'v2', arquivos: ['index.html', 'assets/a.js'] },
-    registration: { scope: ESCOPO },
+    __PRECACHE: { versao, arquivos: ['index.html', 'assets/a.js'] },
+    Response,
+    registration: {
+      scope: ESCOPO,
+      installing: null as object | null,
+      waiting: null as object | null,
+    },
     addEventListener: (tipo: string, ouvinte: (evento: Evento) => void) =>
       ouvintes.set(tipo, ouvinte),
     skipWaiting: vi.fn(),
@@ -68,11 +73,25 @@ function carregarSw(nomesDeCache: string[] = []) {
     ),
   };
   const caches = {
-    open: vi.fn((nome: string) => Promise.resolve({ nome, ...cache })),
+    open: vi.fn(async (nome: string) => {
+      if (!nomesDeCache.includes(nome)) nomesDeCache.push(nome);
+      return {
+        ...cache,
+        put: (_chave: string, marca: Response) => marcas.set(nome, marca),
+      };
+    }),
     keys: vi.fn(() => Promise.resolve([...nomesDeCache])),
-    delete: vi.fn((nome: string) => Promise.resolve(Boolean(nome))),
-    match: vi.fn<(pedido: unknown, opcoes: { cacheName: string }) => Promise<string | undefined>>(
-      () => Promise.resolve(undefined),
+    delete: vi.fn(async (nome: string) => {
+      const indice = nomesDeCache.indexOf(nome);
+      if (indice < 0) return false;
+      nomesDeCache.splice(indice, 1);
+      marcas.delete(nome);
+      return true;
+    }),
+    match: vi.fn<(pedido: unknown, opcoes: { cacheName: string }) => Promise<string | Response | undefined>>(
+      (pedido, { cacheName }) => Promise.resolve(
+        pedido === `${ESCOPO}.ativacao-cache` ? marcas.get(cacheName)?.clone() : undefined,
+      ),
     ),
   };
   const rede = vi.fn(() => Promise.resolve('rede'));
@@ -111,13 +130,17 @@ describe('service worker', () => {
     expect(sw.self.skipWaiting).not.toHaveBeenCalled();
   });
 
-  it('apaga o cache da instalação que falhou e mantém a falha', async () => {
-    const sw = carregarSw([CACHE_ANTERIOR]);
+  it.each([false, true])('instalação que falha com cache preexistente igual a %s', async (jaExistia) => {
+    const nomes = jaExistia ? [CACHE_ANTERIOR, CACHE_ATUAL] : [CACHE_ANTERIOR];
+    const marcas = new Map(jaExistia ? [[CACHE_ATUAL, new Response('123')]] : []);
+    const sw = carregarSw(nomes, 'v2', marcas);
     const erro = new Error('Arquivo indisponível');
     sw.cache.addAll.mockRejectedValueOnce(erro);
 
     await expect(sw.disparar('install')).rejects.toBe(erro);
-    expect(sw.caches.delete.mock.calls).toEqual([[CACHE_ATUAL]]);
+    expect(sw.caches.delete.mock.calls).toEqual(jaExistia ? [] : [[CACHE_ATUAL]]);
+    expect(nomes.includes(CACHE_ATUAL)).toBe(jaExistia);
+    expect(marcas.has(CACHE_ATUAL)).toBe(jaExistia);
   });
 
   it('só assume quando a página manda', async () => {
@@ -128,19 +151,72 @@ describe('service worker', () => {
     expect(sw.self.skipWaiting).toHaveBeenCalledOnce();
   });
 
-  it('mantém a versão imediatamente anterior e apaga as mais velhas deste site', async () => {
+  it('sem marcas mantém o último cache criado antes do atual', async () => {
     const cacheVelho = 'orc-pintura:/orcamentos/:v0';
+    const cachePosterior = 'orc-pintura:/orcamentos/:v3';
     const sw = carregarSw([
       cacheVelho,
       'orc-pintura:/outra-copia/:v1',
       CACHE_ANTERIOR,
       'cache-de-outro-site',
       CACHE_ATUAL,
+      cachePosterior,
     ]);
     await sw.disparar('activate');
 
-    expect(sw.caches.delete.mock.calls).toEqual([[cacheVelho]]);
+    expect(sw.caches.delete.mock.calls).toEqual([[cacheVelho], [cachePosterior]]);
     expect(sw.self.clients.claim).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['A → B (sem ativar) → C', false],
+    ['A → B → A → C', true],
+  ] as const)('mantém A na sequência %s', async (_sequencia, rollback) => {
+    const nomes: string[] = [];
+    const marcas = new Map<string, Response>();
+    const terceira = 'orc-pintura:/orcamentos/:v3';
+    const a = carregarSw(nomes, 'v1', marcas);
+    const b = carregarSw(nomes, 'v2', marcas);
+    const c = carregarSw(nomes, 'v3', marcas);
+    vi.spyOn(Date, 'now').mockReturnValue(1000);
+
+    await a.disparar('install');
+    await a.disparar('activate');
+    await b.disparar('install');
+    if (rollback) {
+      await b.disparar('activate');
+      await a.disparar('install');
+      await a.disparar('activate');
+    }
+    await c.disparar('install');
+    await c.disparar('activate');
+
+    expect(nomes).toEqual([CACHE_ANTERIOR, terceira]);
+    expect(await marcas.get(CACHE_ANTERIOR)?.text()).toBe(rollback ? '1002' : '1000');
+    expect(await marcas.get(terceira)?.text()).toBe(rollback ? '1003' : '1001');
+  });
+
+  it.each(['installing', 'waiting'] as const)('adia a limpeza se houver outro worker em %s', async (estado) => {
+    const nomes = ['orc-pintura:/orcamentos/:v0', CACHE_ANTERIOR, CACHE_ATUAL, 'orc-pintura:/orcamentos/:v3'];
+    const marcas = new Map<string, Response>();
+    const sw = carregarSw(nomes, 'v2', marcas);
+    sw.self.registration[estado] = {};
+    await sw.disparar('activate');
+
+    expect(sw.caches.delete).not.toHaveBeenCalled();
+    expect(marcas.has(CACHE_ATUAL)).toBe(true);
+    expect(sw.self.clients.claim).toHaveBeenCalledOnce();
+  });
+
+  it('nunca oferece a marca de ativação como arquivo do site', async () => {
+    const sw = carregarSw();
+    await sw.disparar('activate');
+    sw.caches.match.mockClear();
+
+    const marca = await sw.disparar('fetch', pedido(`${ESCOPO}.ativacao-cache?interna`));
+    expect(marca.respondeu).toBe(false);
+    expect(sw.cache.match).not.toHaveBeenCalled();
+    expect(sw.caches.match).not.toHaveBeenCalled();
   });
 
   it('não toca em outra origem, em outro caminho nem em envios', async () => {
@@ -228,13 +304,16 @@ function navegadorComSw(controlado: boolean, comEspera: boolean) {
   const reload = vi.fn();
   vi.stubGlobal('navigator', { serviceWorker: trabalhadores });
   vi.stubGlobal('location', { reload });
-  const documento = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const documento = Object.assign(new EventTarget(), {
+    visibilityState: 'visible',
+    activeElement: null as { id: string; matches: (seletor: string) => boolean } | null,
+  });
   vi.stubGlobal('document', documento);
   const mudarVisibilidade = (estado: 'visible' | 'hidden') => {
     documento.visibilityState = estado;
     documento.dispatchEvent(new Event('visibilitychange'));
   };
-  return { espera, registro, trabalhadores, reload, mudarVisibilidade };
+  return { espera, registro, trabalhadores, reload, documento, mudarVisibilidade };
 }
 
 /** Módulo novo já com o registro resolvido; `comum` é a mesma instância que o pwa consulta. */
@@ -260,6 +339,8 @@ async function abrir(controlado: boolean, comEspera: boolean, antes?: (janela: E
     navegador.registro.installing = novo;
     navegador.registro.dispatchEvent(new Event('updatefound'));
     novo.state = 'installed';
+    navegador.registro.installing = null;
+    navegador.registro.waiting = novo;
     novo.dispatchEvent(new Event('statechange'));
     return novo;
   };
@@ -429,6 +510,7 @@ describe('retorno do segundo plano', () => {
 
   it.each([29, 30])('após %i minutos libera a tela tocada só a partir de 30', async (minutos) => {
     const app = await abrir(true, false);
+    app.declararTelaSeguraAoVoltar(true);
     app.tocar();
     const novo = app.instalar();
 
@@ -439,10 +521,48 @@ describe('retorno do segundo plano', () => {
     expect(app.registro.update).toHaveBeenCalledOnce();
   });
 
+  it('espera a troca de tela se a tela tocada não se declarou segura', async () => {
+    const app = await abrir(true, false);
+    app.tocar();
+    const novo = app.instalar();
+    voltar(app, 30);
+    expect(novo.postMessage).not.toHaveBeenCalled();
+
+    app.trocarTela();
+    expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+  });
+
+  it('a conversa que abriu uma pergunta retira a permissão até fechá-la', async () => {
+    const app = await abrir(true, false);
+    app.declararTelaSeguraAoVoltar(true);
+    app.tocar();
+    app.declararTelaSeguraAoVoltar(false);
+    const novo = app.instalar();
+    voltar(app, 30);
+    expect(novo.postMessage).not.toHaveBeenCalled();
+
+    app.declararTelaSeguraAoVoltar(true);
+    voltar(app, 30);
+    expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+  });
+
+  it.each(['campo-cep', 'campo-conversa'])('respeita o foco em %s', async (id) => {
+    const app = await abrir(true, false);
+    app.declararTelaSeguraAoVoltar(true);
+    app.tocar();
+    app.documento.activeElement = { id, matches: () => true };
+    const novo = app.instalar();
+
+    voltar(app, 30);
+    if (id === 'campo-cep') expect(novo.postMessage).not.toHaveBeenCalled();
+    else expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+  });
+
   it.each(['marcarPedidoIa', 'marcarSemRascunho', 'texto', 'chave', 'cotacao'] as const)(
     'após 30 minutos mantém a tela tocada se houver %s',
     async (pendencia) => {
       const app = await abrir(true, false);
+      app.declararTelaSeguraAoVoltar(true);
       const marcar = (ativa: boolean) => {
         if (pendencia === 'marcarPedidoIa' || pendencia === 'marcarSemRascunho') app[pendencia](ativa);
         else app.marcarPendenciaDeAtualizacao(pendencia, ativa);
@@ -463,6 +583,25 @@ describe('retorno do segundo plano', () => {
       expect(app.reload).toHaveBeenCalledOnce();
     },
   );
+
+  it('relê o worker em espera ao voltar, mesmo sem outro updatefound', async () => {
+    const app = await abrir(true, false);
+    app.registro.waiting = app.espera;
+
+    voltar(app, 1);
+    expect(app.espera.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+  });
+
+  it('tenta de novo na troca de tela se o pedido falhou e a versão segue em espera', async () => {
+    const app = await abrir(true, false);
+    app.espera.postMessage.mockImplementationOnce(() => { throw new Error('Falha no envio'); });
+    app.registro.waiting = app.espera;
+    voltar(app, 1);
+    expect(app.espera.postMessage).toHaveBeenCalledOnce();
+
+    app.trocarTela();
+    expect(app.espera.postMessage.mock.calls).toEqual([[ATIVAR], [ATIVAR]]);
+  });
 });
 
 describe('instalação', () => {
