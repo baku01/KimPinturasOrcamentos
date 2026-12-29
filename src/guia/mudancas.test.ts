@@ -389,6 +389,49 @@ describe('entrevista', () => {
     expect(gastos({ ...um, guia: responder(guia, 'perfil-gastos', null) })).toEqual([]);
   });
 
+  it('o pulo diz o ajudante e o gasto do perfil que a conta usa', () => {
+    const pulando = (p: PerfilProfissional) => {
+      const o = aplicarMudancas(novo(), [medido('sala', 4, 3)], p).orcamento;
+      const ids = filaDaEntrevista(o, p)
+        .map((q) => q.id)
+        .filter((id) => id === 'perfil-ajudante' || id === 'perfil-gastos');
+      const guia = o.guia ?? novasRespostas();
+      const { equipe } = montar(o, pular(guia, ids), p);
+      return { equipe, supostas: supostasDoPulo(guia, ids, equipe) };
+    };
+    const zero = { transporteDia: 0, alimentacaoDia: 0, ajudantes: 1 };
+
+    // Perfil com a sua diária e um ajudante sem diária: só a dele é perguntada.
+    const semADele = pulando({ ...perfil, ...zero, diaria: 30000, diariaAjudante: null });
+    expect(semADele.equipe?.outros).toMatchObject([{ quantidade: 1, diaria: null }]);
+    expect(semADele.supostas).toEqual(['1 ajudante']);
+
+    // Perfil sem a sua diária: o app pergunta tudo, mas a conta usa o que está guardado.
+    const semASua = pulando({
+      ...perfil, ...zero, diaria: null, transporteDia: 5000, diariaAjudante: 15000,
+    });
+    expect(semASua.equipe).toMatchObject({
+      transporteDia: 5000, alimentacaoDia: 0, outros: [{ quantidade: 1, diaria: 15000 }],
+    });
+    expect(semASua.supostas).toEqual([
+      '1 ajudante',
+      'R$ 50,00 por dia de transporte',
+      'sem gasto com alimentação',
+    ]);
+  });
+
+  it('com um cômodo diferente, o pulo diz para quem vale o geral', () => {
+    const paredes = casa(estado(['descascando'], { comodo: 'quarto', parte: '25' }));
+    expect(supostasDoPulo(paredes.guia ?? novasRespostas(), ['estado', 'cor'])).toEqual([
+      'Sala: paredes em bom estado',
+      'Sala: cor parecida com a de hoje (2 demãos)',
+    ]);
+    const teto = casa(ambos, estado(['mofo'], { onde: 'teto', comodo: 'quarto' }));
+    expect(supostasDoPulo(teto.guia ?? novasRespostas(), ['teto'])).toEqual([
+      'Sala: teto em bom estado',
+    ]);
+  });
+
   it('a cor pulada continua pulada quando o cômodo ganha um estado só dele', () => {
     const o = comPulo(aplicar([medido('quarto', 3, 3)]).orcamento, ['cor']);
     const descascando = estado(['descascando'], { comodo: 'quarto', parte: '25' });

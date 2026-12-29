@@ -126,6 +126,11 @@ export function pular(r: RespostasGuia, ids: readonly string[]): RespostasGuia {
 
 const decimal = (x: number): string => x.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 
+const emReais = (centavos: number): string => {
+  const casas = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  return `R$ ${(centavos / 100).toLocaleString('pt-BR', casas)}`;
+};
+
 const juntar = (nomes: string[]): string =>
   nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} e ${nomes.at(-1) ?? ''}` : nomes.join('');
 
@@ -174,9 +179,14 @@ const parteAssumida = (d: Diagnostico): string =>
 
 /**
  * Frases curtas do que pular esses ids assume e mexe no preço, no estado de antes de pular.
- * Diária, cidade e medidas sem valor comum não entram: ficam pendentes.
+ * Diária, cidade e medidas sem valor comum não entram: ficam pendentes. `equipe` é a do
+ * orçamento montado: ajudante e gastos podem vir do perfil, e a frase diz o que a conta usa.
  */
-export function supostasDoPulo(r: RespostasGuia, ids: readonly string[]): string[] {
+export function supostasDoPulo(
+  r: RespostasGuia,
+  ids: readonly string[],
+  equipe?: Orcamento['equipe'],
+): string[] {
   const depois = pular(r, ids);
   const frases = new Map<string, Set<string | null>>();
   const dizer = (texto: string, lugar: string | null = null): void => {
@@ -198,6 +208,17 @@ export function supostasDoPulo(r: RespostasGuia, ids: readonly string[]): string
     const doTeto = comodo
       ? tetoDoComodo(depois, comodo)
       : diagnosticoDoTeto(r.teto, r.tetoParte, r.paredes ?? SEM_DIAGNOSTICO);
+    // O geral não vale para quem tem o seu: havendo um assim, a frase diz a quem vale.
+    const dizerDoAlvo = (texto: string, temOSeu = (c: Comodo) => !!c.diagnostico): void => {
+      if (alvo !== undefined) {
+        dizer(texto, lugar);
+        return;
+      }
+      const usam = depois.comodos.filter((c) => !temOSeu(c));
+      if (usam.length === depois.comodos.length) dizer(texto);
+      else for (const c of usam) dizer(texto, c.nome);
+    };
+    const temOSeuTeto = (c: Comodo): boolean => !!c.diagnostico && !!c.teto;
 
     switch (nome) {
       case 'elementos': {
@@ -236,21 +257,21 @@ export function supostasDoPulo(r: RespostasGuia, ids: readonly string[]): string
         break;
       }
       case 'estado':
-        dizer(superficie + estadoAssumido(d), lugar);
+        dizerDoAlvo(superficie + estadoAssumido(d));
         break;
       case 'parte':
-        dizer(parteAssumida(d), lugar);
+        dizerDoAlvo(parteAssumida(d));
         break;
       case 'teto':
-        dizer(`teto ${estadoAssumido(doTeto)}`, lugar);
+        dizerDoAlvo(`teto ${estadoAssumido(doTeto)}`, temOSeuTeto);
         break;
       case 'parte-teto': {
         const partes = parteAssumida(doTeto);
-        if (partes) dizer(`teto: ${partes}`, lugar);
+        if (partes) dizerDoAlvo(`teto: ${partes}`, temOSeuTeto);
         break;
       }
       case 'cor':
-        dizer(`${COR[d.cor]} (${String(DEMAOS_POR_COR[d.cor])} demãos)`, lugar);
+        dizerDoAlvo(`${COR[d.cor]} (${String(DEMAOS_POR_COR[d.cor])} demãos)`);
         break;
       case 'moveis':
         dizer(depois.moveis === 'vazio' ? 'lugar sem móveis' : `móveis: ${depois.moveis ?? ''}`);
@@ -271,16 +292,28 @@ export function supostasDoPulo(r: RespostasGuia, ids: readonly string[]): string
       case 'materiais':
         dizer(`${depois.materiais === 'cliente' ? 'o cliente' : 'você'} compra o material`);
         break;
-      case 'perfil-ajudante':
+      case 'perfil-ajudante': {
         // Já respondida, o que se pula é só a diária, que fica pendente.
-        if (!r.respondidas.includes(id)) dizer('sem ajudante');
+        if (r.respondidas.includes(id)) break;
+        const quantos = (equipe?.outros ?? [])
+          .filter((x) => x.funcao === 'ajudante')
+          .reduce((total, x) => total + x.quantidade, 0);
+        dizer(quantos > 0 ? quantas(quantos, 'ajudante') : 'sem ajudante');
         break;
+      }
       case 'perfil-gastos': {
         const faltam = GASTOS.filter(
           ([gasto]) =>
             !r.respondidas.includes(id) || r.respondidas.includes(GASTO_EM_ABERTO + gasto),
-        ).map(([, gasto]) => gasto);
-        if (faltam.length) dizer(`sem gasto com ${juntar(faltam)}`);
+        ).map(([gasto, nome]) => ({
+          nome,
+          valor: (gasto === 'transporte' ? equipe?.transporteDia : equipe?.alimentacaoDia) ?? 0,
+        }));
+        for (const x of faltam) {
+          if (x.valor > 0) dizer(`${emReais(x.valor)} por dia de ${x.nome}`);
+        }
+        const semGasto = faltam.filter((x) => x.valor === 0).map((x) => x.nome);
+        if (semGasto.length) dizer(`sem gasto com ${juntar(semGasto)}`);
         break;
       }
     }
