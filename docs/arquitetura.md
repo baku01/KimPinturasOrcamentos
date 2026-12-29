@@ -16,7 +16,7 @@ menos 7 dias, salvo as limitações indicadas.
 | `pdfmake` | 0.3.16 | PDF |
 | `@anthropic-ai/sdk` | 1.24.0 | Anthropic (streaming) |
 
-A OpenAI é chamada com `fetch` (um único POST sem streaming): não usar o pacote `openai`.
+A OpenAI é chamada com `fetch` (um único POST, resposta em streaming): não usar o pacote `openai`.
 O SDK da Anthropic e o `pdfmake` entram por `import()`, só quando usados.
 
 | Desenvolvimento | Versão |
@@ -156,7 +156,7 @@ export function excluir(id: string): void;
 export function lerRascunho(): Orcamento | null;     // sessionStorage
 export function gravarRascunho(o: Orcamento | null): void;
 
-export interface Config { provedor: Provedor | null; modelos: Record<Provedor, string> }
+export interface Config { provedor: Provedor | null }   // modelo fixo, fora do tipo
 export function lerConfig(): Config;
 export function salvarConfig(c: Config): void;
 
@@ -169,6 +169,8 @@ export function chaveLembrada(p: Provedor): boolean;
 Chaves com prefixo `orc:v1:`. Leitura validada com zod; item corrompido é ignorado e
 avisado, não apagado. Chave em `sessionStorage`; `localStorage` só com "lembrar neste
 aparelho". A chave nunca faz parte de `Orcamento` nem de `Config`.
+A configuração gravada mantém o campo `modelos`, com os dois ids fixos, para uma aba ainda na
+versão anterior conseguir ler.
 
 ### 4.3 Região e lojas
 
@@ -218,7 +220,7 @@ export function pedirSugestao(a: { provedor: Provedor; chave: string; modelo: st
 export function aplicarSugestao(o: Orcamento, s: Sugestao, p: Provedor, hoje: string): Orcamento; // pura
 export class ErroIA extends Error { codigo: 'chave' | 'permissao' | 'saldo' | 'limite' |
   'indisponivel' | 'rede' | 'recusa' | 'resposta_invalida' | 'cancelado' }
-export const MODELOS: Record<Provedor, string[]>;       // primeiro = padrão
+export const MODELO: Record<Provedor, { id: string; nome: string }>; // fixo por provedor
 ```
 
 - `montarPedido` **não** inclui nome ou contato do cliente nem nomes de ambientes.
@@ -236,11 +238,11 @@ export const MODELOS: Record<Provedor, string[]>;       // primeiro = padrão
 **Anthropic** (`anthropic.ts`):
 
 ```ts
-new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 })
-client.beta.messages.stream({
-  model, max_tokens: 16000,
-  betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-  output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+new Anthropic({ apiKey, authToken: null, baseURL: ORIGENS.anthropic,
+  dangerouslyAllowBrowser: true, maxRetries: 0, logLevel: 'off' })
+client.messages.stream({
+  model, max_tokens: 64000,
+  output_config: { effort: 'high', format: { type: 'json_schema', schema } },
   tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 6,
     allowed_callers: ['direct'],
     user_location: { type: 'approximate', city, region, country: 'BR' } }],
@@ -248,26 +250,49 @@ client.beta.messages.stream({
 }, { signal })
 ```
 
+O exemplo é o da sugestão (até 6 buscas); a cotação é igual, com até 12 (`max_uses`). A conversa
+usa `max_tokens: 32000`, não leva `tools` e, com esquema, marca o texto fixo com `cache_control`.
+No modo simples não vai `format`.
 Passar o esquema cru (não `zodOutputFormat`/`parse()`). Depois de `finalMessage()`:
-`pause_turn` → reenviar (no máximo 2 vezes); `refusal`, `max_tokens`,
-`schema_enforcement_failed` → erro, sem usar o conteúdo; `end_turn` → último bloco
-`text`. URLs vêm de `web_search_tool_result`. Modelos: `claude-opus-5-6`,
-`claude-sonnet-5-6`. O `fallbacks` pode cobrar o preço de outro modelo; retirar se o
-usuário não quiser.
+`pause_turn` → reenviar (no máximo 2 vezes, só com busca); `refusal` → `recusa`; outro motivo
+que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_turn` → último bloco
+`text` (na busca sem esquema, os blocos de texto seguidos do fim). URLs vêm de
+`web_search_tool_result`. Modelo fixo: `claude-sonnet-5-6`, esforço alto. Sem `betas` nem
+`fallbacks`, para não cobrar outro modelo.
 
 **OpenAI** (`openai.ts`): `POST https://api.openai.com/v1/responses` com
-`Authorization: Bearer`, limite de 5 min:
+`Authorization: Bearer`, limite de 20 min:
 
 ```json
-{ "model": "gpt-6.2-sol", "store": false, "max_output_tokens": 16000, "max_tool_calls": 6,
+{ "model": "gpt-6.3-astra", "stream": true, "store": false, "max_output_tokens": 64000,
+  "max_tool_calls": 6, "reasoning": { "effort": "high" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
   "text": { "format": { "type": "json_schema", "name": "orcamento", "strict": true, "schema": {} } },
   "instructions": "…", "input": "…" }
 ```
 
-`status: "incomplete"` ou parte `refusal` → erro. Modelos: `gpt-6.2-sol`, `gpt-6-luna`.
-Nenhum modelo Codex.
+O exemplo é o da sugestão (`max_tool_calls: 6`). A cotação usa `max_tool_calls: 12`. A conversa
+usa `max_output_tokens: 32000`, sem `tools`, `max_tool_calls` nem `include`.
+
+Todo pedido (conversa, cotação e sugestão, com e sem esquema) vai com `stream: true` e a resposta é
+`text/event-stream`, lida com `fetch`. Vale o objeto `response` do evento final
+(`response.completed`, `response.incomplete` ou `response.failed`), com a conferência de sempre:
+parte `refusal` ou `content_filter` → `recusa`; `failed` → `saldo` ou `limite` conforme
+`response.error.code`, senão `indisponivel`; incompleta ou sem texto → `resposta_invalida`. Uso e
+fontes da busca saem desse objeto. O texto não aparece aos poucos na tela.
+
+Erros:
+
+- Status fora de 2xx vem em JSON, inclusive o 400 que aciona o modo simples.
+- Evento `error`: `saldo` ou `limite` conforme o código; o resto, `indisponivel`. A referência
+  oficial mostra `code` no topo, mas o serviço manda aninhado, em `error.type` e `error.code`
+  (não confirmado com chave real). O app aceita os dois. O texto do provedor não é repassado.
+- Conexão que acaba sem evento final: `rede`.
+- Cancelar aborta a leitura na hora: `cancelado`.
+- Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
+
+Modelo fixo: `gpt-6.3-astra`, esforço alto. Nenhum modelo Codex.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 
@@ -291,7 +316,7 @@ Três telas, rotas por fragmento (um `hashchange` em `App.tsx`):
 |---|---|---|
 | `#/` | Lista | orçamentos salvos; novo; abrir; excluir com confirmação |
 | `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | uma página em 4 blocos |
-| `#/config` | Configurações | provedor, modelo, chave, lembrar, apagar, aviso de risco, privacidade, créditos |
+| `#/config` | Configurações | provedor, modelo (fixo, seletor desabilitado), chave, lembrar, apagar, aviso de risco, privacidade, créditos |
 
 Blocos do orçamento:
 
@@ -400,5 +425,5 @@ T2 e T3 em paralelo → T4. O `build` e o `e2e` só passam depois que T4 entrega
 - `vite preview --base /subcaminho/` com `base: './'` (não confirmado).
 - Busca na web + saída estruturada em cada provedor, com `user_location` em `BR`.
 - CORS nas respostas de sucesso das duas APIs.
-- Tempo de uma resposta da OpenAI sem streaming.
+- Streaming da Responses API no navegador com chave real, e quanto demora uma resposta.
 - Tamanho final dos pedaços carregados sob demanda.

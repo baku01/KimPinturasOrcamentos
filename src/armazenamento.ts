@@ -3,6 +3,7 @@
 // configuração ou exportação.
 import { z } from 'zod';
 import type { Diagnostico, RespostasGuia } from './guia/tipos';
+import { MODELO } from './ia/modelo';
 import type {
   MensagemConversa,
   Orcamento,
@@ -20,7 +21,6 @@ z.config({ jitless: true });
 
 export interface Config {
   provedor: Provedor | null;
-  modelos: Record<Provedor, string>;
   prestador: Prestador;
   base: Regiao | null; // de onde o prestador sai para as obras
   veiculo: { consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos } | null;
@@ -370,7 +370,6 @@ const perfil: z.ZodType<PerfilProfissional> = z.object({
 
 const esquemaConfig: z.ZodType<Config> = z.object({
   provedor: provedor.nullable(),
-  modelos: z.object({ anthropic: texto, openai: texto }),
   prestador,
   // Ausentes em configuração gravada antes: continuam válidas.
   base: regiao.nullable().default(null),
@@ -552,7 +551,6 @@ export function lerConfig(): Config {
   return (
     interpretar(ler('localStorage', CHAVE_CONFIG), esquemaConfig) ?? {
       provedor: null,
-      modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
       prestador: { nome: '', documento: '', contato: '' },
       base: null,
       veiculo: null,
@@ -566,7 +564,9 @@ export function salvarConfig(c: Config): void {
   // A validação descarta campos que não são da configuração.
   const valida = interpretar(JSON.stringify(c), esquemaConfig);
   if (!valida) throw new ErroArmazenamento('Configuração inválida: não foi salva.');
-  gravar('localStorage', CHAVE_CONFIG, JSON.stringify(valida));
+  // Uma aba ainda na versão anterior exige `modelos`: sem ele, descartaria tudo.
+  const modelos = { anthropic: MODELO.anthropic.id, openai: MODELO.openai.id };
+  gravar('localStorage', CHAVE_CONFIG, JSON.stringify({ ...valida, modelos }));
 }
 
 // --- chave de API ---------------------------------------------------------

@@ -106,9 +106,9 @@ describe('Anthropic', () => {
     expect(corpo).not.toHaveProperty('fallbacks');
     expect(corpo).toMatchObject({
       model: 'claude-sonnet-5-6',
-      max_tokens: 32000,
+      max_tokens: 64000,
       stream: true,
-      output_config: { format: { type: 'json_schema' } },
+      output_config: { effort: 'high', format: { type: 'json_schema' } },
       tools: [
         {
           type: 'web_search_20260318',
@@ -137,6 +137,19 @@ describe('Anthropic', () => {
       'user',
       'assistant',
     ]);
+  });
+
+  it('na continuação de `pause_turn`, modelo e esforço seguem iguais', async () => {
+    fetchFalso
+      .mockResolvedValueOnce(sse(busca, 'pause_turn'))
+      .mockResolvedValueOnce(sse([texto(resposta)], 'end_turn'));
+    await pedir();
+    for (const chamada of [0, 1]) {
+      expect(corpoEnviado(chamada)).toMatchObject({
+        model: 'claude-sonnet-5-6',
+        output_config: { effort: 'high' },
+      });
+    }
   });
 
   it('desiste depois de duas retomadas', async () => {

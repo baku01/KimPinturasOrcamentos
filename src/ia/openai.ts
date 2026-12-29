@@ -1,9 +1,11 @@
-// Chamada à Responses API da OpenAI com um único `fetch`, sem streaming.
+// Chamada à Responses API da OpenAI com um único `fetch`, recebida em streaming: esperando a
+// resposta inteira, o navegador desiste por falta de dados (o Firefox, em 5 min).
 import { z } from 'zod';
 import { ORIGENS } from '../rede';
 import {
   ErroIA,
   erroPorStatus,
+  ESFORCO,
   localDoUsuario,
   MAX_TOKENS_CONVERSA,
   MAX_TOKENS_SAIDA,
@@ -12,13 +14,19 @@ import {
   type ChamadaConversa,
   type Turno,
 } from './esquema';
+import { lerSSE } from './sse';
 
-const LIMITE_MS = 10 * 60 * 1000;
+// Esforço alto com busca demora, e resposta abandonada é paga e perdida. Dá para cancelar.
+const LIMITE_MS = 20 * 60 * 1000;
+
+// Como o provedor identifica um erro: no HTTP, no evento `error` e em `response.failed`.
+const detalhe = z.object({ type: z.string().nullish(), code: z.string().nullish() });
 
 // Só o que se usa; o resto da resposta é ignorado.
 const link = z.object({ url: z.string().nullish() });
 const formatoResposta = z.object({
   status: z.string(),
+  error: detalhe.nullish().catch(null),
   incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
   output: z.array(
     z.object({
@@ -44,11 +52,21 @@ const formatoResposta = z.object({
   usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }).nullish(),
 });
 
-const formatoErro = z.object({
-  error: z.object({ type: z.string().nullish(), code: z.string().nullish() }),
-});
+const formatoErro = z.object({ error: detalhe });
 
 const SEM_SALDO = /^(insufficient_quota|credit_balance_exhausted)$|_(spend|usage)_limit_exceeded$/;
+const LIMITE_DE_USO = /^(rate_limit_(exceeded|error)|too_many_requests)$/;
+
+// Os três trazem em `response` o mesmo objeto de um pedido sem streaming.
+const FINAIS = ['response.completed', 'response.incomplete', 'response.failed'];
+// Sem `.optional()`, o zod 4.6 recusa o evento em que a chave falta, e cada um traz só a sua.
+// O `error` vem com `code` no topo (documentação) ou dentro de `error` (serviço real).
+const formatoEvento = z.object({
+  type: z.string(),
+  code: z.unknown().optional(),
+  error: detalhe.nullish().catch(null),
+  response: z.unknown().optional(),
+});
 
 function lerJson(texto: string): unknown {
   try {
@@ -58,13 +76,28 @@ function lerJson(texto: string): unknown {
   }
 }
 
+/** Saldo ou limite, pelo tipo ou código. O texto do provedor nunca é repassado. */
+function erroPorCodigo(...codigos: unknown[]): ErroIA | null {
+  const textos = codigos.filter((c) => typeof c === 'string');
+  if (textos.some((c) => SEM_SALDO.test(c))) return new ErroIA('saldo');
+  return textos.some((c) => LIMITE_DE_USO.test(c)) ? new ErroIA('limite') : null;
+}
+
 function erroHttp(status: number, corpo: unknown): ErroIA {
   const lido = formatoErro.safeParse(corpo);
   const erro = lido.success ? lido.data.error : null;
-  if (erro && [erro.type, erro.code].some((v) => v && SEM_SALDO.test(v))) {
-    return new ErroIA('saldo');
+  return erroPorCodigo(erro?.type, erro?.code) ?? erroPorStatus(status);
+}
+
+/** A resposta do evento que encerra o stream. Os outros eventos não interessam. */
+function eventoFinal(dados: string): { resposta: unknown } | undefined {
+  const lido = formatoEvento.safeParse(lerJson(dados));
+  if (!lido.success) return undefined;
+  const { type, code, error, response } = lido.data;
+  if (type === 'error') {
+    throw erroPorCodigo(code, error?.type, error?.code) ?? new ErroIA('indisponivel');
   }
-  return erroPorStatus(status);
+  return FINAIS.includes(type) ? { resposta: response } : undefined;
 }
 
 /** Um `fetch`, com cancelamento e tempo limite; só devolve resposta concluída e com texto. */
@@ -75,18 +108,21 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
   const abortar = () => controle.abort();
   sinal.addEventListener('abort', abortar);
   const temporizador = setTimeout(abortar, LIMITE_MS);
-  let status: number;
-  let texto: string;
+  let recebida: unknown;
   try {
     const resposta = await fetch(`${ORIGENS.openai}/v1/responses`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(pedido),
+      body: JSON.stringify({ ...pedido, stream: true }),
       signal: controle.signal,
     });
-    status = resposta.status;
-    texto = await resposta.text();
-  } catch {
+    // Pedido recusado vem em JSON, não em eventos.
+    if (!resposta.ok) throw erroHttp(resposta.status, lerJson(await resposta.text()));
+    const fim = resposta.body && (await lerSSE(resposta.body, eventoFinal));
+    if (!fim) throw new Error('sem evento final');
+    recebida = fim.resposta;
+  } catch (erro) {
+    if (erro instanceof ErroIA) throw erro;
     // O erro original não é repassado: pode conter o cabeçalho com a chave.
     if (sinal.aborted) throw new ErroIA('cancelado');
     // Abortado sem cancelamento do usuário: foi o temporizador.
@@ -99,10 +135,7 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
     sinal.removeEventListener('abort', abortar);
   }
 
-  const corpo = lerJson(texto);
-  if (status < 200 || status >= 300) throw erroHttp(status, corpo);
-
-  const lida = formatoResposta.safeParse(corpo);
+  const lida = formatoResposta.safeParse(recebida);
   if (!lida.success) throw new ErroIA('resposta_invalida');
   const { output, usage, status: situacao, incomplete_details: incompleta } = lida.data;
 
@@ -110,7 +143,10 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
   if (partes.some((p) => p.type === 'refusal') || incompleta?.reason === 'content_filter') {
     throw new ErroIA('recusa');
   }
-  if (situacao === 'failed') throw new ErroIA('indisponivel');
+  if (situacao === 'failed') {
+    const erro = lida.data.error;
+    throw erroPorCodigo(erro?.type, erro?.code) ?? new ErroIA('indisponivel');
+  }
   if (situacao !== 'completed') throw new ErroIA('resposta_invalida');
 
   const mensagem = output.filter((item) => item.type === 'message').at(-1);
@@ -136,6 +172,7 @@ export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
       model: c.modelo,
       store: false,
       max_output_tokens: MAX_TOKENS_SAIDA,
+      reasoning: { effort: ESFORCO },
       max_tool_calls: c.maxBuscas,
       tools: [{ type: 'web_search', user_location: localDoUsuario(c.local) }],
       include: ['web_search_call.action.sources'],
@@ -178,8 +215,8 @@ export async function conversarOpenAI(c: ChamadaConversa): Promise<Turno> {
       model: c.modelo,
       store: false,
       max_output_tokens: MAX_TOKENS_CONVERSA,
+      reasoning: { effort: ESFORCO },
       ...(c.esquema && {
-        reasoning: { effort: 'low' },
         prompt_cache_options: { mode: 'explicit' },
         text: {
           format: { type: 'json_schema', name: 'conversa', strict: true, schema: c.esquema },

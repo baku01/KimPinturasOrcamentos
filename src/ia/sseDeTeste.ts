@@ -1,9 +1,28 @@
+type Evento = { type: string; [campo: string]: unknown };
+
+/** Os eventos num corpo `text/event-stream`, como os dois provedores mandam. */
+export function sseDeEventos(eventos: Evento[]): Response {
+  const corpo = eventos.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+  return new Response(corpo, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** Resposta da Responses API: o evento final segue o `status` e leva o objeto inteiro. */
+export function sseOpenAI(response: { status?: string; [campo: string]: unknown }): Response {
+  const fim = response.status === 'failed' || response.status === 'incomplete'
+    ? response.status
+    : 'completed';
+  return sseDeEventos([
+    { type: 'response.created', response: { status: 'in_progress', output: [] } },
+    { type: `response.${fim}`, response },
+  ]);
+}
+
 /** Resposta em SSE, no formato de streaming da Messages API. */
 export function sse(
   content: { type: string; text?: string }[],
   stopReason: string | null,
 ): Response {
-  const eventos: { type: string; [campo: string]: unknown }[] = [
+  const eventos: Evento[] = [
     {
       type: 'message_start',
       message: {
@@ -47,6 +66,5 @@ export function sse(
     },
     { type: 'message_stop' },
   );
-  const corpo = eventos.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
-  return new Response(corpo, { headers: { 'content-type': 'text/event-stream' } });
+  return sseDeEventos(eventos);
 }

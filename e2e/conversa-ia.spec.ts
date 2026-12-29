@@ -7,7 +7,9 @@ import { PESQUISA_FEITA } from '../src/guia/perguntas';
 import {
   CHAVE,
   LOJAS,
+  MODELO,
   ORIGEM,
+  TETO,
   adicionarComodo,
   adicionarServico,
   artefato,
@@ -15,8 +17,10 @@ import {
   botao,
   caixaDeDetalhes,
   campo,
+  comoFoiPedido,
   expect,
   exportar,
+  fluxoOpenAI,
   gerarEBaixarPdf,
   grupo,
   guardarChave,
@@ -55,7 +59,7 @@ import { textoDoPdf } from './pdf';
 
 const PROVEDOR: Record<Provedor, string> = {
   anthropic: 'Anthropic',
-  openai: 'OpenAI (mesma chave de API do Codex)',
+  openai: 'OpenAI',
 };
 
 const NOMES = {
@@ -89,6 +93,7 @@ const NOMES = {
   forDoAr: 'O provedor não respondeu. Tente de novo mais tarde.',
   conexaoCaiu: 'A conexão falhou ou a resposta foi interrompida.',
   naoEntendi: 'Uma parte eu não entendi. Pode escrever de outro jeito?',
+  modeloRecusado: 'O modelo não aceitou o pedido. Você pode trocar o provedor em Configurações.',
 } as const;
 
 // --- Provedor simulado ----------------------------------------------------------------------
@@ -223,7 +228,7 @@ function respostaDaIA(provedor: Provedor, dados: object, urls: string[] = []): R
     type: 'web_search_call',
     action: { type: 'search', sources: urls.map((url) => ({ url })) },
   };
-  return json({
+  return fluxoOpenAI({
     status: 'completed',
     output: [
       ...(urls.length ? [busca] : []),
@@ -534,6 +539,14 @@ test('fechar pula o restante e a pesquisa parada pode ser retomada pelo botão',
   await expect(page.getByText('Pesquisando preços…', { exact: true })).toBeVisible();
   await expect.poll(() => pedidos().length).toBe(2);
   expect(pedidos()[1]?.corpo).toContain('web_search');
+  expect(pedidos().map(comoFoiPedido)).toEqual(
+    [TETO.conversa, TETO.pesquisa].map((teto) => ({
+      fluxo: true,
+      modelo: MODELO.anthropic,
+      esforco: 'high',
+      teto,
+    })),
+  );
   await botao(page, NOMES.parar).click();
   await expect(situacao(page)).toHaveText('Cotação parada. Nada mudou.');
   parado.soltar(precos('anthropic'));
@@ -987,6 +1000,34 @@ test('a conexão cai ou some: o texto fica e os botões fecham o orçamento', as
   await context.setOffline(false);
 });
 
+test('o fluxo da OpenAI acaba sem o evento final: nada muda e dá para tentar de novo', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei o quarto.', mudancas: [medido('quarto', 4, 3)] },
+    fluxoOpenAI(), // o provedor começa a responder e a conexão acaba
+    { texto: 'Anotei a sala.', mudancas: [medido('sala', 5, 4)] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, 'quarto 4 por 3', 'Anotei o quarto.');
+  const gravado = await rascunho(page);
+  const frase = 'e uma sala 5 por 4';
+
+  await dizer(page, frase);
+  await expect(situacao(page)).toHaveText(NOMES.conexaoCaiu);
+  await expect(escrever(page)).toHaveValue(frase);
+  await expect(anotei(page)).toHaveCount(1);
+  expect(await rascunho(page)).toBe(gravado);
+
+  await enviar(page).click();
+  await expect(lista(page)).toContainText('Anotei a sala.');
+  await expect(anotei(page)).toHaveCount(2);
+  expect(pedidos()).toHaveLength(3);
+});
+
 // --- 7. Modelo que recusa o formato ---------------------------------------------------------
 
 interface Corpo {
@@ -1001,10 +1042,8 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     page,
     rede,
   }) => {
-    const pedidos = simularIA(rede, provedor, recusa(401), recusa(400), {
-      texto: 'Anotei o quarto.',
-      mudancas: [medido('quarto', 4, 3)],
-    });
+    const anotado = { texto: 'Anotei o quarto.', mudancas: [medido('quarto', 4, 3)] };
+    const pedidos = simularIA(rede, provedor, recusa(401), recusa(400), anotado, recusa(400));
     await abrirComIA(page, provedor);
     await dizer(page, 'quarto 4 por 3');
     await expect(situacao(page)).toContainText(NOMES.chaveRecusada);
@@ -1016,14 +1055,20 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     expect(pedidos()).toHaveLength(3);
     const [, com, sem] = pedidos().map((p) => JSON.parse(p.corpo) as Corpo);
     if (provedor === 'anthropic') {
-      expect(com?.output_config).toBeDefined();
-      expect(sem?.output_config).toBeUndefined();
+      expect(com?.output_config).toHaveProperty('format');
+      expect(sem?.output_config).not.toHaveProperty('format');
       expect(sem?.system).toEqual(expect.stringContaining('JSON Schema'));
     } else {
       expect(com?.text).toBeDefined();
       expect(sem?.text).toBeUndefined();
       expect(sem?.input?.[0]?.content).toEqual(expect.stringContaining('JSON Schema'));
     }
+    // Recusado também no modo simples: a mensagem diz o que dá para trocar.
+    await dizer(page, 'e uma sala 5 por 4');
+    await expect(situacao(page)).toContainText(NOMES.modeloRecusado);
+    // Com e sem o esquema, o mesmo modelo, esforço e teto.
+    const fixo = { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa };
+    expect(pedidos().map(comoFoiPedido)).toEqual([fixo, fixo, fixo, fixo]);
   });
 }
 
@@ -1337,6 +1382,14 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
     expect.stringContaining('around:20000,-23.500,-46.600'),
   ]);
   expect(pedidos()).toHaveLength(2);
+  expect(pedidos().map(comoFoiPedido)).toEqual(
+    [TETO.conversa, TETO.pesquisa].map((teto) => ({
+      fluxo: true,
+      modelo: MODELO.openai,
+      esforco: 'high',
+      teto,
+    })),
+  );
   const enviado = pedidos()[1]?.corpo ?? '';
   const corpo = JSON.parse(enviado) as { input: string };
   expect(Object.keys(JSON.parse(corpo.input) as object).sort()).toEqual([

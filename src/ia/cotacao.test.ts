@@ -9,7 +9,8 @@ import {
   ESQUEMA_COTACAO,
   INSTRUCOES_COTACAO,
 } from './cotacao';
-import { sse } from './sseDeTeste';
+import { MODELO } from './modelo';
+import { sse, sseOpenAI } from './sseDeTeste';
 
 // Lojas, ofertas e dados pessoais fictícios. Só o cálculo e a tabela de referência são do app.
 const CHAVE = 'chave-ficticia-cotacao';
@@ -104,7 +105,7 @@ function resposta(provedor: Provedor, precos: unknown[], urls = [PAGINA], simple
     const blocos = simples ? [text.slice(0, 25), text.slice(25)] : [text];
     return sse([...busca, ...blocos.map((t) => ({ type: 'text', text: t }))], 'end_turn');
   }
-  return Response.json({
+  return sseOpenAI({
     status: 'completed',
     usage: { input_tokens: 100, output_tokens: 20 },
     output: [
@@ -118,7 +119,7 @@ function resposta(provedor: Provedor, precos: unknown[], urls = [PAGINA], simple
 }
 
 const pedido = (provedor: Provedor) => ({
-  o, provedor, chave: CHAVE, modelo: 'modelo-teste', hoje: HOJE, sinal: new AbortController().signal,
+  o, provedor, chave: CHAVE, modelo: MODELO[provedor].id, hoje: HOJE, sinal: new AbortController().signal,
 });
 const corpo = (i: number) => JSON.parse(String(fetchFalso.mock.calls[i]?.[1]?.body));
 const consulta = (i: number) => new URLSearchParams(String(fetchFalso.mock.calls[i]?.[1]?.body)).get('data');
@@ -139,20 +140,22 @@ const user_location = { type: 'approximate', country: 'BR', city: regiao.cidade,
 const formato = { type: 'json_schema', schema: ESQUEMA_COTACAO };
 const esperado = {
   anthropic: {
-    model: 'modelo-teste',
-    max_tokens: 32000,
+    model: 'claude-sonnet-5-6',
+    max_tokens: 64000,
     stream: true,
     system: INSTRUCOES_COTACAO,
     messages: [{ role: 'user', content: mensagem }],
-    output_config: { effort: 'medium', format: formato },
+    output_config: { effort: 'high', format: formato },
     tools: [{
       type: 'web_search_20260318', name: 'web_search', max_uses: 12,
       allowed_callers: ['direct'], user_location,
     }],
   },
   openai: {
-    model: 'modelo-teste',
-    max_output_tokens: 32000,
+    model: 'gpt-6.3-astra',
+    max_output_tokens: 64000,
+    reasoning: { effort: 'high' },
+    stream: true,
     store: false,
     max_tool_calls: 12,
     instructions: INSTRUCOES_COTACAO,
@@ -565,7 +568,10 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     expect(fetchFalso).toHaveBeenCalledTimes(3);
     expect(corpo(1)).toHaveProperty(provedor === 'anthropic' ? 'output_config' : 'text');
     const simples = corpo(2);
-    expect(simples).not.toHaveProperty('output_config');
+    expect(simples).toMatchObject(provedor === 'anthropic'
+      ? { model: 'sem-esquema', output_config: { effort: 'high' } }
+      : { model: 'sem-esquema', reasoning: { effort: 'high' } });
+    expect(simples).not.toHaveProperty('output_config.format');
     expect(simples).not.toHaveProperty('text');
     expect(simples.system ?? simples.instructions).toContain(JSON.stringify(ESQUEMA_COTACAO));
     expect(simples.tools).toEqual(esperado[provedor].tools);

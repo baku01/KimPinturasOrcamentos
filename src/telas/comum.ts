@@ -4,7 +4,7 @@ import type { Fornecedor, Origem, Provedor, Resultado, Superficie } from '../tip
 
 export const NOME_PROVEDOR: Record<Provedor, string> = {
   anthropic: 'Anthropic',
-  openai: 'OpenAI (mesma chave de API do Codex)',
+  openai: 'OpenAI',
 };
 
 export const NOME_SUPERFICIE: Record<Superficie, string> = {

@@ -127,11 +127,13 @@ cartão "Anotei". A pessoa vê sempre o que o app gravou, não o que a IA disse 
 
 ## 4. Pedido ao provedor
 
-- Uma chamada por mensagem, com saída estruturada, sem busca na web, esforço baixo, teto de 25 mil
-  tokens (é teto, não gasto). Modelos e tratamento de erro: os de hoje. Sem repetição automática,
-  com uma exceção: se o provedor recusar o formato (HTTP 400), o app tenta uma vez sem a saída
-  estruturada, com o formato descrito em texto. Modelos até a versão 5.5 da Anthropic têm teto de
-  16 campos que aceitam nulo, e o nosso formato passa disso. A resposta é conferida do mesmo jeito.
+- Uma chamada por mensagem, com saída estruturada, sem busca na web, esforço alto, teto de 32 mil
+  tokens (é teto, não gasto). Modelo fixo por provedor (`decisoes.md`, item 9); o esforço alto vale
+  também na cotação, cujo teto é de 64 mil tokens. Tratamento de erro: o de hoje. Sem repetição
+  automática, com uma exceção: se o provedor recusar o formato (HTTP 400), o app tenta uma vez sem a
+  saída estruturada, com o formato descrito em texto, no mesmo esforço alto. Modelos até a versão 5.5
+  da Anthropic têm teto de 16 campos que aceitam nulo, e o nosso formato passa disso. A resposta é
+  conferida do mesmo jeito.
 - Falhou ou foi parada: o texto volta para o campo, o orçamento não muda, e os botões do guia
   continuam funcionando. Sem internet, o campo avisa e o guia segue.
 

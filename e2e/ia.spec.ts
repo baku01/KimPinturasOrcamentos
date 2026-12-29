@@ -7,8 +7,10 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import {
   CHAVE,
+  MODELO,
   ORIGEM,
   PINTURA,
+  TETO,
   TINTA,
   adicionarComodo,
   artefato,
@@ -16,8 +18,10 @@ import {
   barra,
   botao,
   campo,
+  comoFoiPedido,
   expect,
   exportar,
+  fluxoOpenAI,
   foto,
   grupo,
   guardarChave,
@@ -31,15 +35,17 @@ import {
   usarCidade,
 } from './apoio';
 import type { Pedido, Provedor, Rede, Resposta } from './apoio';
+import { comPerfil } from './conversa';
 import { textoDoPdf } from './pdf';
 
-const MODELO: Record<Provedor, string> = {
-  anthropic: 'claude-sonnet-5-6',
-  openai: 'gpt-6.2-sol',
-};
 const NOME: Record<Provedor, string> = {
   anthropic: 'Anthropic',
-  openai: 'OpenAI (mesma chave de API do Codex)',
+  openai: 'OpenAI',
+};
+/** A única opção que o seletor "Modelo" mostra, travado. */
+const OPCAO_DO_MODELO: Record<Provedor, string> = {
+  anthropic: 'Sonnet 5.6, esforço alto',
+  openai: 'GPT-6.3-Astra, esforço alto',
 };
 
 const PAGINA_DA_LATA = 'https://tintas.exemplo.invalid/lata';
@@ -135,7 +141,7 @@ function simularProvedores(rede: Rede): void {
   rede.simular(ORIGEM.openai, (p) => {
     if (!autorizado(p, CHAVE.openai)) return json({ error: { type: 'invalid_request' } }, 401);
     const corpo = JSON.parse(p.corpo) as { input: string };
-    return json({
+    return fluxoOpenAI({
       status: 'completed',
       output: [
         { type: 'web_search_call', action: { type: 'search', sources: [{ url: PAGINA_DA_LATA }] } },
@@ -199,7 +205,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await expect(barra(page)).toContainText('R$ 600,47');
     await expect(
       campo(grupo(page, TINTA), 'Preço da lata de 3,6 L (R$)'),
-    ).toHaveAccessibleDescription(new RegExp(`IA ${NOME[provedor].split(' ')[0] ?? ''}`));
+    ).toHaveAccessibleDescription(new RegExp(`IA ${NOME[provedor]}`));
     await expect(
       campo(grupo(page, TINTA), 'Preço da lata de 18 L (R$)'),
     ).toHaveAccessibleDescription(/preço da IA sem fonte verificada/);
@@ -221,7 +227,12 @@ for (const provedor of ['anthropic', 'openai'] as const) {
       expect(enviado.url.pathname).toBe('/v1/responses');
       expect((JSON.parse(enviado.corpo) as { store: boolean }).store).toBe(false);
     }
-    expect((JSON.parse(enviado.corpo) as { model: string }).model).toBe(MODELO[provedor]);
+    expect(comoFoiPedido(enviado)).toEqual({
+      fluxo: true,
+      modelo: MODELO[provedor],
+      esforco: 'high',
+      teto: TETO.pesquisa,
+    });
     expect(enviado.corpo).toContain('web_search');
     for (const dado of ['João', 'Conceição', '00000-0000', 'Rua Fictícia']) {
       expect(enviado.corpo, `dado do cliente "${dado}" no pedido à IA`).not.toContain(dado);
@@ -294,6 +305,58 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await expect(page.locator('body')).not.toContainText(CHAVE[provedor]);
     expect(rede.console.join('\n')).not.toContain(CHAVE[provedor]);
     expect(rede.pedidos.filter((p) => p.origem === ORIGEM[provedor])).toHaveLength(1);
+  });
+}
+
+interface Gravada {
+  perfil: { diaria: number };
+  modelos: Record<Provedor, string>;
+}
+
+const gravada = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('orc:v1:config') ?? 'null') as Gravada);
+
+for (const provedor of ['anthropic', 'openai'] as const) {
+  test(`${provedor}: o modelo é travado, e o gravado por uma versão anterior não vale`, async ({
+    page,
+    rede,
+  }) => {
+    // A resposta não importa: o que se confere é o pedido.
+    rede.simular(ORIGEM[provedor], () =>
+      json({ type: 'error', error: { type: 'authentication_error', message: 'x' } }, 401),
+    );
+    await comPerfil(page);
+    await guardarChave(page, provedor);
+
+    await expect(campo(page, 'Provedor de IA').getByRole('option')).toHaveText([
+      'Não usar', NOME.anthropic, NOME.openai,
+    ]);
+    const modelo = campo(page, 'Modelo');
+    await expect(modelo).toBeDisabled();
+    await expect(modelo.getByRole('option')).toHaveText([OPCAO_DO_MODELO[provedor]]);
+    await expect(page.locator('body')).not.toContainText(/codex/i);
+
+    // Ao gravar, os dois ids fixos, para a versão anterior ainda conseguir ler; o perfil fica.
+    const atual = await gravada(page);
+    expect(atual.modelos).toEqual(MODELO);
+    expect(atual.perfil.diaria).toBe(20000);
+
+    // Uma aba na versão anterior regrava os modelos dela.
+    await page.evaluate(
+      (config) => localStorage.setItem('orc:v1:config', JSON.stringify(config)),
+      { ...atual, modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6-luna' } },
+    );
+    await page.goto('./#/');
+    await page.reload();
+    await campo(page, 'Conte a obra do seu jeito').fill('quarto 4 por 3');
+    await botao(page, 'Enviar').click();
+    await expect(page.locator('main')).toContainText('O provedor recusou a chave.');
+    await expect(page.locator('body')).not.toContainText(/codex/i);
+
+    const enviados = rede.pedidos.filter((p) => p.origem === ORIGEM[provedor]);
+    expect(enviados.map(comoFoiPedido)).toEqual([
+      { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa },
+    ]);
   });
 }
 

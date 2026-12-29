@@ -446,6 +446,16 @@ textarea {
   border-radius: 0.75rem;
 }
 
+/* Travado de propósito, não indisponível: o texto continua com o contraste normal. */
+select.travado:disabled {
+  color: var(--texto);
+  -webkit-text-fill-color: var(--texto);
+  background: var(--toque);
+  border-style: dashed;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
 input[aria-invalid='true'] {
   border: 2px solid var(--perigo);
 }

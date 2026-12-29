@@ -570,7 +570,7 @@ interface PedidoDeConversa {
 }
 
 const MODELO_NAO_ACEITOU =
-  'O modelo escolhido não aceitou o pedido. Você pode trocar o modelo em Configurações.';
+  'O modelo não aceitou o pedido. Você pode trocar o provedor em Configurações.';
 
 /** Se o provedor recusa o formato (HTTP 400), repete uma vez no modo simples. */
 function pedirTurno(c: PedidoDeConversa, mensagens: ChamadaConversa['mensagens']) {

@@ -10,17 +10,14 @@ import {
   semValoresInventados,
   type PedidoConversa,
 } from './conversa';
-import { sse } from './sseDeTeste';
+import { MODELO } from './modelo';
+import { sse, sseOpenAI } from './sseDeTeste';
 
 // Todos os dados são fictícios; `fetch` é simulado.
 const CHAVE = 'chave-ficticia-conversa';
 const PADRAO = 'Os valores e o prazo quem calcula é o app: veja o resumo.';
 const fetchFalso = vi.fn<typeof fetch>();
 
-const MODELO: Record<Provedor, string> = {
-  anthropic: 'claude-sonnet-5-6',
-  openai: 'gpt-6.2-sol',
-};
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 
 const json = (corpo: unknown, status = 200) =>
@@ -30,7 +27,7 @@ const json = (corpo: unknown, status = 200) =>
   });
 
 const saidaOpenAI = (output: object[], resto: object = {}) =>
-  json({
+  sseOpenAI({
     status: 'completed',
     output,
     usage: { input_tokens: 100, output_tokens: 20 },
@@ -131,7 +128,7 @@ const falar = (
   p: PedidoConversa = pedido,
   sinal = new AbortController().signal,
   chave = CHAVE,
-) => conversar({ provedor, modelo: MODELO[provedor], chave, pedido: p, sinal, cliente });
+) => conversar({ provedor, modelo: MODELO[provedor].id, chave, pedido: p, sinal, cliente });
 
 const corpoEnviado = () => String(fetchFalso.mock.calls[0]?.[1]?.body);
 
@@ -249,13 +246,13 @@ describe('pedido enviado', () => {
     expect(corpoEnviado()).not.toContain(CHAVE);
     expect(JSON.parse(corpoEnviado())).toEqual({
       model: 'claude-sonnet-5-6',
-      max_tokens: 25000,
+      max_tokens: 32000,
       system: [
         { type: 'text', text: INSTRUCOES_CONVERSA, cache_control: { type: 'ephemeral' } },
       ],
       messages: mensagens,
       output_config: {
-        effort: 'low',
+        effort: 'high',
         format: { type: 'json_schema', schema: ESQUEMA_CONVERSA },
       },
       stream: true,
@@ -269,10 +266,11 @@ describe('pedido enviado', () => {
     expect(fetchFalso.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/responses');
     expect(corpoEnviado()).not.toContain(CHAVE);
     expect(JSON.parse(corpoEnviado())).toEqual({
-      model: 'gpt-6.2-sol',
+      model: 'gpt-6.3-astra',
       store: false,
-      max_output_tokens: 25000,
-      reasoning: { effort: 'low' },
+      max_output_tokens: 32000,
+      reasoning: { effort: 'high' },
+      stream: true,
       prompt_cache_options: { mode: 'explicit' },
       text: {
         format: {
@@ -1009,15 +1007,18 @@ describe('modo simples', () => {
   const simples: Record<Provedor, (modelo: string) => object> = {
     anthropic: (model) => ({
       model,
-      max_tokens: 25000,
+      max_tokens: 32000,
       system: INSTRUCOES_SIMPLES,
       messages: mensagens,
+      output_config: { effort: 'high' },
       stream: true,
     }),
     openai: (model) => ({
       model,
       store: false,
-      max_output_tokens: 25000,
+      max_output_tokens: 32000,
+      reasoning: { effort: 'high' },
+      stream: true,
       input: [{ role: 'developer', content: INSTRUCOES_SIMPLES }, ...mensagens],
     }),
   };
@@ -1106,7 +1107,7 @@ describe('modo simples', () => {
     await expect(falarCom(provedor, modelo)).rejects.toMatchObject({
       codigo: 'indisponivel',
       message:
-        'O modelo escolhido não aceitou o pedido. Você pode trocar o modelo em Configurações.',
+        'O modelo não aceitou o pedido. Você pode trocar o provedor em Configurações.',
     });
     expect(fetchFalso).toHaveBeenCalledTimes(2);
     // Nada ficou lembrado: a próxima começa pelo modo completo.

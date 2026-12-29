@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { lerChave, lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { marcarPesquisa } from '../../guia/entrevista';
-import { MODELOS } from '../../ia';
+import { MODELO } from '../../ia';
 import { conversar, limparTextoDaPessoa } from '../../ia/conversa';
 import {
   aplicarPrecos,
@@ -38,7 +38,7 @@ export function acessoIa(): AcessoIA | null {
   const config = lerConfig();
   const { provedor } = config;
   if (!provedor || !lerChave(provedor)) return null;
-  return { provedor, modelo: config.modelos[provedor] || (MODELOS[provedor][0] ?? '') };
+  return { provedor, modelo: MODELO[provedor].id };
 }
 
 type CotacaoNaTela =

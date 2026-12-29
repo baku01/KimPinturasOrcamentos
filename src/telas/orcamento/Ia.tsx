@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { lerChave, lerConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
-import { MODELOS, aplicarSugestao, montarPedido, pedirSugestao } from '../../ia';
+import { MODELO, aplicarSugestao, montarPedido, pedirSugestao } from '../../ia';
 import type { RespostaIA, Sugestao } from '../../ia';
 import type { Loja, Orcamento, Preco, Provedor } from '../../tipos';
 import { CampoArea, CampoEscolha } from '../campos';
@@ -81,7 +81,7 @@ export function Ia({
       const volta = await pedirSugestao({
         provedor,
         chave,
-        modelo: config.modelos[provedor] || (MODELOS[provedor][0] ?? ''),
+        modelo: MODELO[provedor].id,
         pedido: montarPedido(o, lojas, descricao.trim()),
         sinal: controle.signal,
       });

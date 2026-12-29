@@ -443,10 +443,20 @@ export async function semRolagemLateral(
 
 /** Elementos visíveis do seletor menores que 44 × 44 px. Rádio e caixa valem pelo rótulo. */
 export function menoresQue44(page: Page, seletor: string, abrirDetalhes = true): Promise<string[]> {
-  return page.evaluate(({ alvos, abrir }) => {
+  return page.evaluate(async ({ alvos, abrir }) => {
     if (abrir) {
       for (const detalhe of document.querySelectorAll('details')) detalhe.open = true;
     }
+    // O botão tocado encolhe e volta: medir no meio do caminho dá menos que o tamanho real.
+    // As infinitas não acabam nunca, e uma cancelada rejeita sem que isso importe.
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity,
+        )
+        .map((a) => a.finished.catch(() => undefined)),
+    );
     return [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
       const toque = elemento.matches('[type=radio], [type=checkbox]')
         ? (elemento.closest('label') ?? elemento)
@@ -495,6 +505,61 @@ export const ROTULO_CHAVE: Record<Provedor, string> = {
   anthropic: 'Chave de API da Anthropic',
   openai: 'Chave de API da OpenAI',
 };
+/** O modelo travado de cada provedor. Cópia independente da do aplicativo. */
+export const MODELO: Record<Provedor, string> = {
+  anthropic: 'claude-sonnet-5-6',
+  openai: 'gpt-6.3-astra',
+};
+/** Tetos de saída, raciocínio incluído. */
+export const TETO = { conversa: 32_000, pesquisa: 64_000 } as const;
+
+/** Modelo, esforço, teto e fluxo como foram no corpo, nos campos que cada provedor lê. */
+export function comoFoiPedido(p: Pedido) {
+  const corpo = JSON.parse(p.corpo) as {
+    stream?: boolean;
+    model?: string;
+    output_config?: { effort?: string };
+    reasoning?: { effort?: string };
+    max_tokens?: number;
+    max_output_tokens?: number;
+  };
+  const comum = { fluxo: corpo.stream, modelo: corpo.model };
+  return p.origem === ORIGEM.anthropic
+    ? { ...comum, esforco: corpo.output_config?.effort, teto: corpo.max_tokens }
+    : { ...comum, esforco: corpo.reasoning?.effort, teto: corpo.max_output_tokens };
+}
+
+/**
+ * Resposta da Responses API em fluxo (SSE): eventos do meio e o final, com a resposta inteira.
+ * Sem `final`, a conexão acaba antes dele.
+ */
+export function fluxoOpenAI(final?: {
+  status: 'completed';
+  output: object[];
+  usage: object;
+}): Resposta {
+  const aberta = { id: 'resp_ficticia', status: 'in_progress', output: [] };
+  const onde = { item_id: 'msg_ficticio', output_index: 0, content_index: 0 };
+  const eventos: [string, object][] = [
+    ['response.created', { response: aberta }],
+    ['response.in_progress', { response: aberta }],
+    ['response.output_item.added', { output_index: 0, item: { type: 'message', content: [] } }],
+    // Um pedaço só, que não é a resposta: quem vale é a do evento final.
+    ['response.output_text.delta', { ...onde, delta: '{"' }],
+  ];
+  if (final) {
+    eventos.push(['response.completed', { response: { ...aberta, ...final } }]);
+  }
+  return {
+    tipo: 'text/event-stream',
+    corpo: eventos
+      .map(([tipo, dados], n) => {
+        const evento = JSON.stringify({ type: tipo, sequence_number: n, ...dados });
+        return `event: ${tipo}\ndata: ${evento}\n\n`;
+      })
+      .join(''),
+  };
+}
 
 export async function guardarChave(
   page: Page,

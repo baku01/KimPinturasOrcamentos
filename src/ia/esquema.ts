@@ -124,7 +124,7 @@ export interface ChamadaConversa {
   chave: string;
   modelo: string;
   sistema: string;
-  // null é o modo simples: sem saída estruturada, esforço nem opções de cache.
+  // null é o modo simples: sem saída estruturada nem opções de cache.
   esquema: Record<string, unknown> | null;
   mensagens: { role: 'user' | 'assistant'; content: string }[];
   sinal: AbortSignal;
@@ -141,10 +141,12 @@ export function chaveParaEnvio(chave: string, sinal: AbortSignal): string {
   return limpa;
 }
 
-// Teto, não gasto. Inclui o raciocínio, e uma resposta cortada é paga e perdida. 32 mil
-// passa dos 25 mil que a OpenAI recomenda reservar e contém o pior custo de um pedido.
-export const MAX_TOKENS_SAIDA = 32_000;
-export const MAX_TOKENS_CONVERSA = 25_000;
+// Vale para todo pedido, nos dois provedores, também no modo simples.
+export const ESFORCO = 'high';
+// Teto, não gasto. Inclui o raciocínio, que em `high` gasta mais, e uma resposta cortada é
+// paga e perdida: a conversa tem 32 mil e o pedido com busca, 64 mil (os modelos vão a 128 mil).
+export const MAX_TOKENS_SAIDA = 64_000;
+export const MAX_TOKENS_CONVERSA = 32_000;
 export const MAX_BUSCAS = 6;
 
 export function localDoUsuario(p: Chamada['local']) {

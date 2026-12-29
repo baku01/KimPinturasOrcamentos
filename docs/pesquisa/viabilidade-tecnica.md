@@ -104,6 +104,8 @@ testada (sem chave).
 a API pelo backend [9][10]; este projeto não tem backend, então o risco é assumido e
 mitigado (ver `arquitetura.md`).
 
+**29/12/2026:** a pedido do usuário, a escolha de modelos (dos dois provedores) mudou; vale `docs/decisoes.md`, item 9.
+
 **Modelos** (preço por milhão de tokens, entrada/saída) [11]:
 
 | Modelo | Preço | Uso no app |
@@ -160,6 +162,10 @@ modelo de programação, mais caro na saída e prestes a sair.
 como "OpenAI (a mesma chave de API usada no Codex)". Entrar no Codex com a conta do
 ChatGPT não é o mesmo que ter chave de API [20]; o app precisa da chave (inferência:
 assinatura do ChatGPT não pode ser usada por um site estático).
+
+**Mudou em 29/12/2026:** a pedido do usuário, o app usa `gpt-6.3-astra` com esforço alto, e o
+provedor aparece só como "OpenAI" (`docs/decisoes.md`, item 9). A recomendação acima e o
+"(padrão)" da tabela abaixo ficam como registro do que se pesquisou antes.
 
 | Modelo | US$/1M (entrada/saída) | Busca na web | Saída estruturada |
 |---|---|---|---|
