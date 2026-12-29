@@ -298,15 +298,17 @@ Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita 
 
 ### 4.5 PDF (`pdf.ts`)
 
-```ts
-export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions; // pura
-export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;  // chama calcular()
-```
+`montarDocumento` monta o orçamento explicativo com o resultado do cálculo. Mostra o total,
+os serviços por ambiente, demãos, cor e os materiais incluídos ou comprados pelo cliente.
+Mantém o aviso de orçamento preliminar e as exclusões por umidade quando se aplicam.
+A seção **Informações** traz validade e, quando disponíveis, prazo, pagamento, início, término
+e observações. Pagamento e datas marcados como “a combinar” ficam fora. O PDF sai sem assinatura,
+aprovação ou seção de responsabilidades. As medidas dos ambientes, quantidades e preços entram
+apenas com o detalhamento ligado e disponível. Custos internos e origem dos preços ficam fora do PDF.
 
-Conteúdo: cliente, região, data e validade, ambientes e áreas, materiais (embalagens,
-preço unitário, subtotal), mão de obra, extras, despesas, imposto, lucro, total,
-condições e origem e data de cada preço. Com pendência, o botão de PDF fica desativado
-e a tela lista o que falta.
+As cores do logo são azul-marinho `#0E1F42` nos títulos, laranjas `#FB7A04` e `#FD9002`
+nos detalhes e quase branco `#FAF7F6` nos fundos. `gerarPdf` chama `calcular`, gera o arquivo
+no navegador e bloqueia a geração se faltar algo para fechar o total.
 
 ## 5. Telas e fluxo
 

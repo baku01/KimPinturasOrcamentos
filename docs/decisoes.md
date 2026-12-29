@@ -97,6 +97,10 @@ O resto daqueles documentos continua valendo.
     navegador pode desistir por falta de dados (o Firefox, em 5 min) e a resposta paga se perde;
     todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
 
+24. **PDF do orçamento (29/12/2026).** Por decisão do usuário, o PDF explica os serviços e os
+    valores ao cliente, usa as cores do logo e sai sem assinatura, campo de aprovação ou seção
+    de responsabilidades. Os materiais indicam o que está incluído e o que o cliente compra.
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`

@@ -31,7 +31,7 @@ entre completo e simples, escolher o simples.
 | R17 | Serviços e alertas automáticos | As respostas geram serviços, materiais, demãos e horas por regra com fonte, cada um com o motivo; correção localizada cobra só a parte afetada; umidade ativa é sinalizada; antes da proposta o app aponta o que parece esquecido, separando indispensável de sugestão |
 | R18 | Preço pela diária | O profissional informa quanto quer ganhar por dia, gastos do dia e ajudante, uma vez; o app calcula horas, dias, equipe, custo, reserva, mínimo e faixa recomendada; o valor final é livre e o app mostra o que ele significa por dia, em lucro ou prejuízo; nenhum gasto é contado duas vezes |
 | R19 | Materiais do cliente | Quando o cliente compra, as quantidades são calculadas e o preço não soma; lista de compras por responsável, por WhatsApp ou PDF |
-| R20 | Proposta separada do resumo interno | O cliente recebe serviços, responsabilidades, prazo, condições e valor; custos internos, remuneração, lucro e reserva só aparecem na tela do profissional |
+| R20 | Orçamento explicativo para o cliente | O PDF usa as cores do logo e mostra serviços, materiais, valor, validade e informações da obra. Sai sem assinatura, aprovação ou seção de responsabilidades. Custos internos, remuneração, lucro e reserva ficam na tela do profissional. |
 
 ## Restrições de desenvolvimento
 

@@ -381,18 +381,19 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
 
 ## 8. Proposta e lista de compras (`src/pdf.ts`, `src/compras.ts`)
 
-- **Proposta ao cliente é o PDF padrão, para todo orçamento:** serviços por ambiente em linguagem
-  simples, preparos e acabamentos, cor, materiais inclusos ou não, responsabilidade de cada
-  parte, prazo estimado, pagamento, validade e valor. Dois valores, "Mão de obra" e "Materiais",
-  cuja soma é o total: materiais = o que o profissional gasta com eles; mão de obra = o resto.
-  Se o resto não for positivo, ou não houver material do profissional, só o total. Atende ao CDC (art. 40) sem mostrar remuneração, margem ou reserva.
-- **PDF detalhado** (o de hoje, com quantidades e preços) só se a pessoa ligar "Mostrar detalhes
+- **PDF padrão para o cliente.** Explica o valor com serviços por ambiente, preparos,
+  acabamentos, cor, demãos e materiais incluídos ou comprados pelo cliente. Usa as cores do
+  logo e sai sem assinatura, campo de aprovação ou seção de responsabilidades. A seção
+  **Informações** traz validade, prazo, pagamento, datas e observações quando disponíveis.
+  Se houver materiais do profissional e a diferença entre o total e esses materiais for positiva,
+  o PDF mostra **Materiais** e **Mão de obra**. Nos demais casos, mostra só o total.
+- **PDF detalhado** (com medidas dos ambientes, quantidades e preços) só se a pessoa ligar "Mostrar detalhes
   dos custos"; nunca com remuneração, dias × diária, horas × valor, reserva, despesas ou lucro
   separados: uma linha "Mão de obra" = total − materiais − extras. Se não for positiva, o app
   explica e gera só a proposta.
 - Em nenhum PDF aparece a origem do preço nem "Pesquisado por IA".
 - Com incerteza ou `nao-sei`: "Orçamento preliminar, sujeito à confirmação das medidas no local."
 - Subtítulo pelo tipo de imóvel: "Pintura de casa", "de apartamento" ou "de comércio"; `outro`,
-  sem subtítulo. Condições (como a umidade) valem em qualquer superfície pintada, teto inclusive.
+  sem subtítulo. As exclusões por umidade valem em qualquer superfície pintada, teto inclusive.
 - **Lista de compras:** "O cliente compra", "Eu compro", "Confira se já tem", com quantidade e
   embalagem por cor nas tintas de parede e teto. Vai por texto no WhatsApp ou em PDF, sem preços.
