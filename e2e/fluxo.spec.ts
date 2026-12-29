@@ -21,6 +21,7 @@
 // com os detalhes, andaime 4.121,40 e mão de obra 810,84.
 import { readFile } from 'node:fs/promises';
 import type { Dialog } from '@playwright/test';
+import type { Orcamento } from '../src/tipos';
 import {
   ENDERECO_COM_ID,
   PINTURA,
@@ -54,7 +55,7 @@ import {
   titulo,
   usarCidade,
 } from './apoio';
-import { textoDoPdf } from './pdf';
+import { paginasDoPdf, textoDoPdf } from './pdf';
 
 const CLIENTE = 'João Conceição (teste)';
 const SELADOR = 'Selador acrílico em parede interna';
@@ -137,7 +138,8 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   await expect(barra(page)).toContainText('R$ 745,74');
   await expect(barra(page).getByText('Total', { exact: true })).toBeVisible();
 
-  await campo(page, 'Condições de pagamento').fill('50% na aprovação (teste)');
+  await campo(page, 'Condições de pagamento').fill('50% no início (teste)');
+  await campo(page, 'Início previsto').fill('A combinar');
   await secao(page, 'Resumo').getByText('Seus dados no PDF').click();
   await campo(secao(page, 'Resumo'), 'Seu nome ou empresa').fill('Prestador Fictício');
 
@@ -155,12 +157,22 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
       expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
     }
   };
+  const semContrato = (texto: string) => {
+    expect(texto).not.toMatch(/assinatura|aprovo|aprovação|responsabilidades|oquenãoestálistadoacima/i);
+    expect(texto).not.toMatch(/acombinar|inícioprevisto:|términoprevisto:/i);
+  };
   const conferirPdf = async (arquivo: string) => {
     // O padrão é a proposta: o que foi combinado e o valor, sem a conta por dentro.
     const pdf = await baixarPdf(page, artefato(info, `${arquivo}.pdf`));
     expect(pdf.nome).toMatch(/^orcamento-joao-conceicao-teste-\d{4}-\d{2}-\d{2}-\d{6}\.pdf$/);
     expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
-    const proposta = textoDoPdf(pdf.bytes);
+    const paginas = paginasDoPdf(pdf.bytes);
+    const proposta = paginas.join('');
+    const resumo = paginas[0]?.split('Cliente')[0] ?? '';
+    contem(resumo, ['Total', 'R$745,74', 'Validade', '10dias']);
+    expect(resumo).not.toContain('Prazoestimado'); // ainda sem prazo calculado pela equipe
+    expect(proposta.match(/R\$745,74/g)).toHaveLength(2);
+    semContrato(proposta);
     contem(proposta, [
       'Orçamentodepintura',
       'JoãoConceição(teste)',
@@ -173,9 +185,11 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
       'Mãodeobra',
       'R$535,74',
       'R$210,00',
-      'R$745,74',
-      '50%naaprovação(teste)',
-      'Assinaturadocliente',
+      'Informações',
+      'Condiçõesdepagamento:',
+      '50%noinício(teste)',
+      'Validade:',
+      '10diasacontardorecebimentodesteorçamento.',
     ]);
     naoContem(proposta, [
       'TintasFictícias',
@@ -194,7 +208,11 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
       detalhado: true,
     });
     const detalhado = textoDoPdf(comCustos.bytes);
+    expect(detalhado.match(/R\$745,74/g)).toHaveLength(2);
+    semContrato(detalhado);
     contem(detalhado, [
+      'Custodosmateriais',
+      'Quantidadeepreço',
       'Tintaacrílicapremiumbrancafosca',
       '33,11m²',
       '2×embalagemde3,6LaR$90,00',
@@ -204,7 +222,6 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
       '1un×R$150,00',
       'Mãodeobra',
       'R$385,74',
-      'R$745,74',
     ]);
     naoContem(detalhado, ['TintasFictícias', 'R$267,60', '5,4h', 'R$535,74', 'R$118,14']);
   };
@@ -225,6 +242,40 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   await aba.goto(endereco);
   await expect(barra(aba)).toContainText('R$ 745,74');
   await expect(campo(aba, 'Nome do cliente')).toHaveValue(CLIENTE);
+
+  // Com equipe e prazo, mantém o mesmo preço fechado e exibe os três dados no resumo.
+  await aba.evaluate((id) => {
+    const chave = `orc:v1:orcamento:${id}`;
+    const registro = localStorage.getItem(chave);
+    if (!registro) throw new Error('O orçamento salvo não foi encontrado');
+    const salvo = JSON.parse(registro) as Orcamento;
+    const comPrazo: Orcamento = {
+      ...salvo,
+      versao: 2,
+      valorFinal: 74_574,
+      equipe: {
+        voce: 20_000,
+        outros: [],
+        transporteDia: 0,
+        alimentacaoDia: 0,
+        despesasDia: 0,
+        jornadaH: 8,
+        rendimentoExtraPct: 80,
+        diasInformados: 3,
+      },
+    };
+    localStorage.setItem(chave, JSON.stringify(comPrazo));
+  }, new URL(endereco).hash.replace('#/orcamento/', ''));
+  await aba.reload();
+  await expect(barra(aba)).toContainText('R$ 745,74');
+  const pdfComPrazo = await baixarPdf(aba, artefato(info, 'orcamento-com-prazo.pdf'));
+  const paginasComPrazo = paginasDoPdf(pdfComPrazo.bytes);
+  const resumoComPrazo = paginasComPrazo[0]?.split('Cliente')[0] ?? '';
+  contem(resumoComPrazo, ['Total', 'R$745,74', 'Prazoestimado', '3diasdeobra', 'Validade', '10dias']);
+  const propostaComPrazo = paginasComPrazo.join('');
+  const informacoes = propostaComPrazo.split('Informações').slice(1).join('');
+  contem(informacoes, ['Prazoestimado:', '3diasdeobra']);
+  semContrato(propostaComPrazo);
 
   await menu(page, 'Configurações');
   await foto(page, info, 'configuracoes');

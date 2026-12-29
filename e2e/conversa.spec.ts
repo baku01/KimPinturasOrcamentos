@@ -34,7 +34,7 @@ import {
   total,
 } from './conversa';
 import type { Roteiro } from './conversa';
-import { textoDoPdf } from './pdf';
+import { paginasDoPdf, textoDoPdf } from './pdf';
 
 const PERFIL = /ganhar por dia|gasta|ajudante/i;
 const LONA = 'Cobrir o piso com lona';
@@ -66,18 +66,23 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await campo(page, 'Seu telefone').fill('(11) 90000-0000');
 
   const pdf = await baixarPdf(page, artefato(info, 'proposta-da-conversa.pdf'));
-  const texto = textoDoPdf(pdf.bytes);
+  const paginas = paginasDoPdf(pdf.bytes);
+  const texto = paginas.join('');
+  const resumo = paginas[0]?.split('Ambienteseserviços')[0] ?? '';
+  for (const trecho of ['Total', 'R$290,17', 'Prazoestimado', '1diadeobra', 'Validade', '10dias']) {
+    expect(resumo).toContain(trecho);
+  }
+  expect(texto.match(/R\$290,17/g)).toHaveLength(2);
+  expect(texto.match(/1diadeobra/g)).toHaveLength(2);
   for (const trecho of [
     'PintordeTeste',
     '(11)90000-0000',
-    'R$290,17',
     'Pinturadecasa',
     'Orçamentopreliminar',
     'Proteçãodopisocomlona',
     'Pinturacomtintaacrílicanasparedes,2demãos',
     'Limpezadopisoaofinal',
     'Materiaisnãoincluídosnovalor:sãocompradospelocliente.',
-    'Prazoestimado:1diadeobra',
   ]) {
     expect(texto).toContain(trecho);
   }

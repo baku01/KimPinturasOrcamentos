@@ -16,8 +16,8 @@ function lerMapa(cmap: string): Map<number, string> {
   return mapa;
 }
 
-/** Texto das páginas sem nenhum espaço, para comparar sem depender de como foi quebrado. */
-export function textoDoPdf(pdf: Buffer): string {
+/** Texto de cada página sem espaços, para comparar sem depender da quebra de linha. */
+export function paginasDoPdf(pdf: Buffer): string[] {
   const objetos = new Map<string, string>();
   for (const [, numero = '', corpo = ''] of pdf
     .toString('latin1')
@@ -51,10 +51,11 @@ export function textoDoPdf(pdf: Buffer): string {
     }
   }
 
-  let texto = '';
+  const paginas: string[] = [];
   for (const corpo of objetos.values()) {
     const conteudo = /\/Type \/Page\b/.test(corpo) && /\/Contents (\d+) 0 R/.exec(corpo)?.[1];
     if (!conteudo) continue;
+    let texto = '';
     let fonte: Map<number, string> | undefined;
     for (const [, nome, trecho = ''] of fluxo(conteudo).matchAll(
       /\/(F\d+) [\d.]+ Tf|\[([^\]]*)\] TJ/g,
@@ -69,6 +70,9 @@ export function textoDoPdf(pdf: Buffer): string {
         }
       }
     }
+    paginas.push(texto.replace(/\s/g, ''));
   }
-  return texto.replace(/\s/g, '');
+  return paginas;
 }
+
+export const textoDoPdf = (pdf: Buffer): string => paginasDoPdf(pdf).join('');
