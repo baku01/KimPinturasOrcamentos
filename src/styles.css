@@ -3226,6 +3226,11 @@ button.icone.enviar:hover:not(:disabled) {
   font-size: var(--fs-sm);
 }
 
+.lugar .motivo {
+  margin: 0 0 var(--esp-1);
+  font-size: var(--fs-xs);
+}
+
 .medidas {
   display: grid;
   gap: var(--esp-2);

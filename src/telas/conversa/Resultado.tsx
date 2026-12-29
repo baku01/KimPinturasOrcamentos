@@ -667,7 +667,13 @@ function Lugares({
     if (servicos.length === 0) return [];
     const pintura = desenhoDoLugar(o, id);
     const emOrdem = [...servicos].sort((a, b) => etapa(a) - etapa(b));
-    return [{ id, nome, pintura, feitos: [...new Set(emOrdem.map((s) => s.nome))] }];
+    const feitos = new Map<string, Set<string>>();
+    for (const s of emOrdem) {
+      const motivos = feitos.get(s.nome) ?? new Set();
+      if (s.motivo) motivos.add(s.motivo);
+      feitos.set(s.nome, motivos);
+    }
+    return [{ id, nome, pintura, feitos: [...feitos] }];
   });
   if (lugares.length === 0) return null;
 
@@ -705,8 +711,11 @@ function Lugares({
               </p>
             ) : null}
             <ul>
-              {feitos.map((feito) => (
-                <li key={feito}>{feito}</li>
+              {feitos.map(([feito, motivos]) => (
+                <li key={feito}>
+                  {feito}
+                  {motivos.size > 0 ? <span className="nota motivo">{[...motivos].join(' ')}</span> : null}
+                </li>
               ))}
             </ul>
             {pintura ? (
