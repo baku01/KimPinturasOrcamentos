@@ -65,7 +65,7 @@ export function Lista() {
 
   // O rascunho do orçamento guiado continua na conversa; os outros, na edição avançada.
   const retomar = (o: Orcamento) => {
-    if (!o.guia) {
+    if (!o.guia && !o.conversa) {
       navegar(`/orcamento/${o.id}`);
       return;
     }

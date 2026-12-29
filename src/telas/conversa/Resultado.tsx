@@ -5,7 +5,6 @@ import type { CSSProperties } from 'react';
 import { lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { verificar, type Alerta } from '../../guia/consistencia';
-import { corDoComodo } from '../../guia/diagnostico';
 import { CATALOGO } from '../../padroes';
 import { avisosDoValor, efeitoDoValor } from '../../preco';
 import type {
@@ -45,10 +44,10 @@ import { comAjudantes, precoDaEquipe, quantosAjudantes } from '../perfil';
 import { Amostras, Contador, Formulario } from './Controles';
 import { NOMES_DAS_TINTAS, tintaDe } from './cores';
 import { Desenho } from './Desenho';
+import { desenhoDoLugar, temConta } from './turno';
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
-const PINTURAS = ['pintura-parede-interna', 'pintura-teto', 'pintura-parede-externa'];
 const PREPAROS = new Set(CATALOGO.filter((c) => c.categoria === 'preparo').map((c) => c.id));
 
 /** A ordem da obra: cobrir o piso, preparar, pintar e, por último, limpar. */
@@ -84,8 +83,7 @@ export function ResultadoDaConversa({
   aoSalvar: () => void;
   aviso: string;
 }) {
-  const temConta =
-    o.servicos.length > 0 || o.extras.length > 0 || (o.horasFixas?.length ?? 0) > 0;
+  const haConta = temConta(o);
 
   return (
     <section className="resultado" aria-labelledby="titulo-resultado">
@@ -93,7 +91,7 @@ export function ResultadoDaConversa({
         Resultado
       </h2>
 
-      {temConta ? (
+      {haConta ? (
         <Preco o={o} r={r} cor={cor} />
       ) : (
         <p className="aviso">Ainda não há serviço para somar. Mude uma resposta ou inclua um item.</p>
@@ -102,7 +100,7 @@ export function ResultadoDaConversa({
       <Alertas o={o} r={r} perfil={perfil} mudar={mudar} abrirPergunta={abrirPergunta} />
       <Resolvidos o={o} r={r} mudar={mudar} />
 
-      {temConta ? (
+      {haConta ? (
         <>
           <QuantoCobrar o={o} r={r} mudar={mudar} />
           <Time o={o} perfil={perfil} mudar={mudar} />
@@ -111,9 +109,11 @@ export function ResultadoDaConversa({
 
       <Lugares o={o} mudar={mudar} aoEscolherCor={aoEscolherCor} />
 
-      {temConta ? <Composicao o={o} r={r} /> : null}
+      {haConta ? <Composicao o={o} r={r} /> : null}
 
-      <h3>Proposta</h3>
+      <h3 id="titulo-proposta" tabIndex={-1}>
+        Proposta
+      </h3>
       <SeusDados o={o} mudar={mudar} />
       <div className="grade">
         <CampoTexto
@@ -128,7 +128,9 @@ export function ResultadoDaConversa({
         />
       </div>
       <Pdf o={o} r={r} />
-      <ListaCompras o={o} r={r} />
+      <div id="lista-de-compras">
+        <ListaCompras o={o} r={r} />
+      </div>
 
       <div className="acoes">
         <button type="button" className="solido" onClick={aoSalvar}>
@@ -629,35 +631,10 @@ function Lugares({
 }) {
   const g = o.guia;
   const comParedes = g?.elementos.includes('paredes-internas') ?? false;
-  const doGuia = new Map([
-    ...(g?.comodos ?? []).map((c) => {
-      const desenho = {
-        fachada: false,
-        portas: c.portas.quantidade,
-        janelas: c.janelas.quantidade,
-        corNova: g && corDoComodo(g, c),
-      };
-      return [c.id, desenho] as const;
-    }),
-    ...(g?.externas ?? []).map((a) => {
-      const desenho = { fachada: true, portas: 0, janelas: 0, corNova: a.diagnostico?.corNova };
-      return [a.id, desenho] as const;
-    }),
-  ]);
   const lugares = o.ambientes.flatMap(({ id, nome }) => {
     const servicos = o.servicos.filter((s) => s.ambienteId === id);
     if (servicos.length === 0) return [];
-    const demaos = (superficie: Superficie): number =>
-      Math.max(
-        0,
-        ...servicos
-          .filter((s) => s.superficie === superficie && PINTURAS.includes(s.catalogoId ?? ''))
-          .map((s) => s.demaos),
-      );
-    const desenho = doGuia.get(id);
-    const parede = desenho ? demaos(desenho.fachada ? 'area' : 'paredes') : 0;
-    const teto = desenho && !desenho.fachada ? demaos('teto') : 0;
-    const pintura = desenho && (parede > 0 || teto > 0) ? { ...desenho, parede, teto } : null;
+    const pintura = desenhoDoLugar(o, id);
     const emOrdem = [...servicos].sort((a, b) => etapa(a) - etapa(b));
     return [{ id, nome, pintura, feitos: [...new Set(emOrdem.map((s) => s.nome))] }];
   });

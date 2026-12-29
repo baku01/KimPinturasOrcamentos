@@ -232,8 +232,8 @@ export function App() {
         <footer>
           <p>
             Seus dados ficam só neste aparelho. A localização, o CEP, a rua desse CEP e a cidade vão
-            para os serviços de mapa e de CEP quando você busca. Com a IA, a cidade, a descrição, os
-            itens e as lojas vão para o provedor escolhido.
+            para os serviços de mapa e de CEP quando você busca. Com a IA, o que você escreve, a obra,
+            a cidade, os itens e as lojas vão para o provedor escolhido.
           </p>
           <p>
             Preços de referência: {REFERENCIA.fonte}, {REFERENCIA.mes}. Mapas e lojas:{' '}

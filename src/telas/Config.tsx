@@ -116,7 +116,8 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
   return (
     <>
       <h1 tabIndex={-1}>Configurações</h1>
-      <p role="status" className={aviso ? 'aviso fixo' : 'nota'}>{aviso}</p>
+      {/* Sobreposto: o que chega depois do toque não pode mudar o lugar de nada. */}
+      <p role="status" className={aviso ? 'aviso flutua' : 'flutua'}>{aviso}</p>
 
       <section className="bloco" aria-labelledby="titulo-prestador">
         <h2 id="titulo-prestador">Seus dados</h2>
@@ -207,6 +208,10 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
 
       <section className="bloco" aria-labelledby="titulo-chave">
         <h2 id="titulo-chave" tabIndex={-1}>IA (opcional)</h2>
+        <p>
+          A IA monta o orçamento conversando com você e cota materiais em lojas da região.
+          Cada mensagem e cada cotação são cobradas na sua conta no provedor.
+        </p>
         <CampoEscolha
           rotulo="Provedor de IA"
           valor={provedor ?? ''}

@@ -607,6 +607,12 @@ p[role='status']:empty {
   margin: 0;
 }
 
+/* O aviso chega um instante depois do toque: a linha dele já fica guardada, e nada pula. */
+p[role='status'].nota {
+  min-height: 1.5em;
+  margin: 0.25rem 0 0;
+}
+
 .aviso,
 .faixa {
   padding: 0.625rem 0.875rem;
@@ -623,6 +629,34 @@ ul.aviso {
   position: sticky;
   top: var(--topo);
   z-index: 1;
+}
+
+/* Sobre o cabeçalho, sem cobrir o botão do menu; o toque passa por ele. */
+.flutua {
+  position: fixed;
+  z-index: 3;
+  top: env(safe-area-inset-top);
+  left: calc(max(0.5rem, env(safe-area-inset-left)) + 3.25rem);
+  right: max(0.5rem, env(safe-area-inset-right));
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.flutua:not(:empty) {
+  margin-top: 0.25rem;
+  padding-block: 0.25rem;
+}
+
+@media (min-width: 64rem) {
+  .flutua {
+    top: auto;
+    bottom: 1rem;
+    left: auto;
+    right: 1rem;
+    max-width: 20rem;
+  }
 }
 
 .faixa {
@@ -1118,13 +1152,22 @@ button[aria-disabled='true'] {
   clear: both;
 }
 
-/* faixa do total: fica presa embaixo da conversa */
-.total-fixo {
+/* No pé da tela fica o campo da conversa ou a faixa do guia. */
+.rodape {
   position: sticky;
   bottom: 0;
   z-index: 2;
-  padding: 0.5rem 0 calc(0.5rem + env(safe-area-inset-bottom));
   background: var(--fundo);
+}
+
+/* Na tela inicial o campo é o assunto: fica no meio da página. */
+.rodape.solto {
+  position: static;
+}
+
+.total-fixo,
+.rodape:not(.solto) .compositor {
+  padding: 0.5rem 0 calc(0.5rem + env(safe-area-inset-bottom));
 }
 
 .total-fixo > div {
@@ -1160,6 +1203,189 @@ button[aria-disabled='true'] {
   white-space: nowrap;
 }
 
+/* --- conversa com IA ---------------------------------------------------------------- */
+
+.por-botoes {
+  align-self: center;
+}
+
+.solto .compositor {
+  padding-top: 0.5rem;
+}
+
+.compositor > p {
+  margin: 0 0 0.375rem;
+}
+
+.compositor > label {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-weight: 500;
+}
+
+.linha-escrever {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.linha-escrever textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  /* Cinco linhas; depois o campo rola. */
+  max-height: calc(7.5em + 1.25rem);
+  font-size: 1rem;
+  line-height: 1.5;
+  resize: none;
+}
+
+button.icone.enviar {
+  color: var(--sobre-laranja);
+  background: var(--laranja);
+  border-radius: 50%;
+}
+
+.compositor > .nota {
+  margin: 0.375rem 0 0;
+  text-align: center;
+}
+
+.exemplos {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.exemplos .nota {
+  margin: 0;
+  text-align: center;
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.msg > p {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.msg.minha {
+  align-items: flex-end;
+}
+
+.msg.minha > p {
+  max-width: 85%;
+  padding: 0.625rem 1rem;
+  background: var(--toque);
+  border-radius: 1.5rem;
+}
+
+.anotei {
+  margin: 0;
+}
+
+.anotei .titulo {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0 0.25rem;
+  font-weight: 500;
+}
+
+.anotei ul {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.anotei .desenho {
+  margin-bottom: 0.5rem;
+}
+
+.suposto {
+  color: var(--suave);
+}
+
+.msg .recusado {
+  padding: 0.625rem 0.875rem;
+  background: var(--aviso);
+  border-radius: 0.5rem;
+}
+
+.espera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.espera p {
+  flex: 1;
+  min-width: 8rem;
+  margin: 0;
+  color: var(--suave);
+}
+
+.conta,
+.cotacao {
+  margin: 0;
+}
+
+.conta > .nota:first-child,
+.conta .largo,
+.cotacao p {
+  margin: 0;
+}
+
+.conta > .largo + .nota {
+  margin-bottom: 0.875rem;
+}
+
+.conta .pdf [role='status']:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+.cotacao h3 {
+  margin-bottom: 0.125rem;
+}
+
+.cotacao ul {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cotacao li {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--risco);
+}
+
+.cotacao .marcar {
+  cursor: pointer;
+}
+
+.cotacao input {
+  flex: none;
+}
+
+.cotacao a {
+  align-self: flex-start;
+  max-width: 100%;
+  font-size: 0.875rem;
+}
+
+.cotacao .acoes {
+  margin-bottom: 0;
+}
+
 /* --- resultado ---------------------------------------------------------------------- */
 
 .resultado h2 {
@@ -1180,6 +1406,7 @@ button[aria-disabled='true'] {
   padding: 0.5rem;
 }
 
+.conta .valor,
 .resultado .valor {
   margin: 0;
   /* Menor na tela estreita, para o número não quebrar no meio. */
@@ -1187,6 +1414,10 @@ button[aria-disabled='true'] {
   font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
+}
+
+.conta .valor {
+  margin-bottom: 0.875rem;
 }
 
 .passada {

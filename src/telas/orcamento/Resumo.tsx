@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar, podeDetalhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
 import { CampoArea, CampoNumero, CampoTexto } from '../campos';
@@ -145,7 +145,7 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
 }
 
 // Gera primeiro e oferece o envio depois: o compartilhamento exige um toque recente.
-export function Pdf({ o, r }: { o: Orcamento; r: Resultado }) {
+export function Pdf({ o, r, curto }: { o: Orcamento; r: Resultado; curto?: { destaque: boolean } }) {
   const { total } = r;
   const bloqueado = total === null;
   // A proposta é o padrão; o detalhe dos custos só sai se a pessoa ligar.
@@ -174,18 +174,27 @@ export function Pdf({ o, r }: { o: Orcamento; r: Resultado }) {
 
   return (
     <div className="pdf">
-      <h3>PDF para o cliente</h3>
-      {bloqueado ? <p className="nota">Resolva as pendências para gerar o PDF.</p> : null}
-      <label className="marcar">
-        <input type="checkbox" checked={detalhado} onChange={(e) => setDetalhado(e.target.checked)} />
-        Mostrar detalhes dos custos
-      </label>
-      {!bloqueado && !podeDetalhar(o, r) ? (
-        <p className="aviso">
-          Esse valor não cobre materiais e extras, então não dá para detalhar: sai só a proposta.
-        </p>
-      ) : null}
-      <button type="button" className={arquivo ? 'largo' : 'principal largo'} disabled={bloqueado || gerando} onClick={() => void gerar()}>
+      {curto ? null : (
+        <>
+          <h3>PDF para o cliente</h3>
+          {bloqueado ? <p className="nota">Resolva as pendências para gerar o PDF.</p> : null}
+          <label className="marcar">
+            <input type="checkbox" checked={detalhado} onChange={(e) => setDetalhado(e.target.checked)} />
+            Mostrar detalhes dos custos
+          </label>
+          {!bloqueado && !podeDetalhar(o, r) ? (
+            <p className="aviso">
+              Esse valor não cobre materiais e extras, então não dá para detalhar: sai só a proposta.
+            </p>
+          ) : null}
+        </>
+      )}
+      <button
+        type="button"
+        className={arquivo || curto?.destaque === false ? 'largo' : 'principal largo'}
+        disabled={bloqueado || gerando}
+        onClick={() => void gerar()}
+      >
         {gerando ? 'Gerando…' : 'Gerar PDF'}
       </button>
       {arquivo && total !== null ? (
@@ -217,6 +226,7 @@ function Envio({
   // Quando mostrar o link: o PDF acabou de ser baixado, ou a lista foi fechada ou falhou.
   const [conversa, setConversa] = useState<'baixado' | 'nao-enviado' | null>(null);
   const anexa = podeCompartilhar(arquivo);
+  const idWhatsapp = useId();
   const telefone = telefoneWhatsapp(contato);
 
   const enviar = () => {
@@ -234,7 +244,7 @@ function Envio({
     baixarArquivo(arquivo);
     setConversa('baixado');
     anunciar('PDF baixado. Abra a conversa no WhatsApp e anexe o arquivo.');
-    focar('link-whatsapp');
+    focar(idWhatsapp);
   };
 
   return (
@@ -263,7 +273,7 @@ function Envio({
             <p>Número usado: {telefoneLegivel(telefone)}. Confira antes de abrir.</p>
           ) : null}
           {/* Link de verdade: janela aberta por código seria bloqueada. */}
-          <p id="link-whatsapp">
+          <p id={idWhatsapp}>
             <a href={linkWhatsapp(contato, mensagem)} target="_blank" rel="noopener noreferrer">
               Abrir conversa no WhatsApp
             </a>
