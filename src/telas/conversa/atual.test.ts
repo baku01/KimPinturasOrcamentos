@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { guardarConversa, lerConversa } from './atual';
+import { novoOrcamento } from '../../padroes';
+import { adotarEnderecoDaConversa, guardarConversa, lerConversa, obterConversa } from './atual';
 
 function armazenamento() {
   const dados = new Map<string, string>();
@@ -59,5 +60,45 @@ describe('conversa atual por aba', () => {
     expect(lerConversa()).toBe('orcamento-a');
     guardarConversa(null);
     expect(lerConversa()).toBeNull();
+  });
+});
+
+describe('endereço da conversa', () => {
+  it('prioriza o id explícito e seu rascunho, e deixa a seleção anterior se o id não existe', () => {
+    const local = armazenamento();
+    vi.stubGlobal('localStorage', local);
+    vi.stubGlobal('sessionStorage', armazenamento());
+    const o = novoOrcamento('2026-12-29');
+    const atual = { ...o, id: 'atual' };
+    const outra = { ...o, id: 'outra' };
+    const rascunho = { ...outra, cliente: { ...outra.cliente, nome: 'Cliente no rascunho' } };
+    local.setItem('orc:v1:orcamento:atual', JSON.stringify(atual));
+    local.setItem('orc:v1:orcamento:outra', JSON.stringify(outra));
+    local.setItem('orc:v1:rascunho:outra', JSON.stringify(rascunho));
+    guardarConversa('atual');
+
+    expect(obterConversa(false, null)?.id).toBe('atual');
+    expect(obterConversa(true, null)).toBeNull();
+    expect(obterConversa(false, 'outra')?.cliente.nome).toBe('Cliente no rascunho');
+    expect(obterConversa(false, 'excluida')).toBeNull();
+    expect(lerConversa()).toBe('atual');
+    local.removeItem('orc:v1:rascunho:outra');
+    expect(obterConversa(false, 'outra')?.id).toBe('outra');
+  });
+
+  it.each(['', '#/', '#/nova'])('adota a conversa em %j com replaceState e preserva a posição', (hash) => {
+    const replaceState = vi.fn();
+    const state = { posicaoOrcamento: 3 };
+    vi.stubGlobal('window', { location: { hash }, history: { state, replaceState } });
+    adotarEnderecoDaConversa(hash, 'sala / café');
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(state, '', '#/conversa/sala%20%2F%20caf%C3%A9');
+  });
+
+  it('não troca um endereço canônico nem desfaz uma navegação por chegar', () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal('window', { location: { hash: '#/conversa/b' }, history: { replaceState } });
+    adotarEnderecoDaConversa('#/nova', 'a');
+    adotarEnderecoDaConversa('#/conversa/b', 'b');
+    expect(replaceState).not.toHaveBeenCalled();
   });
 });

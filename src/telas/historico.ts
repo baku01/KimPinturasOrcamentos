@@ -1,7 +1,10 @@
+import { lerConfig, listar, listarRascunhos } from '../armazenamento';
+import { novoOrcamento } from '../padroes';
 import type { Orcamento } from '../tipos';
 import { dataDe } from './comum';
 import { ultimaCor } from './conversa/cores';
 import { rascunhoTemConteudo } from './orcamento/regras';
+import { enderecoDaConversa, enderecoDeEdicao } from './rotas';
 
 export function emAberto(
   salvos: readonly Orcamento[],
@@ -27,11 +30,16 @@ export function nomeDoOrcamento(o: Orcamento): string {
   return `Orçamento de ${dataDe(o.criadoEm)}${cidade ? `, ${cidade}${uf ? ` - ${uf}` : ''}` : ''}`;
 }
 
-export const enderecoDeEdicao = (id: string): string =>
-  `/orcamento/${id === 'novo' ? '%6Eovo' : encodeURIComponent(id)}`;
-
 export const enderecoDoOrcamento = (o: Orcamento): string =>
-  o.guia || o.conversa ? `/conversa/${encodeURIComponent(o.id)}` : enderecoDeEdicao(o.id);
+  o.guia || o.conversa ? enderecoDaConversa(o.id) : enderecoDeEdicao(o.id);
+
+export const rascunhosEmAberto = (salvos: Orcamento[]) =>
+  emAberto(salvos, listarRascunhos(), novoOrcamento('', lerConfig().prestador));
+
+export function contarOrcamentosGuardados(): number {
+  const salvos = listar();
+  return salvos.length + rascunhosEmAberto(salvos).filter(({ salvo }) => !salvo).length;
+}
 
 export function montarHistorico(
   salvos: readonly Orcamento[],

@@ -459,14 +459,6 @@ function chavesCom(prefixo: string): string[] {
   }
 }
 
-/** Contagem para o atalho da abertura, sem abrir os registros do histórico. */
-export function contarOrcamentosGuardados(): number {
-  return new Set([
-    ...chavesCom(PREFIXO_ORCAMENTO).map((chave) => chave.slice(PREFIXO_ORCAMENTO.length)),
-    ...chavesCom(PREFIXO_RASCUNHO).map((chave) => chave.slice(PREFIXO_RASCUNHO.length)),
-  ]).size;
-}
-
 function carregarTodos(prefixo: string): { orcamentos: Orcamento[]; ignorados: number } {
   const orcamentos: Orcamento[] = [];
   let ignorados = 0;

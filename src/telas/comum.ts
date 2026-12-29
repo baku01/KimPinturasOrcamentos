@@ -193,7 +193,7 @@ export function navegar(caminho: string): void {
 
 /** Troca o endereço sem remontar a tela. */
 export function trocarEndereco(caminho: string): void {
-  window.history.replaceState(null, '', `#${caminho}`);
+  window.history.replaceState(window.history.state ?? null, '', `#${caminho}`);
 }
 
 // --- Anúncios e foco (leitor de tela e teclado) -------------------------------------------

@@ -4,25 +4,20 @@ import {
   apagarRascunhosIlegiveis,
   excluir,
   itensIgnorados,
-  lerConfig,
   listar,
-  listarRascunhos,
   rascunhosIlegiveis,
 } from '../armazenamento';
 import { calcular } from '../calculo';
-import { novoOrcamento } from '../padroes';
 import { ehIosNaoInstalado } from '../pwa';
 import type { Orcamento } from '../tipos';
 import { AVISO_IOS, anunciar, dataDe, focar, navegar, textoDoTotal } from './comum';
-import { emAberto, enderecoDeEdicao, enderecoDoOrcamento } from './historico';
+import { enderecoDoOrcamento, rascunhosEmAberto } from './historico';
+import { enderecoDeEdicao } from './rotas';
 import {
   detalheDoRascunho,
   nomeDoCliente as nomeDe,
   rotuloDoRascunho,
 } from './orcamento/regras';
-
-const rascunhosEmAberto = (salvos: Orcamento[]) =>
-  emAberto(salvos, listarRascunhos(), novoOrcamento('', lerConfig().prestador));
 
 export function Lista() {
   const [lista, setLista] = useState(() => listar());
