@@ -3,11 +3,18 @@
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import {
+  ORIGEM,
+  abrirMenu,
   baixarPdf,
+  barra,
   botao,
   campo,
   expect,
+  fluxoOpenAI,
+  guardarChave,
+  historico,
   linkDoMenu,
+  menu,
   salvarSimples,
   secao,
   tabAte,
@@ -17,10 +24,12 @@ import {
 import {
   BASE,
   ESTADO,
+  comPerfil,
   conversar,
   mais,
   marcar,
   medidas,
+  perguntaAtiva,
   preencher,
   resultado,
   tocar,
@@ -93,7 +102,10 @@ for (const width of LARGURAS) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('./');
     await expect(titulo(page, 'Que pintura vamos orçar?')).toBeVisible();
-    await fotografar(page, info, '01-inicio');
+    await expect(perguntaAtiva(page)).toBeVisible();
+    await expect(barra(page)).toBeInViewport();
+    await expect(page.locator('main').getByText('Seus dados ficam só neste aparelho.')).toBeVisible();
+    await fotografar(page, info, '01-inicio-sem-chave');
 
     const tipos = new Set<string>();
     let primeira = true;
@@ -151,6 +163,7 @@ test('fotos do menu lateral aberto e recolhido em 1280 px', async ({ page }, inf
   await salvarSimples(page, 'Cliente Foto');
   await page.goto('./#/orcamentos');
   await expect(titulo(page, 'Orçamentos')).toBeVisible();
+  await expect(historico(page).getByRole('link', { name: 'Cliente Foto' })).toBeVisible();
   await fotografar(page, info, '07-menu-aberto');
 
   await botao(page, 'Recolher menu').click();
@@ -171,5 +184,57 @@ for (const width of LARGURAS) {
     await campo(page, 'Provedor de IA').selectOption('openai');
     await expect(campo(page, 'Modelo')).toBeDisabled();
     await fotografar(page, info, '09-configuracoes-ia', { inteira: true });
+  });
+}
+
+for (const width of LARGURAS) {
+  test(`fotos da abertura, da conversa e da privacidade em ${String(width)}px`, async ({
+    page,
+    rede,
+  }, info) => {
+    test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
+    test.slow();
+    await page.setViewportSize({ width, height: 844 });
+    await comPerfil(page);
+    await salvarSimples(page, 'Cliente Foto');
+    await guardarChave(page, 'openai');
+    const texto = 'Quero pintar a sala da minha casa';
+    const resposta = 'Anotei que é uma casa.';
+    rede.simular(ORIGEM.openai, () => fluxoOpenAI({
+      status: 'completed',
+      usage: { input_tokens: 100, output_tokens: 50 },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
+        texto: resposta,
+        mudancas: [{ tipo: 'imovel', imovel: 'casa' }],
+        suposicoes: [],
+        pergunta: '',
+        respostas: [],
+        puladas: [],
+        acao: 'nenhuma',
+      }) }] }],
+    }));
+
+    await page.goto('./#/nova');
+    const escrever = campo(page, 'Conte a obra do seu jeito');
+    const topo = page.locator('header.topo');
+    await expect(escrever).toBeVisible();
+    await expect(topo).toContainText('Kim Pinturas');
+    await fotografar(page, info, '10-abertura-com-ia');
+
+    await escrever.fill(texto);
+    await botao(page, 'Enviar').click();
+    await expect(page.getByRole('list', { name: 'Conversa', exact: true })).toContainText(resposta);
+    await expect(topo).toContainText(texto);
+    await fotografar(page, info, '11-conversa-com-cabecalho');
+
+    await abrirMenu(page);
+    await expect(historico(page).getByRole('link', { name: texto, exact: true }))
+      .toHaveAttribute('aria-current', 'true');
+    await expect(historico(page).getByRole('link', { name: 'Cliente Foto' })).toBeVisible();
+    await fotografar(page, info, width === 390 ? '12-gaveta-com-historico' : '12-menu-com-historico');
+
+    await menu(page, 'Privacidade e fontes');
+    await expect(titulo(page, 'Privacidade e fontes')).toBeVisible();
+    await fotografar(page, info, '13-privacidade');
   });
 }

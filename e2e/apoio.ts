@@ -278,10 +278,13 @@ export const botao = (escopo: Page | Locator, nome: string) =>
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
 export const titulo = (page: Page, nome: string) =>
   page.getByRole('heading', { level: 1, name: nome, exact: true });
+export const lado = (page: Page) => page.locator('#menu-lateral');
+export const historico = (page: Page) =>
+  lado(page).getByRole('navigation', { name: 'Histórico', exact: true });
 export const linkDoMenu = (page: Page, nome: string) =>
-  page
-    .getByRole('navigation', { name: 'Principal' })
-    .getByRole('link', { name: nome, exact: true });
+  lado(page)
+    .getByRole('link', { name: nome, exact: true })
+    .and(page.locator('a:not(nav[aria-label="Histórico"] a)'));
 export const caixaDeDetalhes = (page: Page) =>
   page.getByRole('checkbox', { name: 'Mostrar detalhes dos custos', exact: true });
 export const doResumo = (page: Page, nome: string) =>
@@ -292,13 +295,23 @@ export const doResumo = (page: Page, nome: string) =>
 
 // --- passos ---------------------------------------------------------------------------
 
-/** Vai a uma tela pelo menu; no celular ele fica recolhido atrás de um botão. */
-export async function menu(page: Page, nome: string): Promise<void> {
+/** Deixa os links do menu à vista, inclusive quando a gaveta já está aberta. */
+export async function abrirMenu(page: Page): Promise<void> {
   const abrir = botao(page, 'Abrir menu');
-  const link = linkDoMenu(page, nome);
-  await expect(abrir.or(link).first()).toBeVisible();
-  if (await abrir.isVisible()) await abrir.click();
-  await link.click();
+  const fechar = botao(lado(page), 'Fechar menu');
+  const orcamentos = linkDoMenu(page, 'Orçamentos');
+  await expect(abrir.or(fechar).or(orcamentos).filter({ visible: true }).first()).toBeVisible();
+  if (!(await fechar.isVisible()) && await abrir.isVisible()) {
+    await abrir.click();
+    await expect(fechar).toBeVisible();
+  }
+  await expect(orcamentos).toBeVisible();
+}
+
+/** Vai a uma tela pelo menu, sem confundir os links dele com os do cabeçalho. */
+export async function menu(page: Page, nome: string): Promise<void> {
+  await abrirMenu(page);
+  await linkDoMenu(page, nome).click();
 }
 
 /** Edição avançada em branco; a tela inicial é a conversa. */

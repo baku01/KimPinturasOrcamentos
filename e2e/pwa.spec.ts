@@ -217,6 +217,10 @@ test.describe('com servidor próprio', () => {
     const pdf = await baixarPdf(page, artefato(info, 'orcamento-sem-internet.pdf'));
     expect(textoDoPdf(pdf.bytes)).toContain('R$584,48');
 
+    await menu(page, 'Privacidade e fontes');
+    await page.reload();
+    await expect(titulo(page, 'Privacidade e fontes')).toBeVisible();
+
     await page.goto(`${servidor.url}#/config`);
     await page.reload();
     await expect(titulo(page, 'Configurações')).toBeVisible();

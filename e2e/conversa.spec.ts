@@ -2,13 +2,16 @@
 // Os valores são contas à mão pelo contrato (docs/orcamento-guiado.md, seção 3), com os
 // coeficientes da referência e a diária, os gastos e as medidas de cada teste.
 import {
+  ORIGEM,
   PINTURA,
+  abrirMenu,
   artefato,
   baixarPdf,
   barra,
   botao,
   campo,
   expect,
+  historico,
   menu,
   salvar,
   semCustosInternos,
@@ -43,7 +46,11 @@ const VARRER = 'Limpeza final do piso (varrer)';
 // Quarto médio (3,35 × 2,8 × 2,6 m) com porta 0,8 × 2,1 e janela 1,5 × 1: 28,8 m² de parede e
 // 9,38 m² de piso. 7,23 h de trabalho: 1 dia. Custo 237,00 (200 + 12 + 25); despesas 9,48;
 // reserva 23,70; lucro 19,99. Folga de medida 16,97%: no alto da faixa são 1,5 dia.
-test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async ({ page }, info) => {
+test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async ({
+  page,
+  rede,
+  isMobile,
+}, info) => {
   test.slow();
   await page.goto('./');
   const vistas = await conversar(page, BASE);
@@ -98,6 +105,34 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await expect(servico(page, VARRER, 'piso')).toContainText('Área calculada: 9,38 m²');
   await expect(page.getByRole('group', { name: /: Quarto, (paredes|teto|piso)$/ })).toHaveCount(3);
 
+  // O mesmo salvo também pode abrir na conversa pelo histórico.
+  const endereco = new URL(page.url()).hash.replace('#/orcamento/', '#/conversa/');
+  await abrirMenu(page);
+  const salvo = historico(page).getByRole('link', { name: /^Orçamento de \d{2}\/\d{2}\/\d{4}/ });
+  await expect(salvo).toHaveAttribute('href', endereco);
+  await expect(salvo).toHaveAttribute('aria-current', 'true');
+  const nomeSalvo = await salvo.innerText();
+  await salvo.click();
+  // O item atual não troca de tela. A rota colada, sim, e abre o salvo sem rascunho.
+  await expect(titulo(page, 'Orçamento')).toBeVisible();
+  await page.goto(`./${endereco}`);
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(resultado(page)).toBeVisible();
+  await expect(total(page)).toHaveText('R$ 290,17');
+  await expect(page.locator('header.topo')).toContainText(nomeSalvo);
+
+  await menu(page, 'Privacidade e fontes');
+  await expect(titulo(page, 'Privacidade e fontes')).toBeVisible();
+  await abrirMenu(page);
+  await salvo.click();
+  await expect(resultado(page)).toBeVisible();
+  await expect(total(page)).toHaveText('R$ 290,17');
+  await abrirMenu(page);
+  await expect(salvo).toHaveAttribute('aria-current', 'true');
+  await salvo.click();
+  if (isMobile) await expect(botao(page, 'Fechar menu')).toBeHidden();
+  await expect(resultado(page)).toBeVisible();
+
   await menu(page, 'Nova conversa');
   const segunda = await conversar(page, BASE);
   expect(segunda.filter((pergunta) => PERFIL.test(pergunta))).toEqual([]);
@@ -108,6 +143,8 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await menu(page, 'Configurações');
   await expect(campo(page, 'Seu nome ou empresa')).toHaveValue('Pintor de Teste');
   await expect(campo(page, 'Seu contato')).toHaveValue('(11) 90000-0000');
+  expect(rede.pedidos.filter(({ origem }) =>
+    origem === ORIGEM.openai || origem === ORIGEM.anthropic)).toEqual([]);
 });
 
 test('sem chave, "Sei os m²" mede paredes e piso sem pedir teto', async ({ page }) => {
@@ -389,4 +426,63 @@ test('orçamento antigo abre com o mesmo total e não é alterado', async ({ pag
     chave,
   );
   expect(guardado).toEqual({ salvo: ANTIGO, rascunhos: [] });
+});
+
+test('histórico mostra a última tinta como amostra decorativa antes do nome', async ({
+  page,
+  isMobile,
+}) => {
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, [
+    [/como a cor vai mudar/, tocar('De escura para clara')],
+    [/qual a cor nova/i, async (turno) => {
+      await botao(turno, 'Areia').click();
+      await botao(turno, 'Continuar').click();
+    }],
+    ...BASE,
+  ], { ate: /tem móveis/ });
+
+  const topo = page.locator('header.topo');
+  const pergunta = perguntaAtiva(page).getByRole('heading', { level: 2 });
+  await expect(pergunta).toBeFocused();
+  await expect.poll(() => pergunta.evaluate((e) => {
+    const topo = document.querySelector('header.topo');
+    if (!topo) return false;
+    const altura = topo.getBoundingClientRect().height;
+    for (let pai = e.parentElement; pai; pai = pai.parentElement) {
+      const estilo = getComputedStyle(pai);
+      if (pai !== document.scrollingElement && !/auto|scroll/.test(estilo.overflowY)) continue;
+      if (parseFloat(estilo.scrollPaddingTop) >= altura - 1) return altura > 0;
+    }
+    return false;
+  })).toBe(true);
+  await expect.poll(async () => {
+    const cabecalho = await topo.boundingBox();
+    const foco = await pergunta.boundingBox();
+    return !!cabecalho && !!foco && foco.y >= cabecalho.y + cabecalho.height - 1;
+  }).toBe(true);
+
+  await abrirMenu(page);
+  const item = historico(page).getByRole('link', { name: /^Orçamento de \d{2}\/\d{2}\/\d{4}$/ });
+  await expect(item).toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => item.evaluate((e) => {
+    const amostra = [...e.querySelectorAll('[aria-hidden="true"]')].find(
+      (el) => {
+        const estilo = getComputedStyle(el);
+        return [estilo.backgroundColor, estilo.fill].includes('rgb(217, 199, 163)');
+      },
+    );
+    if (!amostra) return false;
+    const textos = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let no = textos.nextNode(); no; no = textos.nextNode()) {
+      if (!no.textContent?.includes('Orçamento de')) continue;
+      const texto = document.createRange();
+      texto.selectNodeContents(no);
+      const { width, right } = amostra.getBoundingClientRect();
+      return width > 0 && right <= texto.getBoundingClientRect().left;
+    }
+    return false;
+  })).toBe(true);
+  if (isMobile) await botao(page, 'Fechar menu').click();
 });
