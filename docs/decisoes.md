@@ -93,6 +93,10 @@ O resto daqueles documentos continua valendo.
     materiais em lojas da região**: a cotação virou a ação principal da conversa, usa as lojas do
     mapa e só aceita preço com página.
 
+23. **OpenAI em streaming (29/12/2026, aprovado pelo usuário):** com esforço alto e busca, o
+    navegador pode desistir por falta de dados (o Firefox, em 5 min) e a resposta paga se perde;
+    todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`

@@ -16,7 +16,7 @@ menos 7 dias, salvo as limitações indicadas.
 | `pdfmake` | 0.3.16 | PDF |
 | `@anthropic-ai/sdk` | 1.24.0 | Anthropic (streaming) |
 
-A OpenAI é chamada com `fetch` (um único POST sem streaming): não usar o pacote `openai`.
+A OpenAI é chamada com `fetch` (um único POST, resposta em streaming): não usar o pacote `openai`.
 O SDK da Anthropic e o `pdfmake` entram por `import()`, só quando usados.
 
 | Desenvolvimento | Versão |
@@ -238,10 +238,10 @@ export const MODELO: Record<Provedor, { id: string; nome: string }>; // fixo por
 **Anthropic** (`anthropic.ts`):
 
 ```ts
-new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 })
-client.beta.messages.stream({
+new Anthropic({ apiKey, authToken: null, baseURL: ORIGENS.anthropic,
+  dangerouslyAllowBrowser: true, maxRetries: 0, logLevel: 'off' })
+client.messages.stream({
   model, max_tokens: 64000,
-  betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
   output_config: { effort: 'high', format: { type: 'json_schema', schema } },
   tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 6,
     allowed_callers: ['direct'],
@@ -250,27 +250,44 @@ client.beta.messages.stream({
 }, { signal })
 ```
 
+O exemplo é o da cotação e da sugestão. A conversa usa `max_tokens: 32000`, não leva `tools` e,
+com esquema, marca o texto fixo com `cache_control`. No modo simples não vai `format`.
 Passar o esquema cru (não `zodOutputFormat`/`parse()`). Depois de `finalMessage()`:
-`pause_turn` → reenviar (no máximo 2 vezes); `refusal`, `max_tokens`,
-`schema_enforcement_failed` → erro, sem usar o conteúdo; `end_turn` → último bloco
-`text`. URLs vêm de `web_search_tool_result`. Modelo fixo: `claude-sonnet-5-6`, esforço
-alto. O `fallbacks` pode cobrar o preço de outro modelo; retirar se o
-usuário não quiser.
+`pause_turn` → reenviar (no máximo 2 vezes, só com busca); `refusal` → `recusa`; outro motivo
+que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_turn` → último bloco
+`text` (na busca sem esquema, os blocos de texto seguidos do fim). URLs vêm de
+`web_search_tool_result`. Modelo fixo: `claude-sonnet-5-6`, esforço alto. Sem `betas` nem
+`fallbacks`, para não cobrar outro modelo.
 
 **OpenAI** (`openai.ts`): `POST https://api.openai.com/v1/responses` com
 `Authorization: Bearer`, limite de 20 min:
 
 ```json
-{ "model": "gpt-6.3-astra", "store": false, "max_output_tokens": 64000, "max_tool_calls": 6,
-  "reasoning": { "effort": "high" },
+{ "model": "gpt-6.3-astra", "stream": true, "store": false, "max_output_tokens": 64000,
+  "max_tool_calls": 6, "reasoning": { "effort": "high" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
   "text": { "format": { "type": "json_schema", "name": "orcamento", "strict": true, "schema": {} } },
   "instructions": "…", "input": "…" }
 ```
 
-`status: "incomplete"` ou parte `refusal` → erro. Modelo fixo: `gpt-6.3-astra`, esforço
-alto. Nenhum modelo Codex.
+Todo pedido (conversa, cotação e sugestão, com e sem esquema) vai com `stream: true` e a
+resposta é `text/event-stream`, lida com `fetch`. Vale o objeto `response` do evento final
+(`response.completed`, `response.incomplete` ou `response.failed`), com a conferência de sempre:
+parte `refusal` ou `content_filter` → `recusa`; `failed` → `indisponivel`; incompleta ou sem
+texto → `resposta_invalida`. Uso e fontes da busca saem desse objeto. O texto não aparece aos
+poucos na tela.
+
+Erros:
+
+- Status fora de 2xx vem em JSON, inclusive o 400 que aciona o modo simples.
+- Evento `error` (`code` e `message` no topo): `saldo` ou `limite` conforme o código; o resto,
+  `indisponivel`. O texto do provedor não é repassado.
+- Conexão que acaba sem evento final: `rede`.
+- Cancelar aborta a leitura na hora: `cancelado`.
+- Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
+
+Modelo fixo: `gpt-6.3-astra`, esforço alto. Nenhum modelo Codex.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 
@@ -403,5 +420,5 @@ T2 e T3 em paralelo → T4. O `build` e o `e2e` só passam depois que T4 entrega
 - `vite preview --base /subcaminho/` com `base: './'` (não confirmado).
 - Busca na web + saída estruturada em cada provedor, com `user_location` em `BR`.
 - CORS nas respostas de sucesso das duas APIs.
-- Tempo de uma resposta da OpenAI sem streaming.
+- Streaming da Responses API no navegador com chave real, e quanto demora uma resposta.
 - Tamanho final dos pedaços carregados sob demanda.
