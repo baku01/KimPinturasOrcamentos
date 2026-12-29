@@ -5,9 +5,9 @@ import {
   conversar,
   ESQUEMA_CONVERSA,
   INSTRUCOES_CONVERSA,
-  INSTRUCOES_SIMPLES,
   limparTextoDaPessoa,
   semValoresInventados,
+  textoFixoDaConversa,
   type PedidoConversa,
 } from './conversa';
 import { MODELO } from './modelo';
@@ -88,6 +88,10 @@ const pedido: PedidoConversa = {
   opcoes: { referencias: [{ id: 'quarto-p', nome: 'Quarto pequeno' }], cores: ['branco'] },
 };
 
+// As opções do app não mudam: vão no texto fixo, que o provedor relê do cache.
+const FIXO = textoFixoDaConversa(pedido.opcoes, false);
+const SIMPLES = textoFixoDaConversa(pedido.opcoes, true);
+
 /** O que vai aos dois provedores a partir de `pedido`. */
 const mensagens = [
   { role: 'user', content: 'quarto 3x4, meu zap é [removido]' },
@@ -97,7 +101,6 @@ const mensagens = [
     content: JSON.stringify({
       obra,
       faltam: pedido.faltam,
-      opcoes: pedido.opcoes,
       mensagem: 'vai ficar branco',
     }),
   },
@@ -247,7 +250,7 @@ describe('pedido enviado', () => {
       model: 'claude-sonnet-5-6',
       max_tokens: 32000,
       system: [
-        { type: 'text', text: INSTRUCOES_CONVERSA, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: FIXO, cache_control: { type: 'ephemeral' } },
       ],
       messages: mensagens,
       output_config: {
@@ -256,6 +259,13 @@ describe('pedido enviado', () => {
       },
       stream: true,
     });
+  });
+
+  it('as opções do app vão uma vez só, no fim do texto fixo', async () => {
+    expect(FIXO).toBe(`${INSTRUCOES_CONVERSA}\n\nopcoes: ${JSON.stringify(pedido.opcoes)}`);
+    fetchFalso.mockResolvedValueOnce(responde('anthropic', daIA()));
+    await falar('anthropic');
+    expect(corpoEnviado().split('quarto-p')).toHaveLength(2);
   });
 
   it('OpenAI: o mesmo, sem guardar a conversa no provedor', async () => {
@@ -281,7 +291,7 @@ describe('pedido enviado', () => {
       input: [
         {
           role: 'developer',
-          content: INSTRUCOES_CONVERSA,
+          content: FIXO,
         },
         ...mensagens,
       ],
@@ -352,7 +362,7 @@ describe('pedido enviado', () => {
       system: { text: string }[];
       messages: { role: string; content: string }[];
     };
-    expect(corpo.system[0]?.text).toBe(INSTRUCOES_CONVERSA);
+    expect(corpo.system[0]?.text).toBe(FIXO);
     expect(corpo.messages.map((m) => m.role)).toEqual(['user']);
     expect(JSON.parse(corpo.messages[0]!.content)).toMatchObject({ mensagem: ataque });
     expect(r.texto).toBe(PADRAO);
@@ -998,7 +1008,7 @@ describe('modo simples', () => {
     anthropic: (model) => ({
       model,
       max_tokens: 32000,
-      system: INSTRUCOES_SIMPLES,
+      system: SIMPLES,
       messages: mensagens,
       output_config: { effort: 'high' },
       stream: true,
@@ -1009,14 +1019,14 @@ describe('modo simples', () => {
       max_output_tokens: 32000,
       reasoning: { effort: 'low' },
       stream: true,
-      input: [{ role: 'developer', content: INSTRUCOES_SIMPLES }, ...mensagens],
+      input: [{ role: 'developer', content: SIMPLES }, ...mensagens],
     }),
   };
 
   it('o formato vai em texto no fim das instruções fixas', () => {
-    expect(INSTRUCOES_SIMPLES.startsWith(INSTRUCOES_CONVERSA)).toBe(true);
-    expect(INSTRUCOES_SIMPLES).toContain(JSON.stringify(ESQUEMA_CONVERSA));
-    expect(INSTRUCOES_SIMPLES.endsWith('Responda só com o JSON.')).toBe(true);
+    expect(SIMPLES.startsWith(FIXO)).toBe(true);
+    expect(SIMPLES).toContain(JSON.stringify(ESQUEMA_CONVERSA));
+    expect(SIMPLES.endsWith('Responda só com o JSON.')).toBe(true);
   });
 
   it.each(PROVEDORES)('%s: recupera a pergunta enviada só em texto no modo simples', async (provedor) => {

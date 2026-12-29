@@ -14,9 +14,7 @@ import {
   type Turno,
 } from './esquema';
 import { lerSSE } from './sse';
-
-// A pesquisa com busca pode demorar, e resposta abandonada é paga e perdida. Dá para cancelar.
-const LIMITE_MS = 20 * 60 * 1000;
+import { vigiar } from './vigia';
 
 // Como o provedor identifica um erro: no HTTP, no evento `error` e em `response.failed`.
 const detalhe = z.object({ type: z.string().nullish(), code: z.string().nullish() });
@@ -93,8 +91,6 @@ function erroHttp(status: number, corpo: unknown): ErroIA {
   return erroPorCodigo(erro?.type, erro?.code) ?? erroPorStatus(status);
 }
 
-/** A resposta do evento que encerra o stream. */
-
 /** Um `fetch`, com cancelamento e tempo limite; só devolve resposta concluída e com texto. */
 async function enviar(
   chave: string,
@@ -103,12 +99,8 @@ async function enviar(
   aoPensar?: (pensamento: string) => void,
   aoEtapa?: (etapa: string) => void,
 ) {
-  // Sem `AbortSignal.any`, que falta no Safari anterior ao 17.4: um controle só para o
-  // cancelamento e o tempo limite. Sinal já abortado é barrado em `chaveParaEnvio`.
-  const controle = new AbortController();
-  const abortar = () => controle.abort();
-  sinal.addEventListener('abort', abortar);
-  const temporizador = setTimeout(abortar, LIMITE_MS);
+  // Fechar a conexão é o jeito documentado de cancelar uma resposta que não é `background`.
+  const vigia = vigiar(sinal);
   let recebida: unknown;
   let pensamento = '';
   let buscasConcluidas = 0;
@@ -144,25 +136,20 @@ async function enviar(
       method: 'POST',
       headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...pedido, stream: true }),
-      signal: controle.signal,
+      signal: vigia.sinal,
     });
+    vigia.recebeu();
     // Pedido recusado vem em JSON, não em eventos.
     if (!resposta.ok) throw erroHttp(resposta.status, lerJson(await resposta.text()));
-    const fim = resposta.body && (await lerSSE(resposta.body, tratarEvento));
+    const fim = resposta.body && (await lerSSE(resposta.body, tratarEvento, vigia.recebeu));
     if (!fim) throw new Error('sem evento final');
     recebida = fim.resposta;
   } catch (erro) {
     if (erro instanceof ErroIA) throw erro;
     // O erro original não é repassado: pode conter o cabeçalho com a chave.
-    if (sinal.aborted) throw new ErroIA('cancelado');
-    // Abortado sem cancelamento do usuário: foi o temporizador.
-    if (controle.signal.aborted) {
-      throw new ErroIA('indisponivel', 'A IA demorou demais para responder.');
-    }
-    throw new ErroIA('rede');
+    throw vigia.motivo() ?? new ErroIA('rede');
   } finally {
-    clearTimeout(temporizador);
-    sinal.removeEventListener('abort', abortar);
+    vigia.encerrar();
   }
 
   const lida = formatoResposta.safeParse(recebida);
@@ -222,8 +209,11 @@ export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
           format: { type: 'json_schema', name: c.nome, strict: true, schema: c.esquema },
         },
       }),
-      instructions: c.sistema,
-      input: c.mensagem,
+      // Em `instructions` o texto fixo ficaria fora do cache e seria cobrado inteiro sempre.
+      input: [
+        { role: 'developer', content: c.sistema },
+        { role: 'user', content: c.mensagem },
+      ],
     },
     c.sinal,
     c.aoPensar,

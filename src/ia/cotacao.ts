@@ -113,6 +113,9 @@ const estrutura = z.strictObject({ precos: z.array(z.unknown()), avisos: z.array
 const TINTAS = new Set(['sinapi:7356', 'sinapi:35692', 'sinapi:7348']);
 const nomesDoCatalogo = new Set(Object.values(NOMES_INSUMO));
 
+// O mapa é só um apoio da cotação: servidor lento dá lugar ao reserva, dentro dos 4 s do total.
+const LIMITE_POR_SERVIDOR_MS = 2500;
+
 async function lojasProximas(regiao: Regiao, sinal: AbortSignal, etapa: PedidoCotacao['aoEtapa']) {
   const busca = new AbortController();
   const parar = () => busca.abort();
@@ -129,10 +132,10 @@ async function lojasProximas(regiao: Regiao, sinal: AbortSignal, etapa: PedidoCo
       return { lojas, avisos: ['Não achei a posição da obra. Pesquisei pela cidade.'] };
     }
     etapa?.(`Procurando lojas em um raio de 10 km em ${cidade}…`);
-    lojas = await buscarLojas(posicao.coords, 10_000, busca.signal);
+    lojas = await buscarLojas(posicao.coords, 10_000, busca.signal, LIMITE_POR_SERVIDOR_MS);
     if (lojas.length < 3) {
       etapa?.(`Lojas encontradas: ${lojas.length}. Ampliando o raio para 20 km…`);
-      const ampliada = await buscarLojas(posicao.coords, 20_000, busca.signal);
+      const ampliada = await buscarLojas(posicao.coords, 20_000, busca.signal, LIMITE_POR_SERVIDOR_MS);
       if (ampliada.length > lojas.length) lojas = ampliada;
     }
     if (posicao.centroDaCidade && lojas.length) {

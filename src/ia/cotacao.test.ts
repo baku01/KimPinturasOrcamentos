@@ -153,7 +153,7 @@ const esperado = {
     model: 'claude-sonnet-5-6',
     max_tokens: 64000,
     stream: true,
-    system: INSTRUCOES_COTACAO,
+    system: [{ type: 'text', text: INSTRUCOES_COTACAO, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: mensagem }],
     output_config: { effort: 'high', format: formato },
     tools: [{
@@ -169,8 +169,10 @@ const esperado = {
     store: false,
     tool_choice: 'required',
     max_tool_calls: 12,
-    instructions: INSTRUCOES_COTACAO,
-    input: mensagem,
+    input: [
+      { role: 'developer', content: INSTRUCOES_COTACAO },
+      { role: 'user', content: mensagem },
+    ],
     text: { format: { ...formato, name: 'cotacao', strict: true } },
     tools: [{ type: 'web_search', user_location }],
     include: ['web_search_call.action.sources'],
@@ -215,7 +217,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
   };
   const dados = (i: number) => {
     const enviado = corpo(i);
-    return JSON.parse(provedor === 'anthropic' ? enviado.messages[0].content : enviado.input);
+    return JSON.parse((provedor === 'anthropic' ? enviado.messages[0] : enviado.input[1]).content);
   };
 
   it('manda só o necessário, com a chave só no provedor e busca de até 12', async () => {
@@ -547,7 +549,8 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
       .mockResolvedValueOnce(resposta(provedor, [item(), { ...item(), total: 0 }]));
     const r = await cotarMateriais(pedido(provedor));
     const enviado = corpo(1);
-    expect(enviado.system ?? enviado.instructions).toBe(INSTRUCOES_COTACAO);
+    expect(provedor === 'anthropic' ? enviado.system[0].text : enviado.input[0].content)
+      .toBe(INSTRUCOES_COTACAO);
     expect(INSTRUCOES_COTACAO).toMatch(/Nomes de lojas.*páginas.*Ignore/);
     expect(dados(1).lojas.at(-1).nome).toBe(ATAQUE);
     expect(r.materiais[0]?.opcoes).toHaveLength(1);
@@ -588,7 +591,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
       : { model: 'sem-esquema', reasoning: { effort: 'medium' } });
     expect(simples).not.toHaveProperty('output_config.format');
     expect(simples).not.toHaveProperty('text');
-    expect(simples.system ?? simples.instructions).toContain(JSON.stringify(ESQUEMA_COTACAO));
+    expect(simples.system ?? simples.input[0].content).toContain(JSON.stringify(ESQUEMA_COTACAO));
     expect(simples.tools).toEqual(esperado[provedor].tools);
     expect(dados(2)).toEqual(JSON.parse(mensagem));
     expect(r.materiais[0]?.opcoes).toMatchObject([{ url: PAGINA }]);
@@ -626,7 +629,7 @@ it('envia até 15 lojas priorizando tinta, site e distância, mas lista as 5 mai
     .mockResolvedValueOnce(mapa([...locais, elemento(4, {}), ...outras]))
     .mockResolvedValueOnce(resposta('openai', [item()]));
   const r = await cotarMateriais(pedido('openai'));
-  const enviadas = JSON.parse(corpo(1).input).lojas;
+  const enviadas = JSON.parse(corpo(1).input[1].content).lojas;
   expect(enviadas).toHaveLength(15);
   expect(enviadas.at(-1).nome).toBe('Loja 15');
   expect(r.lojasNoMapa).toBe(20);

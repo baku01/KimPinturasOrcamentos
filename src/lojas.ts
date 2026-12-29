@@ -72,12 +72,13 @@ async function pedirElementos(
   url: string,
   corpo: string,
   sinal: AbortSignal | undefined,
+  limiteMs: number | undefined,
 ): Promise<Elemento[]> {
   const dados = (await pedirJson(
     url,
     { method: 'POST', body: new URLSearchParams({ data: corpo }) },
     sinal,
-    2500,
+    limiteMs,
   )) as { elements?: unknown; remark?: unknown } | null;
   if (!dados || !Array.isArray(dados.elements)) throw new ErroRede('indisponivel', 200);
   // O Overpass responde 200 com lista vazia quando a consulta estoura o tempo.
@@ -101,10 +102,12 @@ export function limparCacheDeLojas() {
   recente = undefined;
 }
 
+/** `limiteMs` vale por servidor; sem ele, o tempo comum das buscas (30 s). */
 export async function buscarLojas(
   centro: Coordenadas,
   raioM: number,
   sinal?: AbortSignal,
+  limiteMs?: number,
 ): Promise<Loja[]> {
   sinal?.throwIfAborted();
   if (recente && recente.ate > Date.now() && recente.lat === centro.lat &&
@@ -114,13 +117,14 @@ export async function buscarLojas(
   const corpo = consulta(centro, raioM);
   let elementos: Elemento[];
   try {
-    elementos = await pedirElementos(`${ORIGENS.overpass}/api/interpreter`, corpo, sinal);
+    elementos = await pedirElementos(`${ORIGENS.overpass}/api/interpreter`, corpo, sinal, limiteMs);
   } catch (erro) {
     if (!valeReserva(erro)) throw erro;
     elementos = await pedirElementos(
       `${ORIGENS.overpassReserva}/api-sa/interpreter`,
       corpo,
       sinal,
+      limiteMs,
     );
   }
   const lojas = elementos

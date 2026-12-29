@@ -13,6 +13,7 @@ import {
   type ChamadaConversa,
   type Turno,
 } from './esquema';
+import { vigiar, type Vigia } from './vigia';
 
 const MAX_CONTINUACOES = 2; // respostas `pause_turn`
 
@@ -33,8 +34,28 @@ function traduzir(
 const tokensDeEntrada = (uso: Anthropic.Usage): number =>
   uso.input_tokens + (uso.cache_creation_input_tokens ?? 0) + (uso.cache_read_input_tokens ?? 0);
 
+/** Avisa a cada pedaço recebido. O SDK não repassa os `ping`, que são o sinal de vida. */
+function buscarVigiado(vigia: Vigia) {
+  return async (url: string | URL | Request, opcoes?: RequestInit): Promise<Response> => {
+    const resposta = await fetch(url, opcoes);
+    vigia.recebeu();
+    if (!resposta.body) return resposta;
+    const contar = new TransformStream<Uint8Array, Uint8Array>({
+      transform(pedaco, saida) {
+        vigia.recebeu();
+        saida.enqueue(pedaco);
+      },
+    });
+    return new Response(resposta.body.pipeThrough(contar), {
+      status: resposta.status,
+      statusText: resposta.statusText,
+      headers: resposta.headers,
+    });
+  };
+}
+
 /** O SDK e o cliente, e a tradução dos erros dele para os do app. */
-async function abrir(chave: string) {
+async function abrir(chave: string, vigia: Vigia) {
   const { default: Sdk } = await import('@anthropic-ai/sdk').catch(() => {
     throw new ErroIA('rede');
   });
@@ -45,12 +66,14 @@ async function abrir(chave: string) {
     baseURL: ORIGENS.anthropic,
     dangerouslyAllowBrowser: true,
     maxRetries: 0, // repetir poderia cobrar duas vezes
+    fetch: buscarVigiado(vigia),
     logLevel: 'off',
   });
 
-  const erroDoApp = (erro: unknown, sinal: AbortSignal): ErroIA => {
+  const erroDoApp = (erro: unknown): ErroIA => {
     if (erro instanceof ErroIA) return erro;
-    if (sinal.aborted) return new ErroIA('cancelado');
+    const motivo = vigia.motivo();
+    if (motivo) return motivo;
     if (erro instanceof Sdk.APIError) return traduzir(erro.status, erro.type, erro.errorCode);
     return new ErroIA('rede');
   };
@@ -58,21 +81,42 @@ async function abrir(chave: string) {
   return { cliente, erroDoApp };
 }
 
+/**
+ * O texto fixo, igual em toda chamada, com marca de cache: relê-lo custa menos. Com a marca, a
+ * API também guarda sozinha os resultados de cada busca, que de outro modo seriam cobrados
+ * inteiros a cada volta da pesquisa. O modo simples não leva a marca.
+ */
+const textoFixo = (sistema: string, comCache: boolean) =>
+  comCache
+    ? [{ type: 'text' as const, text: sistema, cache_control: { type: 'ephemeral' as const } }]
+    : sistema;
+
 export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
-  const { modelo, sinal } = c;
-  const { cliente, erroDoApp } = await abrir(c.chave);
+  // Um vigia para o pedido inteiro, com as continuações.
+  const vigia = vigiar(c.sinal);
+  try {
+    return await pesquisarAnthropic(c, vigia);
+  } finally {
+    vigia.encerrar();
+  }
+}
+
+async function pesquisarAnthropic(c: Chamada, vigia: Vigia): Promise<Bruta> {
+  const { modelo } = c;
+  const { cliente, erroDoApp } = await abrir(c.chave, vigia);
   const mensagens: Anthropic.MessageParam[] = [{ role: 'user', content: c.mensagem }];
   const bruta: Bruta = { texto: '', urls: [], buscas: 0, tokensEntrada: 0, tokensSaida: 0 };
   const pensamentos: string[] = [];
 
   try {
     for (let continuacao = 0; continuacao <= MAX_CONTINUACOES; continuacao++) {
-      if (sinal.aborted) throw new ErroIA('cancelado');
+      const interrompido = vigia.motivo();
+      if (interrompido) throw interrompido;
       const stream = cliente.messages.stream(
         {
           model: modelo,
           max_tokens: MAX_TOKENS_SAIDA,
-          system: c.sistema,
+          system: textoFixo(c.sistema, c.esquema !== null),
           messages: [...mensagens],
           output_config: {
             effort: ESFORCO,
@@ -89,7 +133,7 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
             },
           ],
         },
-        { signal: sinal },
+        { signal: vigia.sinal },
       );
       let pensamentoTurno = '';
       stream.on('thinking', (_delta, snapshot) => {
@@ -147,28 +191,34 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
     }
     throw new ErroIA('resposta_invalida');
   } catch (erro) {
-    throw erroDoApp(erro, sinal);
+    throw erroDoApp(erro);
   }
 }
 
 export async function conversarAnthropic(c: ChamadaConversa): Promise<Turno> {
-  const { cliente, erroDoApp } = await abrir(c.chave);
+  const vigia = vigiar(c.sinal);
+  try {
+    return await responderAnthropic(c, vigia);
+  } finally {
+    vigia.encerrar();
+  }
+}
+
+async function responderAnthropic(c: ChamadaConversa, vigia: Vigia): Promise<Turno> {
+  const { cliente, erroDoApp } = await abrir(c.chave, vigia);
   try {
     const stream = cliente.messages.stream(
       {
         model: c.modelo,
         max_tokens: MAX_TOKENS_CONVERSA,
-        // O texto fixo é igual em toda mensagem: relê-lo do cache custa menos.
-        system: c.esquema
-          ? [{ type: 'text', text: c.sistema, cache_control: { type: 'ephemeral' } }]
-          : c.sistema,
+        system: textoFixo(c.sistema, c.esquema !== null),
         messages: c.mensagens,
         output_config: {
           effort: ESFORCO,
           ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
         },
       },
-      { signal: c.sinal },
+      { signal: vigia.sinal },
     );
     let pensamento = '';
     stream.on('thinking', (_delta, snapshot) => {
@@ -201,6 +251,6 @@ export async function conversarAnthropic(c: ChamadaConversa): Promise<Turno> {
       ...(pensamento.trim() ? { pensamento: pensamento.trim() } : {}),
     };
   } catch (erro) {
-    throw erroDoApp(erro, c.sinal);
+    throw erroDoApp(erro);
   }
 }

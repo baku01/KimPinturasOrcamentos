@@ -99,6 +99,9 @@ describe('OpenAI', () => {
       text: { format: { type: 'json_schema', strict: true } },
     });
     expect(corpo.tools[0].user_location).not.toHaveProperty('city');
+    // `instructions` não entra no cache da OpenAI: o texto fixo abre a entrada.
+    expect(corpo).not.toHaveProperty('instructions');
+    expect(corpo.input.map((m: { role: string }) => m.role)).toEqual(['developer', 'user']);
   });
 
   it('aceita URL de página aberta e rejeita URL não consultada', async () => {
@@ -235,6 +238,8 @@ describe('OpenAI', () => {
     await falha('rede');
   });
 
+  const sinalEnviado = () => fetchFalso.mock.calls[0]?.[1]?.signal;
+
   /** Começa a responder e para. Abortar o sinal derruba a leitura, como no navegador. */
   function pararNoMeio() {
     const parado: { corpo?: ReadableStream<Uint8Array> } = {};
@@ -262,17 +267,62 @@ describe('OpenAI', () => {
     expect(parado.corpo?.locked).toBe(false);
   });
 
-  it('o limite de 20 minutos cobre também a leitura', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const demorou = { codigo: 'indisponivel', message: 'A IA demorou demais para responder.' };
+  const MINUTO = 60 * 1000;
+
+  it('desiste se o provedor parar de mandar dados por 5 minutos', async () => {
+    vi.useFakeTimers();
     const parado = pararNoMeio();
-    const espera = expect(pedir()).rejects.toMatchObject({
-      codigo: 'indisponivel',
-      message: 'A IA demorou demais para responder.',
-    });
-    await vi.advanceTimersByTimeAsync(20 * 60 * 1000 - 1);
+    const espera = expect(pedir()).rejects.toMatchObject(demorou);
+    await vi.advanceTimersByTimeAsync(5 * MINUTO - 1);
     expect(parado.corpo?.locked).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     await espera;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('com dados chegando, o limite é de 20 minutos no total', async () => {
+    vi.useFakeTimers();
+    let mandar: ReadableStreamDefaultController<Uint8Array> | undefined;
+    fetchFalso.mockImplementation(async (_url, opcoes) =>
+      new Response(new ReadableStream<Uint8Array>({
+        start(c) {
+          mandar = c;
+          opcoes?.signal?.addEventListener('abort', () =>
+            c.error(new DOMException('abortado', 'AbortError')),
+          );
+        },
+      })),
+    );
+    const espera = expect(pedir()).rejects.toMatchObject(demorou);
+    for (let minuto = 0; minuto < 19; minuto++) {
+      await vi.advanceTimersByTimeAsync(MINUTO);
+      mandar?.enqueue(comeco);
+    }
+    await vi.advanceTimersByTimeAsync(MINUTO - 1);
+    expect(sinalEnviado()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await espera;
+    expect(sinalEnviado()?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('sem internet por 15 segundos, encerra a conexão; uma queda curta não atrapalha', async () => {
+    vi.useFakeTimers();
+    const janela = new EventTarget();
+    vi.stubGlobal('window', janela);
+    pararNoMeio();
+    const espera = expect(pedir()).rejects.toMatchObject({ codigo: 'rede' });
+    await vi.advanceTimersByTimeAsync(1000);
+    janela.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(14_000);
+    janela.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(MINUTO);
+    expect(sinalEnviado()?.aborted).toBe(false);
+    janela.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(15_000);
+    await espera;
+    expect(sinalEnviado()?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -286,7 +336,6 @@ describe('OpenAI', () => {
           );
         }),
     );
-  const sinalEnviado = () => fetchFalso.mock.calls[0]?.[1]?.signal;
 
   it('cancelamento aborta o pedido em andamento', async () => {
     pendurar();
@@ -297,14 +346,11 @@ describe('OpenAI', () => {
     expect(sinalEnviado()?.aborted).toBe(true);
   });
 
-  it('desiste depois de 20 minutos', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  it('desiste se o provedor nem começar a responder em 5 minutos', async () => {
+    vi.useFakeTimers();
     pendurar();
-    const espera = expect(pedir()).rejects.toMatchObject({
-      codigo: 'indisponivel',
-      message: 'A IA demorou demais para responder.',
-    });
-    await vi.advanceTimersByTimeAsync(20 * 60 * 1000 - 1);
+    const espera = expect(pedir()).rejects.toMatchObject(demorou);
+    await vi.advanceTimersByTimeAsync(5 * MINUTO - 1);
     expect(sinalEnviado()?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await espera;
