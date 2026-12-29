@@ -30,6 +30,7 @@ import {
   anunciar,
   dinheiro,
   irAte,
+  irPara,
   marcarSemRascunho,
   medirBarra,
   mensagemDeErro,
@@ -41,7 +42,7 @@ import { confirmar } from '../Dialogo';
 import { contarOrcamentosGuardados, nomeDoOrcamento } from '../historico';
 import { ValorAnimado } from '../ValorAnimado';
 import { JanelaDaEdicao } from '../orcamento/Edicao';
-import { usePdf } from '../orcamento/Resumo';
+import { alvoDaPendencia, usePdf } from '../orcamento/Resumo';
 import { diariasDaEquipe } from '../../ajudantes';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
 import { adotarEnderecoDaConversa, guardarConversa, lerConversa, obterConversa } from './atual';
@@ -50,7 +51,7 @@ import { tintaDe, ultimaCor } from './cores';
 import { ETAPA_DA_VISITA } from './Controles';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
-import { regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
+import { perguntaDaPendencia, regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
 import { acessoIa, useIA } from './useIA';
 
 const PERGUNTA_CIDADE: Pergunta = {
@@ -232,6 +233,25 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     const detalhes = titulo.closest('details');
     if (detalhes) detalhes.open = true;
     requestAnimationFrame(() => irAte(titulo.id));
+  };
+
+  /** Leva direto ao formulário do que falta; o que não tem um aqui, à edição avançada. */
+  const irAoQueFaltaNoOrcamento = () => {
+    const agora = atual.current;
+    const conta = calcular(agora);
+    for (const { itemId } of conta.pendencias) {
+      const medida = perguntaDaPendencia(agora, itemId, lista);
+      if (medida && abrirPergunta(medida)) return;
+    }
+    const daEquipe = conta.pendencias.some(({ itemId }) =>
+      itemId === 'voce' || itemId.startsWith('equipe:') ||
+      agora.equipe?.outros.some((p) => p.id === itemId));
+    const alvo = document.querySelector('[id^="falta-"]')?.id ?? (daEquipe ? 'equipe-da-obra' : null);
+    const [primeira] = conta.pendencias;
+    if (alvo && document.getElementById(alvo)) irPara(alvo);
+    else if (primeira && ia.esperando?.tipo !== 'conversa') {
+      setItemEmEdicao(alvoDaPendencia(agora, conta, primeira));
+    } else revisarPendencias();
   };
 
   const aoAbrir = (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => {
@@ -485,6 +505,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
       aoEscolherCor={(nome) => setEscolhida(tintaDe(nome))}
       abrirPergunta={abrirPergunta}
       aoSalvar={() => void aoSalvar()}
+      aoRevisar={irAoQueFaltaNoOrcamento}
       aoEditar={ia.esperando?.tipo === 'conversa' ? undefined : setItemEmEdicao}
       aviso={aviso}
     />
@@ -600,7 +621,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
 
       {modo === 'conversa' && haConta && (fila.length === 0 || temValor) ? (
         <>
-          <Conta o={o} r={r} ia={ia} pdf={pdf} entrevistando={fila.length > 0} aoRevisar={revisarPendencias} />
+          <Conta o={o} r={r} ia={ia} pdf={pdf} entrevistando={fila.length > 0} aoRevisar={irAoQueFaltaNoOrcamento} />
           <details className="detalhes-conversa">
             <summary>Ver detalhes</summary>
             {resultado}

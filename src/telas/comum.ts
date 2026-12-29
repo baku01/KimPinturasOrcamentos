@@ -359,6 +359,79 @@ export function irPara(idElemento: string): void {
   campo.focus();
 }
 
+// --- O que falta preencher ------------------------------------------------------------------
+
+/** O nome que a pessoa lê: rótulo do campo, legenda do grupo ou nome do controle. */
+function nomeDe(alvo: HTMLElement): string {
+  const rotulo =
+    alvo instanceof HTMLInputElement ||
+    alvo instanceof HTMLSelectElement ||
+    alvo instanceof HTMLTextAreaElement
+      ? alvo.labels?.[0]?.textContent
+      : null;
+  return (rotulo ?? alvo.getAttribute('aria-label') ?? '').trim();
+}
+
+/** A primeira parte do formulário ainda sem resposta que valha, e como pedi-la. */
+function oQueFalta(formulario: HTMLElement): { alvo: HTMLElement; texto: string } | null {
+  const campos = Array.from(
+    formulario.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      'input:not([type=radio], [type=checkbox], [type=file]), select, textarea',
+    ),
+  ).filter((c) => !c.disabled);
+  const campo = campos.find((c) => {
+    if (c.value.trim() === '' || c.getAttribute('aria-invalid') === 'true') return true;
+    return c.inputMode === 'decimal' && (lerNumero(c.value) ?? 0) <= 0;
+  });
+  if (campo) return { alvo: campo, texto: `Falta preencher: ${nomeDe(campo)}.` };
+
+  for (const grupo of formulario.querySelectorAll<HTMLElement>('fieldset, .escolhas')) {
+    const opcao = grupo.querySelector<HTMLElement>('button[aria-pressed]');
+    if (!opcao || grupo.querySelector('button[aria-pressed="true"]')) continue;
+    const legenda = grupo.querySelector('legend')?.textContent?.trim();
+    return { alvo: opcao, texto: legenda ? `Falta escolher: ${legenda}.` : 'Escolha pelo menos uma opção.' };
+  }
+
+  for (const contador of formulario.querySelectorAll<HTMLElement>('.contador')) {
+    const mais = contador.querySelector<HTMLElement>('button:last-of-type');
+    if (mais && contador.querySelector('output')?.textContent?.trim() === '0') {
+      return { alvo: mais, texto: 'Falta informar a quantidade.' };
+    }
+  }
+  return null;
+}
+
+/** Abre o que estiver recolhido em volta, traz o campo para o meio da tela e dá o foco. */
+export function levarAoCampo(alvo: HTMLElement): void {
+  for (let pai: HTMLElement | null = alvo; pai; pai = pai.parentElement) {
+    if (pai instanceof HTMLDetailsElement) pai.open = true;
+  }
+  const focar = () => {
+    alvo.focus({ preventScroll: true });
+    alvo.scrollIntoView({ block: 'center' });
+  };
+  // No toque, e não depois: o iPhone só abre o teclado se o foco vier junto.
+  focar();
+  // O bloco que acabou de abrir só aceita foco no quadro seguinte.
+  if (document.activeElement !== alvo) requestAnimationFrame(() => requestAnimationFrame(focar));
+}
+
+/** Leva à primeira parte que falta e a destaca. Devolve o que dizer, ou '' se nada falta. */
+export function irAoQueFalta(formulario: HTMLElement): string {
+  desmarcarFalta(formulario);
+  const falta = oQueFalta(formulario);
+  if (!falta) return '';
+  falta.alvo.dataset.falta = '';
+  levarAoCampo(falta.alvo);
+  return falta.texto;
+}
+
+export function desmarcarFalta(formulario: HTMLElement): void {
+  for (const marcado of formulario.querySelectorAll<HTMLElement>('[data-falta]')) {
+    delete marcado.dataset.falta;
+  }
+}
+
 /** Mantém o campo em foco acima da barra fixa, respeitando a folga de rolagem. */
 export function revelarCampo(): void {
   const campo = document.activeElement;

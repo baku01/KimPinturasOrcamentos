@@ -1,6 +1,8 @@
 // Controles que se repetem nas respostas e no resultado.
+import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { Opcao, Pergunta } from '../../guia/perguntas';
+import { desmarcarFalta, irAoQueFalta } from '../comum';
 import { Icone } from '../icones';
 import { tintaDe } from './cores';
 
@@ -136,7 +138,10 @@ export function Contador({
   );
 }
 
-/** Resposta de várias partes: Enter envia, como o botão. */
+/**
+ * Resposta de várias partes: Enter envia, como o botão. Faltando algo, o botão continua ativo e
+ * leva ao que falta, em vez de ficar apagado sem dizer por quê.
+ */
 export function Formulario({
   pode,
   rotulo = 'Continuar',
@@ -148,17 +153,32 @@ export function Formulario({
   aoEnviar: () => void;
   children: ReactNode;
 }) {
+  const [falta, setFalta] = useState('');
+  const mudou = (formulario: HTMLElement) => {
+    if (!falta) return;
+    desmarcarFalta(formulario);
+    setFalta('');
+  };
   return (
     <form
       className="campos"
+      noValidate
+      data-incompleto={pode ? undefined : ''}
+      onInput={(e) => mudou(e.currentTarget)}
+      onClick={(e) => {
+        const botao = e.target instanceof Element ? e.target.closest('button') : null;
+        if (botao && botao.type !== 'submit') mudou(e.currentTarget);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (pode) aoEnviar();
+        else setFalta(irAoQueFalta(e.currentTarget) || 'Falta completar esta resposta.');
       }}
     >
       {children}
       <div className="acoes">
-        <button type="submit" className="principal" disabled={!pode}>
+        {falta && !pode ? <p className="falta" role="alert">{falta}</p> : null}
+        <button type="submit" className="principal">
           {rotulo}
         </button>
       </div>

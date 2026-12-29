@@ -75,6 +75,7 @@ export function ResultadoDaConversa({
   abrirPergunta,
   aoSalvar,
   aoEditar,
+  aoRevisar,
   aviso,
 }: {
   o: Orcamento;
@@ -87,6 +88,7 @@ export function ResultadoDaConversa({
   aoSalvar: () => void;
   /** Abre a edição avançada no item indicado; ausente enquanto a IA responde. */
   aoEditar: ((item: string) => void) | undefined;
+  aoRevisar: () => void;
   aviso: string;
   pdf: EstadoPdf;
 }) {
@@ -131,7 +133,7 @@ export function ResultadoDaConversa({
       <h3 id="titulo-proposta" tabIndex={-1}>
         Proposta
       </h3>
-      <Pdf o={o} r={r} pdf={pdf} avisosVisiveis={alertas.map((a) => a.texto)} />
+      <Pdf o={o} r={r} pdf={pdf} avisosVisiveis={alertas.map((a) => a.texto)} aoRevisar={aoRevisar} />
       <details className="dados-opcionais">
         <summary>Dados do cliente ou da empresa (opcional)</summary>
         <SeusDados o={o} mudar={mudar} />
@@ -590,7 +592,7 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
   });
 
   return (
-    <fieldset>
+    <fieldset id="equipe-da-obra">
       <legend>Equipe</legend>
       <Contador
         rotulo="Ajudante"

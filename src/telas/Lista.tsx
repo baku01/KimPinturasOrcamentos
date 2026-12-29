@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   apagarRascunho,
   apagarRascunhosIlegiveis,
   excluir,
   itensIgnorados,
   listar,
+  observarOrcamentos,
   obter,
   rascunhosIlegiveis,
 } from '../armazenamento';
@@ -30,6 +31,13 @@ export function Lista() {
   const [ilegiveis, setIlegiveis] = useState(rascunhosIlegiveis);
   const abertos = rascunhos.map((x) => x.o);
 
+  // O menu ao lado e outra aba também excluem.
+  useEffect(() => observarOrcamentos(() => {
+    const salvos = listar();
+    setLista(salvos);
+    setRascunhos(rascunhosEmAberto(salvos));
+  }), []);
+
   const recarregar = (oQueHouve: string) => {
     const salvos = listar();
     setLista(salvos);
@@ -47,10 +55,10 @@ export function Lista() {
     });
     if (!aceitou) return;
     const el = document.getElementById(`orc-${o.id}`);
+    if (el) await animarSaida(el);
     excluir(o.id);
     apagarRascunho(o.id);
     encerrarPesquisa(o.id);
-    if (el) await animarSaida(el);
     recarregar(`Orçamento de ${nomeDe(o)} excluído.`);
   };
 
@@ -64,9 +72,9 @@ export function Lista() {
     });
     if (!aceitou) return;
     const el = document.getElementById(`rasc-${o.id}`);
+    if (el) await animarSaida(el);
     apagarRascunho(o.id);
     if (!obter(o.id)) encerrarPesquisa(o.id);
-    if (el) await animarSaida(el);
     recarregar(`Rascunho de ${rotulo} descartado.`);
   };
 

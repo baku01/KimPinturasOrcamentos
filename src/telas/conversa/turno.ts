@@ -38,6 +38,23 @@ import { NOMES_DAS_TINTAS } from './cores';
 const MAX_HISTORICO = 12;
 const PINTURAS = ['pintura-parede-interna', 'pintura-teto', 'pintura-parede-externa'];
 
+/** A pergunta em que se informa a medida que falta; null se a conversa não a faz. */
+export function perguntaDaPendencia(
+  o: Orcamento,
+  itemId: string,
+  lista: readonly Pergunta[],
+): string | null {
+  const g = o.guia;
+  const servico = o.servicos.find((s) => s.id === itemId);
+  if (!g || !servico) return null;
+  const lugar = servico.ambienteId.replace(/^medir:/, '');
+  const elemento = g.pecas.find((p) => p.id === lugar)?.elemento ?? lugar;
+  const candidatas = lugar === 'paredes' || lugar === 'tetos'
+    ? ['comodos']
+    : [`tamanho:${lugar}`, `area:${lugar}`, `peca:${elemento}`, lugar];
+  return candidatas.find((id) => lista.some((p) => p.id === id)) ?? null;
+}
+
 /** O formulário reenvia todos os campos, inclusive os ajustados na edição avançada. */
 export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia {
   const g = o.guia ?? novasRespostas();

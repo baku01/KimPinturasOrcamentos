@@ -25,8 +25,8 @@ import {
 
 type Mudar = (f: (o: Orcamento) => Orcamento) => void;
 
-/** Elemento da tela onde a pendência se resolve. */
-function alvoDaPendencia(
+/** Elemento da edição avançada onde a pendência se resolve. */
+export function alvoDaPendencia(
   o: Orcamento,
   r: Resultado,
   { itemId, motivo }: Resultado['pendencias'][number],
@@ -190,12 +190,13 @@ export function usePdf() {
 export type EstadoPdf = ReturnType<typeof usePdf>;
 
 // O compartilhamento exige um toque recente, depois da geração.
-export function Pdf({ o, r, pdf, curto, avisosVisiveis = [] }: {
+export function Pdf({ o, r, pdf, curto, avisosVisiveis = [], aoRevisar }: {
   o: Orcamento;
   r: Resultado;
   pdf: EstadoPdf;
   curto?: { destaque: boolean };
   avisosVisiveis?: string[];
+  aoRevisar?: () => void; // leva ao que falta para o PDF sair
 }) {
   const { total } = r;
   const bloqueado = total === null;
@@ -212,7 +213,14 @@ export function Pdf({ o, r, pdf, curto, avisosVisiveis = [] }: {
       {curto ? null : (
         <>
           <h3>PDF para o cliente</h3>
-          {bloqueado ? <p className="nota">Resolva as pendências para gerar o PDF.</p> : null}
+          {!bloqueado ? null : aoRevisar ? (
+            <div className="aviso aviso-proposta">
+              <p>Resolva as pendências para gerar o PDF.</p>
+              <button type="button" onClick={aoRevisar}>Ir para o que falta</button>
+            </div>
+          ) : (
+            <p className="nota">Resolva as pendências para gerar o PDF.</p>
+          )}
           <label className="marcar">
             <input type="checkbox" checked={detalhado} onChange={(e) => setDetalhado(e.target.checked)} />
             Mostrar detalhes dos custos

@@ -1,6 +1,6 @@
 // Localização por GPS, CEP ou cidade, usada na obra e no local de saída.
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { InputEvent, SubmitEvent } from 'react';
 import {
   ErroRede,
   UFS,
@@ -11,7 +11,7 @@ import {
 } from '../regiao';
 import type { Regiao } from '../tipos';
 import { CampoEscolha, CampoTexto } from './campos';
-import { mensagemDeErro, useOnline } from './comum';
+import { desmarcarFalta, irAoQueFalta, levarAoCampo, mensagemDeErro, useOnline } from './comum';
 import { Rolinho } from './icones';
 import { EsqueletoLinha } from './Skeleton';
 
@@ -74,19 +74,35 @@ export function Localizar({
       return regiaoPorCoordenadas(coords, sinal);
     });
 
-  const porCep = (e: FormEvent) => {
+  /** Faltando algo no formulário, diz o que é e leva até lá. */
+  const incompleto = (formulario: HTMLElement): boolean => {
+    const falta = irAoQueFalta(formulario);
+    if (falta) setAviso(falta);
+    return falta !== '';
+  };
+
+  const corrigindo = (e: InputEvent<HTMLFormElement>) => {
+    desmarcarFalta(e.currentTarget);
+    setAviso('');
+  };
+
+  const porCep = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (incompleto(e.currentTarget)) return;
+    if (cep.replace(/\D/g, '').length !== 8) {
+      setAviso('O CEP tem 8 números. Confira o que foi digitado.');
+      const campo = e.currentTarget.querySelector('input');
+      if (campo) levarAoCampo(campo);
+      return;
+    }
     void buscar('cep', (sinal) => regiaoPorCep(cep, sinal));
   };
 
   // Sem rede ou sem resultado, a cidade e a UF digitadas bastam para os preços.
-  const porCidade = (e: FormEvent) => {
+  const porCidade = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (incompleto(e.currentTarget)) return;
     const digitada: Regiao = { cidade: cidade.trim(), uf, coords: null };
-    if (!digitada.cidade || !digitada.uf) {
-      setAviso('Informe a cidade e o estado.');
-      return;
-    }
     if (!online) {
       usar(digitada, 'cidade');
       return;
@@ -119,12 +135,12 @@ export function Localizar({
         Usar minha localização
       </button>
 
-      <form className="linha" onSubmit={porCep}>
+      <form className="linha" onSubmit={porCep} onInput={corrigindo}>
         <CampoTexto rotulo="CEP" valor={cep} aoMudar={setCep} inputMode="numeric" autoComplete="postal-code" />
         <button type="submit" disabled={!online || buscando}>Buscar CEP</button>
       </form>
 
-      <form className="linha" onSubmit={porCidade}>
+      <form className="linha" onSubmit={porCidade} onInput={corrigindo}>
         <CampoTexto rotulo="Cidade" valor={cidade} aoMudar={setCidade} autoComplete="address-level2" />
         <CampoEscolha rotulo="Estado (UF)" valor={uf} aoMudar={setUf}>
           <option value="">Escolha</option>

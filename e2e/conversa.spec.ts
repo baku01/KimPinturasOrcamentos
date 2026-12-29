@@ -192,7 +192,9 @@ test('sem chave, "Sei os m²" mede paredes e piso sem pedir teto', async ({ page
         await botao(turno, 'Sei os m²').click();
         await campo(turno, 'Paredes (m²)').fill('30');
         await expect(campo(turno, 'Teto (m²)')).toHaveCount(0);
-        await expect(botao(turno, 'Continuar')).toBeDisabled();
+        await botao(turno, 'Continuar').click();
+        await expect(campo(turno, 'Piso (m²)')).toBeFocused();
+        await expect(turno.getByRole('alert')).toHaveText('Falta preencher: Piso (m²).');
         await preencher({ 'Piso (m²)': '12' })(turno);
       },
     ],
