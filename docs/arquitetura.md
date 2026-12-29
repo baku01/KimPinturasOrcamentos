@@ -310,13 +310,55 @@ e a tela lista o que falta.
 
 ## 5. Telas e fluxo
 
-Três telas, rotas por fragmento (um `hashchange` em `App.tsx`):
+As rotas usam fragmentos e são tratadas no `hashchange` em `App.tsx`.
 
 | Rota | Tela | Conteúdo |
 |---|---|---|
-| `#/` | Lista | orçamentos salvos; novo; abrir; excluir com confirmação |
-| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | uma página em 4 blocos |
-| `#/config` | Configurações | provedor, modelo (fixo, seletor desabilitado), chave, lembrar, apagar, aviso de risco, privacidade, créditos |
+| `#/` | Conversa | Abre a conversa atual, com IA ou por botões |
+| `#/nova` | Nova conversa | Abre uma conversa vazia e troca o endereço para `#/` |
+| `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo, torna-o a conversa atual e troca o endereço para `#/`. Um id inexistente ou ilegível abre a conversa vazia e preserva o orçamento anterior no histórico. |
+| `#/orcamentos` | Orçamentos | Lista salvos e rascunhos, permite abrir, descartar ou excluir |
+| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada |
+| `#/config` | Configurações | Perfil, provedor, modelo fixo, chave e cópias de segurança |
+| `#/privacidade` | Privacidade e fontes | Avisos de envio de dados, preços de referência, créditos e licenças |
+
+A gaveta no celular e o menu aberto a partir de 64 rem mostram **Nova conversa** e
+**Orçamentos**, o histórico e os links de privacidade e configurações no pé. O
+histórico rola quando fica longo. A faixa recolhida inclui **Conversa** e dá o
+nome dos cinco ícones ao focar ou passar o mouse.
+
+O histórico usa o mesmo critério de conteúdo da lista de orçamentos
+(`rascunhoTemConteudo`). Para cada id, o rascunho prevalece sobre o salvo. Ordena
+por `atualizadoEm` decrescente, com ordem estável nos empates. Mostra até 20 e
+oferece **Ver todos** quando houver mais. O nome vem do cliente, do início da
+primeira mensagem da pessoa (uma linha, espaços normalizados, até 40 caracteres
+com reticências se cortada) ou de **Orçamento de DD/MM/AAAA** com cidade e UF
+quando informadas. Uma amostra decorativa exibe a última cor, quando houver. O item
+atual usa `aria-current="true"`. Tocá-lo só fecha a gaveta. Guias e conversas
+abrem em `#/conversa/:id`. Os demais itens abrem na edição avançada. Trocas de
+tela seguem a proteção de saída existente.
+
+A leitura e a validação do histórico ocorrem com o menu aberto ou com a gaveta
+visível. Mudanças no armazenamento, inclusive eventos `storage` de outra aba,
+atualizam o menu. Gravações seguidas geram uma atualização após cerca de 300 ms.
+
+O cabeçalho fixo mostra **Nova conversa** no celular e, no computador, na tela
+da conversa. Na conversa ele usa o mesmo nome do histórico. Se ela estiver
+vazia, mostra **Kim Pinturas**, como nas outras telas do celular. O espaço
+reservado em `--topo` e o `scroll-padding-top` deixam o conteúdo focado visível
+abaixo do cabeçalho. Na abertura com IA, a pergunta e o campo ficam centrados
+na altura disponível. Sem chave ou ao escolher **Responder por botões**, o
+conteúdo fica centrado entre o cabeçalho e a barra de andamento fixa. Em tela
+baixa, o conteúdo começa no alto e rola, com espaço para alcançar o fim acima
+da barra. Depois da primeira resposta, o campo de IA volta ao pé da tela.
+O campo e o botão Enviar compartilham a borda e o anel de foco. O campo cresce
+até cinco linhas.
+
+O guia preserva as respostas da obra nos dois modos. Ao abrir o orçamento sem
+chave, o app monta a conversa por botões e segue até o PDF. Uma cópia
+importada traz o guia de orçamentos salvos. Mensagens da conversa e chaves
+ficam fora da cópia. Guardar uma chave permite continuar por texto a partir
+das respostas já dadas por botões.
 
 Blocos do orçamento:
 
@@ -346,8 +388,10 @@ e o rascunho não mudam.
 Limite conhecido: com duas abas, a ativação numa apaga o cache antigo que a outra usa. Até trocar
 de tela e recarregar, a outra pode falhar ao carregar o PDF ou o SDK.
 
-Rodapé/privacidade: informar que localização vai para os serviços de mapa e CEP, e que,
-com IA, cidade, descrição do serviço, itens e lojas vão para o provedor escolhido.
+A conversa vazia tem um aviso curto com link para **Privacidade e fontes**.
+Ações que enviam localização, CEP ou cidade informam o destino perto do
+controle. O crédito do OpenStreetMap continua junto dos resultados do mapa,
+inclusive quando a cotação com IA mostra essas lojas.
 
 ## 6. Modelo de ameaças
 
@@ -397,9 +441,10 @@ Nenhuma chamada externa real, nenhuma chave real.
 | Nível | Cobre |
 |---|---|
 | Vitest (Node) | `calcular` com valores conferidos à mão; determinismo; pendências; `armazenamento` com Storage falso; `regiao`, `lojas` e `ia` com `fetch` simulado (sucesso, 401, 429, 5xx, recusa, truncado, JSON inválido, URL não consultada, injeção); `montarPedido` sem dados do cliente; `montarDocumento` com os mesmos totais e acentos; `connect-src` igual a `rede.ts` |
-| Playwright (Chromium, sobre o build) | `context.route('**/*')` responde as seis origens com dados fictícios e **falha** em qualquer outra; chave só no provedor certo; salvar, reabrir, excluir; GPS negado; 360 px; teclado; recarregar cada rota sob subcaminho; baixar o PDF; nenhum `securitypolicyviolation` |
+| Playwright (Android e computador em Chromium, iPhone em WebKit, sobre o build) | `context.route('**/*')` responde as seis origens com dados fictícios e **falha** em qualquer outra; chave só no provedor certo; salvar, reabrir, excluir; GPS negado; 360 px; teclado; recarregar rotas sob subcaminho; histórico, cabeçalho, campo de escrever e abertura da conversa; privacidade; baixar o PDF; nenhum `securitypolicyviolation` |
 
-O PDF gerado vai como artefato do CI para conferência visual dos acentos.
+O CI guarda o PDF para conferência visual dos acentos e as fotos da interface
+nos temas claro e escuro para revisão.
 
 ## 9. CI, publicação e lockfile
 
