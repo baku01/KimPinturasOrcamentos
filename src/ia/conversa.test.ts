@@ -219,6 +219,16 @@ describe('pedido enviado', () => {
     expect(limparTextoDaPessoa('Zuleica [removido]', cliente).removidos).toBe(1);
   });
 
+  it('N2: a resposta vira mudança mesmo igual à obra, e “faltam” vale mais que “obra”', () => {
+    expect(INSTRUCOES_CONVERSA).toContain('sempre vira mudança, mesmo igual à "obra"');
+    expect(INSTRUCOES_CONVERSA).toContain('"faltam" vale mais que "obra"');
+    expect(INSTRUCOES_CONVERSA).toContain(
+      '"Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]}',
+    );
+    expect(INSTRUCOES_CONVERSA).toContain('fora isso, não repita a obra');
+    expect(INSTRUCOES_CONVERSA).not.toContain('Não pergunte o que está em "obra"');
+  });
+
   it('explica inclusão de lotes e a compra só da tinta', () => {
     expect(INSTRUCOES_CONVERSA).toContain('tem mais duas portas de ferro');
     expect(INSTRUCOES_CONVERSA).toContain('mais um muro de 5 por 2');
@@ -838,6 +848,8 @@ describe('a última pergunta feita', () => {
     ['50', 50], ['50 reais', 50], ['cinquenta', 50], ['nada', 0], ['Zero.', 0],
     ['não gasto', 0], ['Não gasto nada', 0], ['nenhum', 0], ['0', 0],
     ['não', 0], ['Não, nada.', 0], ['nenhum gasto', 0],
+    ['vou a pé', 0], ['não tenho', 0], ['Não tem.', 0], ['nenhuma', 0], ['sem gasto', 0],
+    ['o cliente paga', 0], ['por conta do cliente', 0], ['não pago', 0],
   ])('B1: “%s” responde o transporte e só ele', async (fala, valor) => {
     const certa = equipe('transporteReais', valor);
     const r = await responder(fala, TRANSPORTE, [
@@ -848,16 +860,37 @@ describe('a última pergunta feita', () => {
     expect(r).toMatchObject({ ignoradas: 4, valorRecusado: true });
   });
 
-  it.each(['nada', 'zero', '0', 'não', 'não, nada', 'nenhum gasto'])('B1: “%s” não zera a diária nem o valor final', async (fala) => {
+  it.each([
+    'nada', 'zero', '0', 'não', 'não, nada', 'nenhum gasto', 'não pago', 'não tenho', 'o cliente paga',
+  ])('B1: “%s” não zera a diária nem o valor final', async (fala) => {
     for (const [ultima, mudanca] of [
       [{ id: 'perfil-diaria', texto: 'Quanto você quer ganhar por dia?' }, equipe('diariaReais', 0)],
-      [{ id: 'perfil-ajudante', texto: 'Qual a diária do ajudante?' }, equipe('diariaAjudanteReais', 0)],
       [{ id: 'valor', texto: 'Quer fechar em quanto?' }, { tipo: 'valor-final', reais: 0 }],
     ] as const) {
       const r = await responder(fala, ultima, [mudanca]);
       expect(r).toMatchObject({ mudancas: [], valorRecusado: true, texto: 'Informe o valor de novo.' });
     }
   });
+
+  const AJUDANTE = { id: 'perfil-ajudante', texto: 'Qual a diária do ajudante?' };
+
+  it.each(['0', 'zero', 'nada', 'Não, nada.', 'não pago'])(
+    'N3: “%s” zera a diária do ajudante, e só ela', async (fala) => {
+      const certa = equipe('diariaAjudanteReais', 0);
+      const r = await responder(fala, AJUDANTE, [
+        certa, equipe('diariaReais', 0), { tipo: 'valor-final', reais: 0 },
+      ]);
+      expect(r.mudancas).toMatchObject([certa]);
+      expect(r.ignoradas).toBe(2);
+    },
+  );
+
+  it.each(['não', 'nenhuma', 'não tenho', 'sem gasto', 'vou a pé', 'o cliente paga'])(
+    'N3: “%s” não zera a diária do ajudante', async (fala) => {
+      await expect(responder(fala, AJUDANTE, [equipe('diariaAjudanteReais', 0)]))
+        .resolves.toMatchObject({ mudancas: [], valorRecusado: true });
+    },
+  );
 
   it.each([
     ['perfil-diaria', 'Quanto vale o seu dia?', 'diariaReais'],
