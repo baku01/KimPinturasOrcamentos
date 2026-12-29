@@ -21,7 +21,6 @@
 // com os detalhes, andaime 4.121,40 e mão de obra 810,84.
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { Dialog } from '@playwright/test';
 import type { Orcamento } from '../src/tipos';
 import {
   ENDERECO_COM_ID,
@@ -40,6 +39,7 @@ import {
   caixaDeDetalhes,
   campo,
   confirmacao,
+  dialogo,
   doResumo,
   expect,
   exportar,
@@ -56,6 +56,7 @@ import {
   test,
   titulo,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import { paginasDoPdf, textoDoPdf } from './pdf';
 
@@ -68,9 +69,9 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   context,
 }, info) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill(CLIENTE);
-  await campo(page, 'Contato do cliente').fill('(00) 00000-0000');
-  await campo(page, 'Endereço da obra').fill('Rua Fictícia, 123');
+  await preencherOpcional(page, 'Nome do cliente', CLIENTE);
+  await preencherOpcional(page, 'Contato do cliente', '(00) 00000-0000');
+  await preencherOpcional(page, 'Endereço da obra', 'Rua Fictícia, 123');
   await adicionarComodo(page);
   await adicionarServico(page);
   await expect(secao(page, 'Serviços')).toContainText('Área calculada: 33,11 m²');
@@ -148,7 +149,7 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
     `50% no início (teste). Pix: ${chavePix} | E-mail: ${email}`,
   );
   await secao(page, 'Resumo').getByText('Seus dados no PDF').click();
-  await campo(secao(page, 'Resumo'), 'Seu nome ou empresa').fill('Prestador Fictício');
+  await preencherOpcional(secao(page, 'Resumo'), 'Seu nome ou empresa', 'Prestador Fictício');
 
   await salvar(page);
   await expect(page).toHaveURL(ENDERECO_COM_ID);
@@ -320,10 +321,10 @@ test('sem espaço no aparelho, o orçamento em edição não se perde', async ({
   const nome = campo(page, 'Nome do cliente');
 
   await novoOrcamento(page);
-  await nome.fill('Cliente Antes');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Antes');
   await expect(page).toHaveURL(ENDERECO_COM_ID); // o rascunho foi gravado
   await encher(true);
-  await nome.fill('Cliente Sem Espaço');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Sem Espaço');
   await expect(aviso).toBeVisible();
 
   const pergunta = confirmacao(page, false);
@@ -361,8 +362,8 @@ test('serviço em todos os ambientes só entra depois de confirmado', async ({ p
   let pergunta = confirmacao(page, false);
   await adicionarServico(page, PISO);
   expect(await pergunta).toBe(
-    `confirm: Confirme antes de adicionar:\n\n- ${PISO}: vai entrar em Ambiente 1, Ambiente 2. ` +
-      'Para incluir em um só, cancele e escolha o ambiente.\n\nAdicionar mesmo assim?',
+    `Adicionar mesmo assim? ${PISO}: vai entrar em Ambiente 1, Ambiente 2. ` +
+      'Para incluir em um só, cancele e escolha o ambiente.',
   );
   await expect(formulario).toContainText('Nada foi adicionado.');
   await expect(cartoes).toHaveCount(0);
@@ -375,23 +376,23 @@ test('serviço em todos os ambientes só entra depois de confirmado', async ({ p
 
 test('descartar e excluir pedem confirmação', async ({ page }) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('Cliente Descartável');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Descartável');
 
   let pergunta = confirmacao(page, false);
   await botao(page, 'Descartar orçamento').click();
-  expect(await pergunta).toBe('confirm: Descartar este orçamento? Não dá para desfazer.');
+  expect(await pergunta).toBe('Descartar este orçamento? Não dá para desfazer.');
   await expect(campo(page, 'Nome do cliente')).toHaveValue('Cliente Descartável');
 
   pergunta = confirmacao(page, true);
   await botao(page, 'Descartar orçamento').click();
   await pergunta;
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 
   await salvarSimples(page, 'Cliente Original');
-  await campo(page, 'Nome do cliente').fill('Cliente Alterado');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Alterado');
   pergunta = confirmacao(page, true);
   await botao(page, 'Descartar alterações').click();
-  expect(await pergunta).toBe('confirm: Descartar as alterações e manter o orçamento salvo?');
+  expect(await pergunta).toBe('Descartar as alterações? O orçamento volta ao último estado salvo.');
   await expect(page.getByRole('listitem').filter({ hasText: 'Cliente Original' })).toBeVisible();
   await expect(page.getByText('Cliente Alterado')).toHaveCount(0);
   await botao(page, 'Abrir orçamento de Cliente Original').click();
@@ -402,16 +403,16 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   pergunta = confirmacao(page, false);
   await excluir.click();
   expect(await pergunta).toBe(
-    'confirm: Excluir o orçamento de Cliente Original? Não dá para desfazer.',
+    'Excluir o orçamento de Cliente Original? Não dá para desfazer.',
   );
   await expect(excluir).toBeVisible();
 
   pergunta = confirmacao(page, true);
   await excluir.click();
   await pergunta;
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 
   await salvarSimples(page, 'Cliente Excluído');
   pergunta = confirmacao(page, false);
@@ -420,8 +421,8 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   await expect(titulo(page, 'Orçamento')).toBeVisible();
   pergunta = confirmacao(page, true);
   await botao(page, 'Excluir orçamento').click();
-  expect(await pergunta).toBe('confirm: Excluir este orçamento? Não dá para desfazer.');
-  await expect(page.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  expect(await pergunta).toBe('Excluir este orçamento? Não dá para desfazer.');
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 });
 
 test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page }) => {
@@ -432,10 +433,10 @@ test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page })
   const nome = campo(page, 'Nome do cliente');
 
   await irParaTela(page, enderecoA, 'Orçamento');
-  await nome.fill('A em edição');
+  await preencherOpcional(page, 'Nome do cliente', 'A em edição');
   await irParaTela(page, enderecoB, 'Orçamento');
   await expect(nome).toHaveValue('Cliente B');
-  await nome.fill('B em edição');
+  await preencherOpcional(page, 'Nome do cliente', 'B em edição');
 
   await page.goBack();
   await expect(page).toHaveURL(enderecoA);
@@ -450,15 +451,15 @@ test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page })
 test('rascunho de orçamento salvo sobrevive a fechar a aba', async ({ page, context }) => {
   await salvarSimples(page, 'Cliente A');
   const endereco = page.url();
-  await campo(page, 'Nome do cliente').fill('A em edição');
+  await preencherOpcional(page, 'Nome do cliente', 'A em edição');
   await page.close();
 
   const outra = await context.newPage();
   await outra.goto(endereco);
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('A em edição');
   await menu(outra, 'Orçamentos');
-  await expect(secao(outra, 'Rascunhos não salvos')).toContainText(
-    'Alterações não salvas em um orçamento salvo.',
+  await expect(secao(outra, 'Em andamento')).toContainText(
+    'Alterações guardadas automaticamente neste aparelho.',
   );
 });
 
@@ -468,7 +469,7 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
 }) => {
   await novoOrcamento(page);
   await expect(page).toHaveURL(/#\/orcamento\/novo$/);
-  await campo(page, 'Nome do cliente').fill('Cliente Rascunho');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Rascunho');
   // Depois da primeira edição o endereço é o do orçamento: recarregar reabre este.
   await expect(page).toHaveURL(ENDERECO_COM_ID);
   await page.reload();
@@ -477,31 +478,24 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
 
   const outra = await context.newPage();
   await outra.goto('./#/orcamentos');
-  const rascunhos = secao(outra, 'Rascunhos não salvos');
-  await expect(rascunhos).toContainText('Orçamento ainda não salvo.');
+  const rascunhos = secao(outra, 'Em andamento');
+  await expect(rascunhos).toContainText('Orçamento guardado automaticamente neste aparelho.');
 
   // "Novo orçamento" não pergunta nada, abre em branco e mantém o rascunho.
-  const perguntas: string[] = [];
-  const recusar = (dialogo: Dialog) => {
-    perguntas.push(dialogo.message());
-    void dialogo.dismiss();
-  };
-  outra.on('dialog', recusar);
   await botao(outra, 'Novo orçamento').click();
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('');
   await menu(outra, 'Orçamentos');
   await expect(rascunhos.getByRole('listitem')).toHaveCount(1);
   await botao(outra, 'Retomar rascunho de Cliente Rascunho').click();
   await expect(campo(outra, 'Nome do cliente')).toHaveValue('Cliente Rascunho');
-  expect(perguntas).toEqual([]);
-  outra.off('dialog', recusar);
+  await expect(dialogo(outra)).toHaveCount(0);
 
   await menu(outra, 'Orçamentos');
   const descartar = botao(outra, 'Descartar rascunho de Cliente Rascunho');
   let pergunta = confirmacao(outra, false);
   await descartar.click();
   expect(await pergunta).toBe(
-    'confirm: Descartar o rascunho de Cliente Rascunho? Não dá para desfazer.',
+    'Descartar o rascunho de Cliente Rascunho? Não dá para desfazer.',
   );
   await expect(descartar).toBeVisible();
   pergunta = confirmacao(outra, true);
@@ -509,7 +503,7 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
   await pergunta;
   await expect(rascunhos).toHaveCount(0);
   await outra.reload();
-  await expect(outra.getByText('Nenhum orçamento salvo ainda.')).toBeVisible();
+  await expect(outra.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
   await expect(rascunhos).toHaveCount(0);
 });
 
@@ -584,7 +578,7 @@ test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async 
 
 test('preço digitado como "1.500" vale mil e quinhentos reais', async ({ page }) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('Cliente Milhar');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Milhar');
   await adicionarExtra(page);
   await campo(page, 'Despesas (% sobre o custo)').fill('0');
   await campo(page, 'Lucro (% sobre o custo)').fill('0');
@@ -605,13 +599,6 @@ test('preço digitado como "1.500" vale mil e quinhentos reais', async ({ page }
 // Os mesmos 47 m² como área direta, só com o de parede: pintor 3,13 h = 121,54;
 // servente 1,04 h = 33,47; 247,33 + 9,89 + 19,03 = 276,25.
 test('trocar cômodo, área e cômodo pede confirmação e não cobra em dobro', async ({ page }) => {
-  let aceitar = true;
-  const perguntas: string[] = [];
-  page.on('dialog', (dialogo) => {
-    perguntas.push(dialogo.message());
-    void (aceitar ? dialogo.accept() : dialogo.dismiss());
-  });
-
   await novoOrcamento(page);
   await usarCidade(page);
   await botao(page, 'Adicionar ambiente').click();
@@ -653,30 +640,34 @@ test('trocar cômodo, área e cômodo pede confirmação e não cobra em dobro',
   const comodo = ambiente.getByRole('radio', { name: 'Medidas do cômodo' });
 
   // Recusar mantém tudo como estava.
-  aceitar = false;
+  const recusada = confirmacao(page, false);
   await direta.click();
-  expect(perguntas).toHaveLength(1);
-  expect(perguntas[0]).toContain('Trocar o jeito de medir "Ambiente 1"?');
-  expect(perguntas[0]).toContain(
+  const perguntaDaTroca = await recusada;
+  expect(perguntaDaTroca).toContain('Trocar o jeito de medir "Ambiente 1"?');
+  expect(perguntaDaTroca).toContain(
     `Serão removidos os serviços: ${SELADOR} (paredes); ${SELADOR_TETO} (teto).`,
   );
-  expect(perguntas[0]).toContain('As medidas digitadas serão apagadas.');
+  expect(perguntaDaTroca).toContain('As medidas digitadas serão apagadas.');
   await expect(comodo).toBeChecked();
   await expect(campo(ambiente, 'Comprimento (m)')).toHaveValue('4');
   await expect(total).toHaveText('R$ 293,66');
 
-  aceitar = true;
+  let aceita = confirmacao(page, true);
   await direta.click();
+  await aceita;
   await expect(direta).toBeChecked();
   await expect(cartoes).toHaveCount(0);
   await campo(ambiente, 'Área (m²)').fill('47');
   // Serviço interno em área direta também pede confirmação.
+  aceita = confirmacao(page, true);
   await adicionarServico(page, SELADOR);
-  expect(perguntas.at(-1)).toContain('é serviço de área interna');
+  expect(await aceita).toContain('é serviço de área interna');
   await expect(cartoes).toHaveCount(1);
   await expect(total).toHaveText('R$ 276,25');
 
+  aceita = confirmacao(page, true);
   await comodo.click();
+  await aceita;
   await expect(comodo).toBeChecked();
   await expect(cartoes).toHaveCount(0);
   await medirComodo();
@@ -704,7 +695,7 @@ test('andaime sugerido nasce sem quantidade, traz a referência e oferece a mont
   page,
 }, info) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('Cliente Andaime');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Andaime');
   await usarCidade(page);
   await adicionarComodo(page);
   await adicionarServico(page);

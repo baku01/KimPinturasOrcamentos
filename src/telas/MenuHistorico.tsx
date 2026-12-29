@@ -26,12 +26,11 @@ export function Historico({ aberto, escolher }: {
   if (!itens.length) return null;
   return (
     <nav className="historico" aria-label="Histórico">
-      <h2>Recentes</h2>
-      <ul>
-        {itens.map(({ id, href, nome, cor }) => (
+      <h2>Orçamentos recentes</h2>
+      <ul className="historico-lista">
+        {itens.map(({ id, href, nome }) => (
           <li key={id}>
             <a href={href} title={nome} aria-current={id === aberto ? 'true' : undefined} onClick={(e) => escolher(e, id)}>
-              <span className="amostra-recente" aria-hidden="true" style={{ backgroundColor: cor }} />
               <span className="titulo-recente">{nome}</span>
             </a>
           </li>

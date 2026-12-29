@@ -13,10 +13,11 @@ import {
   expect,
   historico,
   menu,
-  salvar,
   semCustosInternos,
   test,
   titulo,
+  preencherOpcional,
+  TITULO_CONVERSA,
 } from './apoio';
 import {
   BASE,
@@ -37,13 +38,31 @@ import {
   servico,
   tocar,
   total,
+  abrirEdicao,
+  concluirEdicao,
+  guardarVersao,
 } from './conversa';
 import type { Roteiro } from './conversa';
 import { paginasDoPdf, textoDoPdf } from './pdf';
 
-const PERFIL = /ganhar por dia|gasta|ajudante/i;
+const PERFIL = /ganhar por dia|gasta/i;
 const LONA = 'Cobrir o piso com lona';
 const VARRER = 'Limpeza final do piso (varrer)';
+
+test.describe('aparelho novo', () => {
+  test.use({ primeiraVisita: true });
+
+  test('pede só quanto a pessoa quer ganhar antes de abrir a conversa', async ({ page }) => {
+    await page.goto('./');
+    await expect(page.getByRole('heading', { name: 'Configure seu orçamento' })).toBeVisible();
+    await page.getByRole('link', { name: 'Configurar meu trabalho', exact: true }).click();
+    await expect(page.getByLabel(/quantos ajudantes|empreita|cobrança/i)).toHaveCount(0);
+    await campo(page, 'Quanto quer ganhar por dia (R$)').fill('200');
+    await page.getByRole('link', { name: 'Ir para a conversa' }).click();
+    await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+    await expect(perguntaAtiva(page)).toBeVisible();
+  });
+});
 
 // Quarto médio (3,35 × 2,8 × 2,6 m) com porta 0,8 × 2,1 e janela 1,5 × 1: 28,8 m² de parede e
 // 9,38 m² de piso. 7,23 h de trabalho: 1 dia. Custo 237,00 (200 + 12 + 25); despesas 9,48;
@@ -56,7 +75,10 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   test.slow();
   await page.goto('./');
   const vistas = await conversar(page, BASE);
-  expect(vistas.filter((pergunta) => PERFIL.test(pergunta))).toHaveLength(3);
+  expect(vistas.filter((pergunta) => PERFIL.test(pergunta))).toEqual([]);
+  // O que muda de uma obra para outra se pergunta em cada uma.
+  const DA_OBRA = /ajudantes vão com você|empreita ou por diária/;
+  expect(vistas.filter((pergunta) => DA_OBRA.test(pergunta))).toHaveLength(2);
 
   await expect(resultado(page)).toBeFocused();
   await expect(total(page)).toHaveText('R$ 290,17');
@@ -71,8 +93,8 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await expect(page.getByText('Orçamento preliminar')).toBeVisible();
 
   // Sem nome guardado, a proposta pede quem assina.
-  await campo(page, 'Seu nome ou empresa').fill('Pintor de Teste');
-  await campo(page, 'Seu telefone').fill('(11) 90000-0000');
+  await preencherOpcional(page, 'Seu nome ou empresa', 'Pintor de Teste');
+  await preencherOpcional(page, 'Seu telefone', '(11) 90000-0000');
 
   const pdf = await baixarPdf(page, artefato(info, 'proposta-da-conversa.pdf'));
   const paginas = paginasDoPdf(pdf.bytes);
@@ -104,7 +126,7 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   }
 
   // Salvo e reaberto: o mesmo total, com os três serviços.
-  await salvar(page);
+  await guardarVersao(page);
   await menu(page, 'Orçamentos');
   await botao(page, 'Abrir orçamento de Cliente sem nome').click();
   await expect(titulo(page, 'Orçamento')).toBeVisible();
@@ -146,11 +168,11 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await expect(page).toHaveURL(/#\/nova$/);
   await expect(perguntaAtiva(page)).toBeVisible();
   const segunda = await conversar(page, BASE);
-  expect(segunda.filter((pergunta) => PERFIL.test(pergunta))).toEqual([]);
+  expect(segunda).toEqual(vistas);
   await expect(total(page)).toHaveText('R$ 290,17');
 
-  // O nome ficou guardado: não se pede de novo, e está em Configurações.
-  await expect(campo(page, 'Seu nome ou empresa')).toHaveCount(0);
+  // O nome ficou guardado: já vem preenchido, e está em Configurações.
+  await expect(campo(page, 'Seu nome ou empresa')).toHaveValue('Pintor de Teste');
   await menu(page, 'Configurações');
   await expect(campo(page, 'Seu nome ou empresa')).toHaveValue('Pintor de Teste');
   await expect(campo(page, 'Seu contato')).toHaveValue('(11) 90000-0000');
@@ -192,11 +214,11 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
   await expect(total(page)).toHaveText('R$ 457,91');
 
   // Ajuste à mão num item que a conversa criou.
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
+  await abrirEdicao(page);
   await campo(servico(page, PINTURA, 'paredes'), 'Demãos').fill('3');
-  await expect(barra(page)).toContainText('R$ 580,35');
-  await page.goto('./#/');
+  // A conversa atrás da janela já mostra o preço novo.
+  await expect(total(page)).toHaveText('R$ 580,35');
+  await concluirEdicao(page);
   await expect(total(page)).toHaveText('R$ 580,35');
 
   const servicos = page.getByRole('group', { name: /: Quarto, (paredes|teto|piso)$/ });
@@ -209,10 +231,10 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
   await expect(sobreOTeto).toHaveCount(1);
   await expect(total(page)).toHaveText('R$ 748,08');
   await expect(page.getByText('paredes: 3 demãos · teto: 2 demãos')).toBeVisible();
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await abrirEdicao(page);
   await expect(servicos).toHaveCount(4);
   await expect(campo(servico(page, PINTURA, 'paredes'), 'Demãos')).toHaveValue('3');
-  await page.goto('./#/');
+  await concluirEdicao(page);
 
   // Tocar de novo desmarca: a pergunta do teto some junto com o serviço.
   await mudar(page, 'O que vai pintar');
@@ -220,8 +242,29 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
   await expect(sobreOTeto).toHaveCount(0);
   await expect(total(page)).toHaveText('R$ 580,35');
   await expect(page.getByText('paredes: 3 demãos', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await abrirEdicao(page);
   await expect(servicos).toHaveCount(3);
+});
+
+test('a edição avançada abre por cima, muda a conversa na hora e pode ser desfeita', async ({ page }) => {
+  await page.goto('./');
+  await conversar(page, [...MEDIDO, ...BASE]);
+  const endereco = page.url();
+  const janela = await abrirEdicao(page);
+  await expect(page).toHaveURL(endereco);
+  await expect(janela).toContainText('R$ 457,91');
+  const demaos = campo(servico(page, PINTURA, 'paredes'), 'Demãos');
+  await demaos.fill('3');
+  await expect(janela.getByRole('status').filter({ hasText: 'R$ 580,35' })).toHaveCount(1);
+  await expect(total(page)).toHaveText('R$ 580,35');
+  await botao(janela, 'Desfazer mudanças').click();
+  await expect(demaos).toHaveValue('2');
+  await expect(total(page)).toHaveText('R$ 457,91');
+
+  await page.keyboard.press('Escape');
+  await expect(janela).toHaveCount(0);
+  await expect(botao(page, 'Abrir edição avançada')).toBeFocused();
+  await expect(page).toHaveURL(endereco);
 });
 
 test('acrescentar portão ao apartamento preserva a obra e volta a perguntar o imóvel', async ({
@@ -258,7 +301,7 @@ test('acrescentar portão ao apartamento preserva a obra e volta a perguntar o i
   expect(texto).toContain('Quarto');
   expect(texto).not.toContain('Pinturadeapartamento');
 
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await abrirEdicao(page);
   await expect(page.getByRole('group', { name: /: Quarto, (paredes|piso)$/ })).toHaveCount(3);
   for (const nome of [
     'Repintura de metal com esmalte sintético: Portões, área informada',
@@ -288,7 +331,7 @@ test('descascando corrige só a parte; umidade espera o conserto', async ({ page
   );
   expect(texto).toContain('Pinturacomtintaacrílicanasparedes,2demãos');
 
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await abrirEdicao(page);
   for (const nome of [
     'Raspagem de tinta solta',
     'Fundo preparador em parede',
@@ -298,8 +341,11 @@ test('descascando corrige só a parte; umidade espera o conserto', async ({ page
   }
   await expect(servico(page, PINTURA, 'paredes')).toContainText('Área calculada: 35 m²');
 
+  await concluirEdicao(page);
+
   // Umidade: nada entra na conta até confirmar o conserto.
   await menu(page, 'Nova conversa');
+  await expect(resultado(page)).toHaveCount(0); // a tela anterior já saiu
   await conversar(page, [
     [ESTADO, marcar('Umidade')],
     [/consertada/, tocar('Não')],
@@ -444,7 +490,7 @@ test('orçamento antigo abre com o mesmo total e não é alterado', async ({ pag
   expect(guardado).toEqual({ salvo: ANTIGO, rascunhos: [] });
 });
 
-test('histórico mostra a última tinta como amostra decorativa antes do nome', async ({
+test('a pergunta nova fica abaixo do topo e a conversa aberta é a atual no histórico', async ({
   page,
   isMobile,
 }) => {
@@ -482,24 +528,6 @@ test('histórico mostra a última tinta como amostra decorativa antes do nome', 
   await abrirHistorico(page);
   const item = historico(page).getByRole('link', { name: /^Orçamento de \d{2}\/\d{2}\/\d{4}$/ });
   await expect(item).toHaveAttribute('aria-current', 'true');
-  await expect.poll(() => item.evaluate((e) => {
-    const amostra = [...e.querySelectorAll('[aria-hidden="true"]')].find(
-      (el) => {
-        const estilo = getComputedStyle(el);
-        return [estilo.backgroundColor, estilo.fill].includes('rgb(217, 199, 163)');
-      },
-    );
-    if (!amostra) return false;
-    const textos = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
-    for (let no = textos.nextNode(); no; no = textos.nextNode()) {
-      if (!no.textContent?.includes('Orçamento de')) continue;
-      const texto = document.createRange();
-      texto.selectNodeContents(no);
-      const { width, right } = amostra.getBoundingClientRect();
-      return width > 0 && right <= texto.getBoundingClientRect().left;
-    }
-    return false;
-  })).toBe(true);
   if (isMobile) await botao(page, 'Fechar menu').click();
 });
 

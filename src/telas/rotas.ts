@@ -27,18 +27,44 @@ export const enderecoDaConversa = (id: string): string => `/conversa/${encodeURI
 
 /** Ao recusar, a entrada visitada passa a apontar para a tela que ficou aberta. */
 export function observarRota(
-  podeSair: () => boolean,
+  podeSair: () => boolean | Promise<boolean>,
   abrir: (endereco: string) => void,
   recusar: () => void,
 ): () => void {
+  let perguntando = false;
+  let destinoPendente = '';
   const ler = (evento: HashChangeEvent) => {
-    if (!podeSair()) {
-      // O endereço antes da navegação já inclui qualquer id adotado na tela aberta.
+    const destino = window.location.hash;
+    if (perguntando) {
+      destinoPendente = destino;
       window.history.replaceState(null, '', evento.oldURL);
-      recusar();
       return;
     }
-    abrir(window.location.hash);
+    const decisao = podeSair();
+    if (typeof decisao === 'boolean') {
+      if (!decisao) {
+        // O endereço antes da navegação já inclui qualquer id adotado na tela aberta.
+        window.history.replaceState(null, '', evento.oldURL);
+        recusar();
+        return;
+      }
+      abrir(destino);
+      return;
+    }
+    perguntando = true;
+    destinoPendente = destino;
+    window.history.replaceState(null, '', evento.oldURL);
+    void decisao.then((aceitou) => {
+      perguntando = false;
+      const alvo = destinoPendente;
+      destinoPendente = '';
+      if (!aceitou) {
+        recusar();
+        return;
+      }
+      window.history.replaceState(null, '', alvo);
+      abrir(alvo);
+    });
   };
   window.addEventListener('hashchange', ler);
   return () => window.removeEventListener('hashchange', ler);

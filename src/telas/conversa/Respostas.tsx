@@ -1,3 +1,4 @@
+import { diariasDoPerfil } from '../../ajudantes';
 // Um componente por tipo de pergunta. O valor entregue a `aoResponder` segue o cabeçalho de
 // src/guia/perguntas.ts.
 import { useId, useState } from 'react';
@@ -67,6 +68,8 @@ function marcadasDe(p: Pergunta, g: RespostasGuia): string[] {
       return g.protegerPiso === null ? [] : [g.protegerPiso ? 'sim' : 'nao'];
     case 'execucao':
       return um(g.execucao);
+    case 'modalidade':
+      return um(g.modalidade);
     case 'materiais':
       return um(g.materiais);
     case 'conserto-umidade':
@@ -175,24 +178,25 @@ function Comodos({ p, g, aoResponder }: PropsDaPergunta) {
 
 function Ajudante({ perfil, aoPerfil }: PropsDaPergunta) {
   const [quantos, setQuantos] = useState(perfil.ajudantes);
-  const [diaria, setDiaria] = useState(perfil.diariaAjudante);
+  const [valores, setValores] = useState(() => diariasDoPerfil(perfil, 10));
   return (
     <Formulario
-      pode
+      pode={valores.slice(0, quantos).every(positivo)}
       rotulo={quantos === 0 ? 'Trabalho sozinho' : 'Continuar'}
-      aoEnviar={() => aoPerfil({ ajudantes: quantos, diariaAjudante: diaria })}
+      aoEnviar={() => aoPerfil({ ajudantes: quantos, diariaAjudante: valores[0] ?? null, diariasAjudantes: valores.slice(0, quantos) })}
     >
       <Contador rotulo="Ajudante" icone="pintor" valor={quantos} aoMudar={setQuantos} maximo={10} />
-      {quantos > 0 ? (
+      {valores.slice(0, quantos).map((valor, i) => (
         <CampoNumero
-          rotulo="Diária de cada ajudante (R$)"
-          valor={emReais(diaria)}
+          key={i}
+          rotulo={quantos === 1 ? 'Diária de cada ajudante (R$)' : `Diária do ajudante ${i + 1} (R$)`}
+          valor={emReais(valor)}
           casas={2}
           reais
-          aoMudar={(v) => setDiaria(emCentavos(v))}
-          descricao="Sem a diária, o preço fica parcial."
+          aoMudar={(v) => setValores(antes => antes.map((x, j) => i === j ? emCentavos(v) : x))}
+          descricao={i === 0 ? 'Informe a diária de cada ajudante.' : undefined}
         />
-      ) : null}
+      ))}
     </Formulario>
   );
 }
@@ -231,6 +235,7 @@ function Gastos({ perfil, aoPerfil }: PropsDaPergunta) {
         />
         <CampoNumero
           rotulo="Comida por dia (R$)"
+          descricao="Opcional. Some apenas as refeições que você paga."
           valor={comida / 100}
           casas={2}
           reais
@@ -255,6 +260,18 @@ function TamanhoDoComodo(props: PropsDaPergunta) {
   const [jeito, setJeito] = useState(atual?.modo ?? g.jeitoDeMedir ?? 'olho');
   return (
     <>
+      <div className="segmentado" role="group" aria-label="Outro jeito de medir">
+        {JEITOS.map(([valor, rotulo]) => (
+          <button
+            key={valor}
+            type="button"
+            aria-pressed={jeito === valor}
+            onClick={() => setJeito(valor)}
+          >
+            {rotulo}
+          </button>
+        ))}
+      </div>
       {jeito === 'olho' ? (
         <NoOlho {...props} />
       ) : jeito === 'direto' ? (
@@ -262,13 +279,6 @@ function TamanhoDoComodo(props: PropsDaPergunta) {
       ) : (
         <Medidas {...props} />
       )}
-      <div className="atalhos" role="group" aria-label="Outro jeito de medir">
-        {JEITOS.filter(([valor]) => valor !== jeito).map(([valor, rotulo]) => (
-          <button key={valor} type="button" onClick={() => setJeito(valor)}>
-            {rotulo}
-          </button>
-        ))}
-      </div>
     </>
   );
 }
@@ -648,13 +658,13 @@ function Opcoes<T extends string>({
 }) {
   const nome = useId();
   return (
-    <fieldset>
+    <fieldset className="cartao-grupo">
       <legend>{legenda}</legend>
-      <div className="opcoes">
+      <div className="segmentado">
         {opcoes.map(([opcao, rotulo]) => (
           <label key={opcao}>
             <input type="radio" name={nome} checked={valor === opcao} onChange={() => aoMudar(opcao)} />
-            {rotulo}
+            <span>{rotulo}</span>
           </label>
         ))}
       </div>

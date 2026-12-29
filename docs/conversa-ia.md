@@ -26,8 +26,9 @@ e a IA escolhe as palavras. Assim ela nunca esquece uma pergunta nem repete a qu
 1. **Começo.** A tela já abre com a primeira pergunta, escrita pelo app, sem gastar a chave.
 2. **Fila** (`src/guia/entrevista.ts`, pura): as perguntas do guia sem resposta, sem as opcionais e
    sem as puladas. Primeiro a obra (imóvel, o que pintar, cômodos, tamanhos, estado, cor), depois
-   móveis e acesso, depois a diária e os gastos (só se o perfil não tem), por fim quem compra o
-   material e a cidade. O conserto da umidade fica fora da fila: só se confirma pelo botão.
+   móveis e acesso, depois quantos ajudantes vão (num formulário do app, sem gastar a chave) e a
+   diária deles, por fim empreita ou diária, quem compra o material e a cidade. Ajudantes e
+   cobrança são de cada obra e não vêm do perfil. O conserto da umidade fica fora da fila: só se confirma pelo botão.
    Uma pergunta só sai quando foi mesmo respondida: citar cômodos não responde "O que vai pintar?",
    só o pé-direito não responde o tamanho, e ajudante sem diária continua em aberto. Transporte e
    alimentação são perguntados um de cada vez, para um número só ter um destino.
@@ -85,7 +86,7 @@ interface PedidoConversa {
   obra: ObraParaIA;       // respostas do guia, sem perfil, cliente, valores, cidade da base nem ids internos
   faltam: { n: number; pergunta: string }[]; // a fila da entrevista, na ordem
   ultima: { id: string; texto: string } | null; // a pergunta que a pessoa responde; o id não sai do app
-  opcoes: { referencias: { id: string; nome: string }[]; cores: string[] };
+  opcoes: { referencias: { id: string; nome: string }[]; cores: string[] }; // vai no texto fixo
 }
 interface RespostaConversa {
   texto: string;                        // até 400 caracteres, linguagem de pintor
@@ -106,7 +107,7 @@ function aplicarMudancas(o: Orcamento, m: Mudanca[], perfil): { orcamento: Orcam
 `Mudanca` é uma união pequena e validada por zod, item a item (item inválido cai sozinho e é
 contado em `ignoradas`): imóvel; elementos; cômodo (incluir, mudar, tirar; por nome, nunca por id);
 estado das paredes, do teto ou de um cômodo; cor; área externa; peça; móveis; piso; execução;
-andaime; quem compra; cidade e UF; equipe (diária, ajudantes, gastos do dia); valor final; demãos
+andaime; quem compra; cidade e UF; equipe (diária, ajudantes, gastos do dia); modalidade (empreita ou diária); valor final; demãos
 de uma superfície. `aplicarMudancas` é pura, usa `responder` e `montar`, e uma mensagem vira **um**
 passo que "Desfazer" reverte inteiro. `feitas` são frases do app ("Sala: 5 × 4 m"), que aparecem no
 cartão "Anotei". A pessoa vê sempre o que o app gravou, não o que a IA disse que fez.
@@ -127,15 +128,27 @@ cartão "Anotei". A pessoa vê sempre o que o app gravou, não o que a IA disse 
 
 ## 4. Pedido ao provedor
 
-- Uma chamada por mensagem, com saída estruturada, sem busca na web, esforço alto, teto de 32 mil
-  tokens (é teto, não gasto). Modelo fixo por provedor (`decisoes.md`, item 9); o esforço alto vale
-  também na cotação, cujo teto é de 64 mil tokens. Tratamento de erro: o de hoje. Sem repetição
-  automática, com uma exceção: se o provedor recusar o formato (HTTP 400), o app tenta uma vez sem a
-  saída estruturada, com o formato descrito em texto, no mesmo esforço alto. Modelos até a versão 5.5
-  da Anthropic têm teto de 16 campos que aceitam nulo, e o nosso formato passa disso. A resposta é
-  conferida do mesmo jeito.
+- Uma chamada por mensagem, com saída estruturada, sem busca na web e teto de 32 mil tokens.
+  A OpenAI usa GPT-5.4 mini com esforço baixo nessa etapa e GPT-6.2 Sol com esforço médio
+  na cotação. A Anthropic usa Sonnet 5.6 com esforço alto. A cotação tem teto de 64 mil
+  tokens. Se o provedor recusar o formato (HTTP 400), o app tenta uma vez sem o esquema,
+  com o formato descrito em texto e o mesmo esforço. A resposta passa pelas mesmas verificações.
+- O texto fixo leva também as `opcoes`, iguais em toda mensagem. Assim entram no cache do provedor:
+  `cache_control` na Anthropic; na OpenAI, a primeira mensagem (`developer`) da entrada.
+- Todo pedido passa por `src/ia/vigia.ts`: acaba ao ser parado, com 5 min sem dados, 15 s sem
+  internet ou 20 min no total. Acabar é fechar a conexão, e relógios e ouvintes são soltos.
+- A mensagem enviada fica guardada na aba até ser aplicada. Sair da tela ou recarregar com o
+  pedido no meio a devolve ao campo.
 - Falhou ou foi parada: o texto volta para o campo, o orçamento não muda, e os botões do guia
   continuam funcionando. Sem internet, o campo avisa e o guia segue.
+
+### Cotação em andamento
+
+A cotação é uma tarefa da página, não da tela (`src/telas/conversa/pesquisas.ts`): continua ao
+trocar de tela ou de aba. Há uma por orçamento, e excluir ou descartar o orçamento a encerra. O
+resultado fica no `sessionStorage`, sem a chave, até ser usado ou descartado. Recarregar no meio
+avisa que ela se perdeu e não repete o pedido, que seria cobrado de novo. Mudou o formato de
+`Cotacao`? Aumente `FORMATO`, para o que outra versão guardou ser descartado.
 
 ### Cotação dos materiais em lojas da região
 

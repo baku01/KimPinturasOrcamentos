@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pedirSugestao, type PedidoIA } from './index';
-import { sse } from './sseDeTeste';
+import { sse, sseDeEventos } from './sseDeTeste';
 
 // Todos os dados são fictícios; `fetch` é simulado.
 const CHAVE = 'chave-ficticia-anthropic';
@@ -77,6 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -104,6 +105,8 @@ describe('Anthropic', () => {
 
     const corpo = corpoEnviado(0);
     expect(corpo).not.toHaveProperty('fallbacks');
+    // A marca faz a API guardar também os resultados de cada busca do pedido.
+    expect(corpo.system).toMatchObject([{ type: 'text', cache_control: { type: 'ephemeral' } }]);
     expect(corpo).toMatchObject({
       model: 'claude-sonnet-5-6',
       max_tokens: 64000,
@@ -206,6 +209,47 @@ describe('Anthropic', () => {
     expect(fetchFalso).not.toHaveBeenCalled();
   });
 
+  /** Começa a responder e para. Abortar o sinal derruba a leitura, como no navegador. */
+  function pararNoMeio() {
+    fetchFalso.mockImplementation(async (_url, opcoes) =>
+      new Response(new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('event: ping\ndata: {"type":"ping"}\n\n'));
+          opcoes?.signal?.addEventListener('abort', () =>
+            c.error(new DOMException('abortado', 'AbortError')),
+          );
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } }),
+    );
+  }
+  const sinalEnviado = () => fetchFalso.mock.calls[0]?.[1]?.signal;
+
+  it('parar no meio da resposta fecha a conexão com o provedor', async () => {
+    pararNoMeio();
+    const controle = new AbortController();
+    const espera = expect(pedir(controle.signal)).rejects.toMatchObject({ codigo: 'cancelado' });
+    await vi.waitFor(() => expect(fetchFalso).toHaveBeenCalledTimes(1));
+    expect(sinalEnviado()?.aborted).toBe(false);
+    controle.abort();
+    await espera;
+    expect(sinalEnviado()?.aborted).toBe(true);
+  });
+
+  it('desiste se o provedor parar de mandar dados por 5 minutos', async () => {
+    await import('@anthropic-ai/sdk'); // carregado antes de os relógios serem falsos
+    vi.useFakeTimers();
+    pararNoMeio();
+    const espera = expect(pedir()).rejects.toMatchObject({
+      codigo: 'indisponivel',
+      message: 'A IA demorou demais para responder.',
+    });
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+    expect(sinalEnviado()?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await espera;
+    expect(sinalEnviado()?.aborted).toBe(true);
+  });
+
   it('chave com caractere inválido é recusada sem pedido', async () => {
     await expect(
       pedirSugestao({
@@ -217,5 +261,48 @@ describe('Anthropic', () => {
       }),
     ).rejects.toMatchObject({ codigo: 'chave' });
     expect(fetchFalso).not.toHaveBeenCalled();
+  });
+
+  it('captura os blocos de pensamento transmitidos em stream', async () => {
+    const pensamentos: string[] = [];
+    const etapas: string[] = [];
+    fetchFalso.mockResolvedValueOnce(
+      sseDeEventos([
+        {
+          type: 'message_start',
+          message: {
+            id: 'msg_teste',
+            type: 'message',
+            role: 'assistant',
+            model: 'modelo-teste',
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 100, output_tokens: 1 },
+          },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Analisando medidas da sala.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: resposta } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } },
+        { type: 'message_stop' },
+      ]),
+    );
+    const r = await pedirSugestao({
+      provedor: 'anthropic',
+      chave: CHAVE,
+      modelo: 'claude-sonnet-5-6',
+      pedido,
+      sinal: new AbortController().signal,
+      aoPensar: (t) => pensamentos.push(t),
+      aoEtapa: (e) => etapas.push(e),
+    });
+    expect(pensamentos.at(-1)).toBe('Analisando medidas da sala.');
+    expect(etapas).toContain('Analisando detalhes da obra…');
+    expect(etapas).toContain('Organizando a resposta…');
+    expect(r.pensamento).toBe('Analisando medidas da sala.');
   });
 });

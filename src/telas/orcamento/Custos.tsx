@@ -188,10 +188,10 @@ export function Custos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
 
       <h3>Despesas, lucro e imposto</h3>
       <p className="aviso">
-        Confira estes percentuais antes de enviar. Os de despesas e lucro vêm de referência de
-        obra pública, e o imposto depende do seu regime (pergunte ao contador).
+        Revise os percentuais antes de enviar. Despesas e lucro usam referências de obras públicas.
+        Confirme com o contador o imposto do seu regime.
       </p>
-      <div className="grade-curta">
+      <div className="grade-curta grade-alinhada">
         {(
           [
             ['despesas', 'Despesas (% sobre o custo)', 'despesasPct'],

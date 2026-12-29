@@ -5,6 +5,7 @@ import type { Extra, Orcamento, Resultado } from '../../tipos';
 import { sugerirDias } from '../../deslocamento';
 import { CampoNumero } from '../campos';
 import { anunciar, dinheiro, focar, hojeIso, navegar, numero } from '../comum';
+import { confirmar } from '../Dialogo';
 import {
   acharDeslocamento,
   alertaDeKm,
@@ -75,19 +76,39 @@ export function Deslocamento({
   const editar = (parte: Parameters<typeof editarDeslocamento>[1]) =>
     mudar((a) => editarDeslocamento(a, parte, hoje));
 
-  const usarConfiguracoes = () => {
+  const usarConfiguracoes = async () => {
     if (!calculado) return;
     const preenchido = x && (x.preco.centavos !== null || dados.kmIdaVolta > 0 || x.quantidade > 0);
     const pergunta = perguntaDeRecalculo(atual, calculado.extra);
-    if (preenchido && mudancas.length > 0 && !window.confirm(pergunta)) return;
-    mudar((a) => calcularViagem(a, r, config, hoje)?.orcamento ?? a);
+    if (
+      preenchido &&
+      mudancas.length > 0 &&
+      !(await confirmar({
+        titulo: 'Recalcular o deslocamento?',
+        texto: pergunta,
+        acao: 'Recalcular',
+      }))
+    ) {
+      return;
+    }
+    mudar((a) => calcularViagem(a, r, lerConfig(), hoje)?.orcamento ?? a);
     anunciar('Deslocamento calculado. É uma estimativa: confira os valores.');
     focar('km-deslocamento');
   };
 
-  const remover = () => {
+  const remover = async () => {
     const digitou = custoDigitado(x) || (!dados.kmEstimado && dados.kmIdaVolta > 0);
-    if (digitou && !window.confirm('Remover o deslocamento? Os valores que você digitou serão perdidos.')) return;
+    if (
+      digitou &&
+      !(await confirmar({
+        titulo: 'Remover o deslocamento?',
+        texto: 'Os valores que você digitou serão perdidos.',
+        acao: 'Remover',
+        perigo: true,
+      }))
+    ) {
+      return;
+    }
     mudar((a) => ({ ...a, extras: a.extras.filter((e) => e.id !== x?.id) }));
     anunciar('Deslocamento removido.');
     focar('titulo-deslocamento');
@@ -109,7 +130,7 @@ export function Deslocamento({
         {faltaNoEstimar ? <p className="nota">{faltaNoEstimar}</p> : null}
         <div className="acoes">
           {oferecer ? (
-            <button type="button" className="principal" onClick={usarConfiguracoes}>
+            <button type="button" className="principal" onClick={() => void usarConfiguracoes()}>
               {jaCalculado ? 'Recalcular' : 'Usar minhas configurações'}
             </button>
           ) : null}
@@ -192,7 +213,7 @@ export function Deslocamento({
           </>
         ) : null}
         {x ? (
-          <button type="button" className="discreto" onClick={remover}>Remover deslocamento</button>
+          <button type="button" className="discreto" onClick={() => void remover()}>Remover deslocamento</button>
         ) : null}
       </fieldset>
     </>

@@ -71,6 +71,10 @@ interface PerfilProfissional {
 }
 ```
 
+A conversa só abre com diária (ou renda) e jornada. `ajudantes` e o jeito de cobrar são de cada obra:
+`RespostasGuia.modalidade` (`null` = ainda não respondida; ausente = guia de antes desta pergunta, que
+não é reaberto se já estava completo). `diariaAjudante` guarda só o valor de costume.
+
 Diária do perfil: `diaria ?? rendaMensal ÷ diasMes` (a digitada vence); nenhuma das duas, `null`.
 
 O perfil não vai na cópia de segurança nem para a IA. Mudar o perfil não altera orçamento salvo.
@@ -268,9 +272,10 @@ interface Alerta { id: string; nivel: 'indispensavel' | 'sugestao'; texto: strin
 function verificar(o: Orcamento, r: Resultado): Alerta[];          // menos os descartados; indispensável não se descarta
 ```
 
-**Ordem das perguntas.** Quando falta o perfil, o guia pergunta a diária, se
-há ajudante e o gasto com transporte e alimentação. A primeira pergunta da
-obra é **O que vai pintar?** (`elementos`), com todas as superfícies. Em
+**Ordem das perguntas.** A diária, a jornada e os gastos vêm de Configurações.
+Quantos ajudantes vão (`perfil-ajudante`) e se a cobrança é por empreita ou por
+diária (`modalidade`) se perguntam em toda obra, depois do acesso e antes de quem
+compra o material. A primeira pergunta da obra é **O que vai pintar?** (`elementos`), com todas as superfícies. Em
 seguida, **Qual o tipo de imóvel?** (`imovel`) só aparece se houver paredes
 de dentro, tetos, paredes de fora ou fachada.
 

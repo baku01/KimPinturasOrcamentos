@@ -1,6 +1,8 @@
 // Formatação, navegação e pequenos utilitários das telas.
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { Fornecedor, Origem, Provedor, Resultado, Superficie } from '../tipos';
+import { confirmar } from './Dialogo';
+import { manterTelaAcesa } from './telaAcesa';
 
 export const NOME_PROVEDOR: Record<Provedor, string> = {
   anthropic: 'Anthropic',
@@ -242,6 +244,12 @@ export function focar(idElemento: string): void {
 // --- O que se perderia ao sair da tela -----------------------------------------------------
 
 let pedidoIa = false;
+let pesquisaAtiva = false;
+
+export function marcarPesquisaAtiva(ativa: boolean) {
+  pesquisaAtiva = ativa;
+  vigiarFechamento();
+}
 let semRascunho = false;
 type PendenciaDeAtualizacao = 'texto' | 'chave' | 'cotacao';
 const pendenciasDeAtualizacao = new Set<PendenciaDeAtualizacao>();
@@ -249,7 +257,7 @@ const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
 
 /** Há algo só na memória (pedido à IA ou rascunho sem gravar) que fechar ou recarregar perde. */
 export function haOQuePerder(): boolean {
-  return pedidoIa || semRascunho;
+  return pedidoIa || semRascunho || pesquisaAtiva;
 }
 
 /** Texto, chave e cotação só seguram a atualização automática. */
@@ -263,6 +271,7 @@ export function haPendenciaDeAtualizacao(): boolean {
 }
 
 function vigiarFechamento(): void {
+  manterTelaAcesa(pedidoIa || pesquisaAtiva);
   if (haOQuePerder()) window.addEventListener('beforeunload', segurarSaida);
   else window.removeEventListener('beforeunload', segurarSaida);
 }
@@ -277,23 +286,35 @@ export function marcarSemRascunho(ativo: boolean): void {
   vigiarFechamento();
 }
 
-export function podeInterromperIa(): boolean {
+/** Só pergunta: a tela pode ter outra confirmação depois, e o pedido segue se ela for recusada. */
+export function podeInterromperIa(): boolean | Promise<boolean> {
   if (!pedidoIa) return true;
-  const sair = window.confirm(
-    'Há um pedido à IA em andamento. Se sair agora, a resposta é perdida e o provedor pode cobrar mesmo assim. Sair?',
-  );
-  if (sair) marcarPedidoIa(false);
-  return sair;
+  return confirmar({
+    titulo: 'Interromper o pedido à IA?',
+    texto: 'Se sair agora, a resposta é perdida e o provedor pode cobrar mesmo assim.',
+    acao: 'Sair mesmo assim',
+    perigo: true,
+  });
 }
 
 /** Antes de trocar de tela. */
-export function podeSair(): boolean {
-  const pergunta =
-    'O rascunho não está sendo guardado neste aparelho: se sair agora, as alterações se perdem. Gere o PDF antes. Sair mesmo assim?';
-  if (semRascunho && !window.confirm(pergunta)) return false;
-  if (!podeInterromperIa()) return false;
-  marcarSemRascunho(false);
-  return true;
+export function podeSair(): boolean | Promise<boolean> {
+  if (!semRascunho && !pedidoIa) return true;
+  return (async () => {
+    if (semRascunho) {
+      const sair = await confirmar({
+        titulo: 'Sair sem guardar o rascunho?',
+        texto: 'O rascunho não está sendo guardado neste aparelho: as alterações se perdem. Gere o PDF antes.',
+        acao: 'Sair mesmo assim',
+        perigo: true,
+      });
+      if (!sair) return false;
+    }
+    if (!(await podeInterromperIa())) return false;
+    marcarPedidoIa(false);
+    marcarSemRascunho(false);
+    return true;
+  })();
 }
 
 function assinarRede(avisar: () => void): () => void {
@@ -344,7 +365,9 @@ export function revelarCampo(): void {
   // Caixa de marcar, opção e arquivo ficam fora: o mousedown já dá o foco, e rolar no meio
   // do clique faz o mouseup cair em outro elemento, perdendo a marcação (visto no WebKit).
   const seletor = 'textarea, select, input:not([type="checkbox"], [type="radio"], [type="file"])';
-  if (campo instanceof HTMLElement && campo.matches(seletor)) {
+  // O campo da conversa mora na própria barra, sempre à vista: rolar por ele tiraria a tela da
+  // resposta que acabou de chegar.
+  if (campo instanceof HTMLElement && campo.matches(seletor) && !campo.closest('.rodape')) {
     campo.scrollIntoView({ block: 'nearest' });
   }
 }

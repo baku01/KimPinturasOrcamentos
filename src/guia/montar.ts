@@ -396,21 +396,12 @@ function comFita(o: Orcamento): Orcamento {
   return { ...o, servicos, insumos: [...o.insumos, novo] };
 }
 
+/** Começa sem ajudante: quantos vão se pergunta em cada obra. */
 export function equipeDoPerfil(p: PerfilProfissional): Equipe {
   const { ferramentas, equipamentos, outras } = p.despesasMes;
   return {
     voce: diariaDoPerfil(p),
-    outros:
-      p.ajudantes > 0
-        ? [
-            {
-              id: 'ajudante',
-              funcao: 'ajudante',
-              quantidade: p.ajudantes,
-              diaria: p.diariaAjudante,
-            },
-          ]
-        : [],
+    outros: [],
     transporteDia: p.transporteDia,
     alimentacaoDia: p.alimentacaoDia,
     despesasDia:
@@ -419,6 +410,15 @@ export function equipeDoPerfil(p: PerfilProfissional): Equipe {
     rendimentoExtraPct: p.rendimentoExtraPct,
     diasInformados: null,
   };
+}
+
+/** Sem a pergunta no guia (orçamento antigo), fica o que estava. */
+function comModalidade(e: Equipe | undefined, modalidade: RespostasGuia['modalidade']): Equipe | undefined {
+  if (!e || modalidade === undefined || (e.modalidade ?? null) === modalidade) return e;
+  const nova = { ...e };
+  if (modalidade === null) delete nova.modalidade;
+  else nova.modalidade = modalidade;
+  return nova;
 }
 
 const chaves = (o: Orcamento): string[] =>
@@ -625,7 +625,7 @@ export function montar(o: Orcamento, respostas: RespostasGuia, perfil: PerfilPro
     servicos: [...atual.servicos, ...plano.semMedida],
     insumos,
     extras,
-    equipe: dita ?? (comecando ? equipeDoPerfil(perfil) : o.equipe),
+    equipe: comModalidade(dita ?? (comecando ? equipeDoPerfil(perfil) : o.equipe), r.modalidade),
     percentuais: comecando
       ? {
           ...o.percentuais,

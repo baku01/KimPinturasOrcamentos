@@ -239,20 +239,22 @@ export const MODELO: Record<Provedor, { id: string; nome: string }>; // fixo por
 
 ```ts
 new Anthropic({ apiKey, authToken: null, baseURL: ORIGENS.anthropic,
-  dangerouslyAllowBrowser: true, maxRetries: 0, logLevel: 'off' })
+  dangerouslyAllowBrowser: true, maxRetries: 0, logLevel: 'off',
+  fetch: buscarVigiado(vigia) })                          // conta os dados recebidos
 client.messages.stream({
   model, max_tokens: 64000,
   output_config: { effort: 'high', format: { type: 'json_schema', schema } },
   tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 6,
     allowed_callers: ['direct'],
     user_location: { type: 'approximate', city, region, country: 'BR' } }],
-  system, messages,
-}, { signal })
+  system: [{ type: 'text', text, cache_control: { type: 'ephemeral' } }], messages,
+}, { signal: vigia.sinal })
 ```
 
 O exemplo é o da sugestão (até 6 buscas); a cotação é igual, com até 12 (`max_uses`). A conversa
-usa `max_tokens: 32000`, não leva `tools` e, com esquema, marca o texto fixo com `cache_control`.
-No modo simples não vai `format`.
+usa `max_tokens: 32000` e não leva `tools`. Com `cache_control` no texto fixo, a API também guarda
+os resultados de cada busca do mesmo pedido, que de outro modo seriam cobrados inteiros a cada
+volta. No modo simples não vão `format` nem `cache_control`.
 Passar o esquema cru (não `zodOutputFormat`/`parse()`). Depois de `finalMessage()`:
 `pause_turn` → reenviar (no máximo 2 vezes, só com busca); `refusal` → `recusa`; outro motivo
 que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_turn` → último bloco
@@ -261,19 +263,27 @@ que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_tur
 `fallbacks`, para não cobrar outro modelo.
 
 **OpenAI** (`openai.ts`): `POST https://api.openai.com/v1/responses` com
-`Authorization: Bearer`, limite de 20 min:
+`Authorization: Bearer`:
 
 ```json
 { "model": "gpt-6.2-sol", "stream": true, "store": false, "max_output_tokens": 64000,
-  "max_tool_calls": 6, "reasoning": { "effort": "high" },
+  "max_tool_calls": 6, "reasoning": { "effort": "medium" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
   "text": { "format": { "type": "json_schema", "name": "orcamento", "strict": true, "schema": {} } },
-  "instructions": "…", "input": "…" }
+  "input": [{ "role": "developer", "content": "…" }, { "role": "user", "content": "…" }] }
 ```
+
+O texto fixo abre a entrada porque `instructions` não entra no cache da OpenAI.
 
 O exemplo é o da sugestão (`max_tool_calls: 6`). A cotação usa `max_tool_calls: 12`. A conversa
 usa `max_output_tokens: 32000`, sem `tools`, `max_tool_calls` nem `include`.
+
+**Fim do pedido** (`vigia.ts`), igual nos dois: parar, 5 min sem dados, 15 s sem internet ou 20 min
+no total abortam o `fetch`, e a conexão fechada interrompe a geração. Na OpenAI isso está
+documentado; na Anthropic não há documento oficial. Prazo que vence com o celular suspenso ganha
+30 s, para ler o que já chegou. Enquanto há pedido, `telaAcesa.ts` pede ao navegador para não apagar
+a tela.
 
 Todo pedido (conversa, cotação e sugestão, com e sem esquema) vai com `stream: true` e a resposta é
 `text/event-stream`, lida com `fetch`. Vale o objeto `response` do evento final
@@ -292,7 +302,7 @@ Erros:
 - Cancelar aborta a leitura na hora: `cancelado`.
 - Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
 
-Modelo fixo: `gpt-6.2-sol`, esforço alto. Nenhum modelo Codex.
+A pesquisa e a sugestão usam `gpt-6.2-sol` com esforço médio. A conversa usa `gpt-5.4-mini` com esforço baixo.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 
@@ -326,7 +336,7 @@ As rotas usam fragmentos. `rotas.ts` trata o `hashchange` e `App.tsx` monta a te
 | `#/nova` | Nova conversa | Abre uma conversa vazia e mantém o endereço até a primeira resposta ou mensagem. |
 | `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo e mantém o endereço da conversa aberta. Um id inexistente ou ilegível abre a conversa vazia e preserva os orçamentos do histórico. |
 | `#/orcamentos` | Orçamentos | Lista salvos e rascunhos, permite abrir, descartar ou excluir |
-| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada |
+| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada em tela cheia. A partir da conversa, as mesmas seções (`orcamento/Edicao.tsx`) abrem numa janela, sem trocar de rota, sobre o mesmo estado |
 | `#/config` | Configurações | Perfil, provedor, modelo fixo, chave e cópias de segurança |
 | `#/privacidade` | Privacidade e fontes | Avisos de envio de dados, preços de referência, créditos e licenças |
 
@@ -341,7 +351,7 @@ por `atualizadoEm` decrescente, com ordem estável nos empates. Mostra até 20 e
 oferece **Ver todos** quando houver mais. O nome vem do cliente, do início da
 primeira mensagem da pessoa (uma linha, espaços normalizados, até 40 caracteres
 com reticências se cortada) ou de **Orçamento de DD/MM/AAAA** com cidade e UF
-quando informadas. Uma amostra decorativa exibe a última cor, quando houver. O item
+quando informadas. O item
 atual usa `aria-current="true"`. Tocá-lo só fecha a gaveta. Guias e conversas
 abrem em `#/conversa/:id`. Os demais itens abrem na edição avançada. Trocas de
 tela seguem a proteção de saída existente, inclusive ao usar Voltar ou

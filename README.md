@@ -7,7 +7,7 @@
 **Responda sobre a obra, veja quanto cobrar e mande a proposta do próprio celular.**
 
 Um aplicativo no navegador para quem pinta: serviços, materiais, prazo, preço e PDF para o cliente.
-Não tem cadastro nem servidor próprio, e os orçamentos ficam salvos no seu aparelho.
+Não tem cadastro nem servidor próprio: **tudo o que você salva fica só no seu aparelho.**
 
 [Como usar](#como-usar) · [Fazer um orçamento](#fazer-um-orçamento) · [Preço](#preço-equipe-e-prazo) · [Proposta](#proposta-e-lista-de-compras) · [Edição avançada](#edição-avançada) · [IA](#inteligência-artificial-opcional) · [Oficial ou estimativa](#o-que-é-oficial-e-o-que-é-estimativa) · [Privacidade](#privacidade) · [Problemas comuns](#problemas-comuns) · [Desenvolvimento](#desenvolvimento)
 
@@ -38,18 +38,18 @@ Sem internet você orça, salva e gera PDF; a cidade se informa digitando. Lojas
 
 Toque em **Nova conversa** no menu ou no cabeçalho da conversa. No celular,
 esse botão fica no cabeçalho de todas as telas. Para retomar um orçamento, abra
-**Recentes** no menu. Ali aparecem até 20 orçamentos, incluindo rascunhos que já
+**Orçamentos recentes** no menu. Ali aparecem até 20 orçamentos, incluindo rascunhos que já
 têm conteúdo. **Ver todos** abre **Orçamentos**.
 
 Com a chave de IA guardada, um orçamento novo é uma conversa em que [a IA conduz](#inteligência-artificial-opcional). Sem chave, você faz todo o orçamento por botões.
 
 Por botões, o app pergunta uma coisa por vez. Toque em **Mudar** ao lado de uma resposta para corrigi-la. O app refaz a conta.
 
-1. **Só na primeira vez:** quanto quer ganhar por dia, se tem ajudante e quanto gasta por dia com transporte e alimentação.
+1. **Só na primeira vez:** em **Configurações**, quanto quer ganhar por dia (ou por mês) e quantas horas trabalha. Os gastos com condução e comida são opcionais.
 2. **A obra:** escolha o que vai pintar. O app pergunta o tipo de imóvel quando há paredes de dentro, tetos, paredes de fora ou fachada. Mede cômodos só quando são necessários.
 3. **O estado:** como estão paredes e teto, como a cor muda e, se quiser, a cor nova.
-4. **O serviço:** móveis, piso, dificuldade, andaime (quando há área externa ou pé-direito acima de 3 m), quem compra o material e, se preciso, a cidade, para o preço da região.
-5. **Resultado:** confira os avisos em **Antes da proposta**, escolha o valor, gere o PDF e toque em **Salvar orçamento**.
+4. **O serviço:** móveis, piso, dificuldade, andaime (quando há área externa ou pé-direito acima de 3 m), quantos ajudantes vão nesta obra e a diária deles, se vai cobrar por empreita ou por diária, quem compra o material e, se preciso, a cidade, para o preço da região.
+5. **Resultado:** confira os avisos em **Antes da proposta**, escolha o valor, e gere o PDF. A conversa é guardada sozinha neste aparelho.
 
 <p align="center">
   <img src="docs/imagens/paredes.png" alt="Conversa perguntando como estão as paredes, com opções ilustradas e o total parcial" width="210">
@@ -60,8 +60,8 @@ Por botões, o app pergunta uma coisa por vez. Toque em **Mudar** ao lado de uma
 ### Portões e outras peças
 
 Para pintar só um portão, escolha **Portões** e informe a quantidade, medidas,
-material, tipo, estado e acabamento. Depois diga como é o acesso e quem compra
-o material. O app pede a cidade se precisar de um preço da região.
+material, tipo, estado e acabamento. Depois diga como é o acesso, quem vai com você,
+como vai cobrar e quem compra o material. O app pede a cidade se precisar de um preço da região.
 
 Para pintar uma estrutura de telhado, um pergolado ou uma quadra, escolha
 **Outra coisa**. Dê um nome curto e escolha alvenaria, ferro ou madeira. O nome
@@ -136,7 +136,7 @@ A **lista de compras** separa **O cliente compra**, **Eu compro** e **Confira se
 
 ## Edição avançada
 
-Toque em **Abrir na edição avançada**, no resultado, ou em **Orçamentos → Novo orçamento**. Nela você mexe em ambientes, serviços e conjuntos prontos, demãos, horas, preços (inclusive o da lata), lojas próximas, extras, andaime, deslocamento, percentuais e condições.
+Toque em **Abrir edição avançada**, no resultado. Ela abre numa janela por cima da conversa: o que você muda já aparece no total e na conversa, **Desfazer mudanças** volta ao que era antes de abrir e **Concluir** fecha. Em **Orçamentos → Novo orçamento** ela abre em tela cheia. Nela você mexe em ambientes, serviços e conjuntos prontos, demãos, horas, preços (inclusive o da lata), lojas próximas, extras, andaime, deslocamento, percentuais e condições.
 
 - Um orçamento **começado ali**, sem a conversa, cobra a mão de obra por hora ou por m², como antes.
 - O deslocamento é uma **estimativa**: distância em linha reta × 1,3 × 2. Confira em **Abrir a rota no mapa**. Num orçamento com diária, ele substitui o transporte por dia.
@@ -146,24 +146,43 @@ Toque em **Abrir na edição avançada**, no resultado, ou em **Orçamentos → 
 Em **Configurações → IA (opcional)**, escolha o provedor, cole sua chave de API e toque em **Guardar chave**.
 
 1. A conversa abre perguntando **O que vai pintar?**. Toque numa resposta pronta ou em **Não sei**, ou descreva a obra. Você pode escrever de uma vez “Quero orçar um portão de ferro de 3 por 2 com ferrugem”. **O app decide o que falta perguntar e faz a conta.**
-2. Confira o que entrou no orçamento em **Anotei** e o que foi assumido em **Supus**. Para corrigir, escreva de novo ou toque em **Desfazer**. **Fechar com o que já tem** pula o resto; o que não tem valor comum, como a sua diária, fica pendente. Você pode **Responder por botões** e **Voltar à conversa** no mesmo orçamento.
+2. Confira o que entrou no orçamento em **Anotei** e o que foi assumido em **Supus**. Para corrigir, escreva de novo ou toque em **Desfazer**. **Fechar com o que já tem** pula o resto; o que não tem valor comum, como a sua diária, fica pendente. No alto, **Conversa** e **Por botões** trocam o jeito de responder no mesmo orçamento.
 3. No fim das perguntas, o app procura lojas da região e a IA pesquisa os preços na internet sozinha, uma vez por orçamento. Se não começar (por exemplo, sem internet, com medida faltando ou quando você termina pelos botões) ou para pesquisar de novo, toque em **Cotar materiais**. Confira a embalagem, o preço e a loja na página do produto. O total só muda quando você toca em **Usar estes preços**, a única confirmação. Mudar a cidade ou o estado retira os preços cotados.
-4. Em **Ver detalhes**, confira os avisos e ajuste o valor. Peça o PDF na conversa ou toque em **Gerar PDF**. Para guardar o orçamento, toque em **Salvar orçamento** nos detalhes.
+4. Em **Ver detalhes**, confira os avisos e ajuste o valor. Peça o PDF na conversa ou toque em **Gerar PDF**. A conversa é guardada automaticamente neste aparelho. Para incluir a versão atual na cópia de segurança, abra **Versão para exportar** nos detalhes.
 
 Na edição avançada, informe a região e um ambiente. Preencha **Descrição do serviço para a IA** e toque em **Pedir sugestão à IA**. Confira serviços, extras e preços na **Prévia da sugestão** antes de tocar em **Aplicar sugestão**.
 
-O modelo é fixo em cada provedor:
+Antes de abrir a conversa, informe a diária ou a renda mensal e confira a jornada em **Configurações**. Quantos ajudantes vão e se a cobrança é por empreita ou por diária a conversa pergunta em cada obra, porque depende do serviço. Cada ajudante pode ter sua própria diária; a de costume pode ficar guardada em **Configurações**. Em alimentação, some apenas as refeições que paga. Em branco vale zero.
+
+O app escolhe o modelo pela etapa, sem chamada extra de IA. A cotação pode continuar enquanto você navega em outras telas do app ou troca de aba. Mantenha a aba aberta. A pesquisa compara a estimativa de prazo e consumo com o cálculo local, sem substituir quantidades automaticamente. O botão de notificação depende do suporte e da permissão do navegador.
 
 | Provedor | Modelo | Esforço |
 | --- | --- | --- |
 | Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
-| OpenAI | GPT-6.2 Sol (`gpt-6.2-sol`) | alto |
+| OpenAI (conversa) | GPT-5.4 mini (`gpt-5.4-mini`) | baixo |
+| OpenAI (cotação e sugestão) | GPT-6.2 Sol (`gpt-6.2-sol`) | médio |
 
 - Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
 - **Risco:** os provedores desaconselham usar chave no navegador, e outros sites publicados em `https://baku01.github.io` conseguem ler a chave e os orçamentos. Crie uma chave só para este app, com limite de gasto e validade. Na Anthropic, ela precisa estar ligada a um único workspace.
 
 **A conversa e a cotação só foram testadas com respostas simuladas, nunca com uma chave real.** Confira os preços lidos na internet antes de usá-los, inclusive os marcados **sem fonte verificada**.
+
+### Enquanto a IA trabalha
+
+| Se você | O que acontece |
+| --- | --- |
+| Toca em **Parar** ou **Cancelar pedido** | O app fecha a conexão com o provedor e nada muda no orçamento. Na conversa, sua mensagem volta ao campo. |
+| Sai da conversa ou recarrega a página no meio de uma resposta | O pedido é encerrado e a mensagem volta ao campo, para enviar de novo. |
+| Muda de tela ou de aba durante a cotação | Ela continua. No fim, o título da aba avisa e, com permissão, chega uma notificação. |
+| Recarrega a página durante a cotação | O pedido se perde e o app avisa. Ele não repete sozinho: toque em **Cotar materiais**. |
+| Recarrega a página com a cotação pronta | Ela continua ali até você usar ou descartar os preços, ou fechar a aba. |
+| Fica sem internet | Depois de 15 segundos sem voltar, o app encerra o pedido. |
+| Exclui o orçamento | A cotação em andamento para na hora. |
+
+Nenhum pedido fica aberto para sempre: ele acaba com 5 minutos sem receber nada do provedor ou 20 minutos no total. O app nunca repete sozinho um pedido que falhou, com uma exceção: se o provedor recusar o formato da resposta, tenta mais uma vez em formato simples. Onde o navegador permite, a tela do celular não apaga enquanto a IA trabalha.
+
+O que o provedor já tinha gerado até a parada pode ser cobrado.
 
 ## O que é oficial e o que é estimativa
 
@@ -183,6 +202,14 @@ Detalhes e fontes: [contrato do orçamento guiado](docs/orcamento-guiado.md) e [
 
 ## Privacidade
 
+**Os dados são salvos só no navegador do seu aparelho.** Não há conta, nuvem nem cópia em servidor.
+
+| O que | Até quando fica no aparelho |
+| --- | --- |
+| Orçamentos, rascunhos, conversas, perfil, local de saída e veículo | Até você excluir ou limpar os dados do navegador |
+| Chave de IA | Até fechar a aba; com **Lembrar neste aparelho**, até você apagar |
+| Mensagem ainda não enviada ou sem resposta, e cotação que você ainda não usou | Até fechar a aba |
+
 No app, abra **Privacidade e fontes** no menu para ver onde os dados são
 enviados, as fontes dos preços e as licenças. Nas buscas por localização,
 CEP ou cidade, o app informa o destino perto do controle. O crédito do
@@ -201,7 +228,7 @@ O app não tem servidor próprio, análise de uso nem telemetria. Os arquivos de
 | **Abrir a rota no mapa** | Os pontos de saída e da obra | OpenStreetMap, ao abrir o link |
 | Conversa com IA | Até 12 mensagens, incluindo a nova, respostas sobre a obra (inclusive nomes dos cômodos e medidas), perguntas em aberto, tamanhos de referência e cores disponíveis | Anthropic ou OpenAI, sem pesquisa na internet |
 | Cotação no mapa | Cidade e estado se faltar a posição, depois posição arredondada e raio da busca | Nominatim para localizar a cidade e Overpass para achar lojas |
-| Cotação de preços | Cidade, estado, materiais que não ficam por conta do cliente, consumos, unidades, cores, tamanhos comuns e nomes e sites de até 15 lojas | Anthropic ou OpenAI, com pesquisa na internet |
+| Cotação de preços | Cidade, estado, áreas, demãos, prazo, jornada, tamanho da equipe, materiais que não ficam por conta do cliente, consumos, unidades, cores, tamanhos comuns e nomes e sites de até 15 lojas | Anthropic ou OpenAI, com pesquisa na internet |
 | Sugestão na edição avançada | Cidade, estado, descrição, áreas sem os nomes dos ambientes, serviços, catálogo, materiais, funções, descrições de alguns extras e nomes e sites de até 15 lojas | Anthropic ou OpenAI, com pesquisa na internet |
 | **Enviar pelo WhatsApp** | O PDF que você compartilhar, ou o telefone do cliente e a mensagem no link | WhatsApp ou o app que você escolher |
 | Lista de compras | A lista, sem preços | WhatsApp ou o app que você escolher |
@@ -220,6 +247,7 @@ A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir 
 | A localização foi negada ou não respondeu | Use o CEP, ou digite cidade e estado e toque em **Usar cidade**. |
 | **Total parcial** ou **Gerar PDF** desativado | Complete a medida da superfície indicada. Se faltar preço, veja **Antes da proposta**. Informe o preço ou toque em **O cliente compra** ou **Já tenho**. Na edição avançada, use **Resolver** no **Resumo**. |
 | Nenhuma loja encontrada | Aumente o **Raio da busca**. O resultado depende do que está no OpenStreetMap. |
+| **A IA demorou demais para responder** | O provedor parou de mandar dados e o app encerrou o pedido. Sua mensagem voltou ao campo: envie de novo. |
 | **Rascunho não guardado** | O aparelho está sem espaço ou bloqueou o armazenamento. Salve ou gere o PDF antes de sair. |
 | Não foi possível carregar o gerador de PDF | Recarregue o aplicativo e tente de novo. |
 | O WhatsApp abre sem número | Deixe em **Contato do cliente** um só telefone, com DDD. |

@@ -12,6 +12,7 @@ import {
   barra,
   botao,
   campo,
+  cartaoDoProvedor,
   expect,
   fluxoOpenAI,
   guardarChave,
@@ -39,6 +40,7 @@ import {
   preencher,
   resultado,
   tocar,
+  abrirEdicao,
 } from './conversa';
 import type { Roteiro } from './conversa';
 import { paginasDoPdf, textoDoPdf } from './pdf';
@@ -155,8 +157,8 @@ for (const width of LARGURAS) {
       await (await espera).saveAs(arquivo(info, 'lista-de-compras.pdf'));
     }
 
-    await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-    await expect(secao(page, 'Cliente e região')).toBeVisible();
+    await abrirEdicao(page);
+    await expect(secao(page, 'Região da obra')).toBeVisible();
     await fotografar(page, info, '05-edicao-avancada', { inteira: true });
 
     await page.goto('./#/config');
@@ -294,8 +296,8 @@ for (const width of LARGURAS) {
     test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
     await page.setViewportSize({ width, height: 844 });
     await page.goto('./#/config');
-    await campo(page, 'Provedor de IA').selectOption('openai');
-    await expect(campo(page, 'Modelo')).toBeDisabled();
+    await cartaoDoProvedor(page, 'openai').click();
+    await expect(campo(page, 'Modelo de pesquisa')).toBeDisabled();
     await fotografar(page, info, '09-configuracoes-ia', { inteira: true });
   });
 }
@@ -334,7 +336,7 @@ for (const width of LARGURAS) {
     const escrever = campo(page, 'Conte a obra do seu jeito');
     const topo = page.locator('header.topo');
     await expect(escrever).toBeVisible();
-    await expect(topo).toContainText('Kim Pinturas');
+    await expect(topo.getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
     await fotografar(page, info, '10-abertura-com-ia');
 
     await escrever.fill(texto);
@@ -457,6 +459,10 @@ test.describe('primeira pergunta no celular em pé', () => {
 
     await abrir(360, 640);
     await fotografar(page, info, 'primeira-pergunta-360');
+    // Neste tamanho a lista cabe inteira; numa tela mais baixa ela passa por trás do Continuar.
+    for (const nome of ELEMENTOS_DA_OBRA) await inteiroELivre(botao(turno, nome));
+    await inteiroELivre(continuar);
+    await abrir(360, 480);
     await expect.poll(() => acoes.evaluate((faixa) => {
       const { top, bottom } = faixa.getBoundingClientRect();
       return Array.from(faixa.parentElement?.querySelectorAll('.escolha') ?? []).some((opcao) => {
@@ -467,7 +473,7 @@ test.describe('primeira pergunta no celular em pé', () => {
           document.elementFromPoint(caixa.x + caixa.width / 2, (inicio + fim) / 2),
         );
       });
-    }), { message: 'parte da lista passa atrás da faixa de Continuar em 360 × 640' }).toBe(true);
+    }), { message: 'parte da lista passa atrás da faixa de Continuar em 360 × 480' }).toBe(true);
     await ultima.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     await naoEncoberto(page, ultima);

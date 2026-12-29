@@ -1,3 +1,4 @@
+import { comDiarias, diariasDaEquipe, diariasDoPerfil } from '../ajudantes';
 // Perfil do profissional e equipe: o que as telas mudam. A conta é de equipe.ts.
 import { diariaDoPerfil } from '../equipe';
 import type { Centavos, Equipe, PerfilProfissional, Resultado } from '../tipos';
@@ -29,13 +30,11 @@ export function comAjudantes(e: Equipe, quantidade: number, diaria: Centavos | n
   const resto = e.outros.filter((p) => p.funcao !== 'ajudante');
   // Sem ajudante a linha fica com 0 (não entra na conta) e guarda a diária para quando voltar.
   if (quantidade <= 0 && !atual) return { ...e, outros: resto };
-  const ajudante = {
-    id: atual?.id ?? 'ajudante',
-    funcao: 'ajudante' as const,
-    quantidade: Math.max(0, quantidade),
-    diaria: atual?.diaria ?? diaria,
-  };
-  return { ...e, outros: [...resto, ajudante] };
+  if (quantidade <= 0 && atual) return { ...e, outros: [...resto, { ...atual, quantidade: 0 }] };
+  const antes = diariasDaEquipe(e);
+  return comDiarias(e, Array.from({ length: quantidade }, (_, i) =>
+    i < antes.length ? antes[i] ?? null : atual?.diaria ?? diaria,
+  ));
 }
 
 /** Num orçamento com equipe, "Mudar" parte do que vale nele, e não do perfil guardado. */
@@ -43,7 +42,7 @@ export function perfilDoOrcamento(
   p: PerfilProfissional,
   e: Equipe | undefined,
 ): PerfilProfissional {
-  if (!e) return p;
+  if (!e) return { ...p, ajudantes: 0, diariasAjudantes: [] };
   const ajudante = e.outros.find((x) => x.funcao === 'ajudante');
   return {
     ...p,
@@ -51,6 +50,7 @@ export function perfilDoOrcamento(
     transporteDia: e.transporteDia,
     alimentacaoDia: e.alimentacaoDia,
     ajudantes: quantosAjudantes(e),
+    diariasAjudantes: diariasDaEquipe(e),
     diariaAjudante: ajudante?.diaria ?? p.diariaAjudante,
   };
 }
@@ -64,9 +64,7 @@ export function equipeComResposta(e: Equipe, pergunta: string, p: PerfilProfissi
       return { ...e, transporteDia: p.transporteDia, alimentacaoDia: p.alimentacaoDia };
     case 'perfil-ajudante': {
       if (p.ajudantes <= 0) return comAjudantes(e, 0, null);
-      // A diária que acabou de ser respondida vale mais que a guardada.
-      const outros = e.outros.filter((x) => x.funcao !== 'ajudante');
-      return comAjudantes({ ...e, outros }, p.ajudantes, p.diariaAjudante);
+      return comDiarias(e, diariasDoPerfil(p));
     }
     default:
       return e;
@@ -80,4 +78,12 @@ export function precoDaEquipe(e: Equipe, v: Resultado): string {
   if (e.voce === null || semDiaria.length > 0) return 'falta a diária';
   if (v.pendencias.some((p) => p.itemId.startsWith('equipe:'))) return 'confira a equipe';
   return `${dinheiro(v.recomendado)}${v.total === null ? ' (parcial)' : ''}`;
+}
+
+/** O que não muda de uma obra para outra. Equipe e jeito de cobrar são perguntas da conversa. */
+export function faltasDoPerfil(p: PerfilProfissional | null): string[] {
+  const faltas: string[] = [];
+  if (!p || !(Number(diariaDoPerfil(p)) > 0)) faltas.push('diária ou renda mensal');
+  if (!p || !(p.jornadaH > 0 && p.jornadaH <= 24)) faltas.push('horas de trabalho por dia');
+  return faltas;
 }

@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { Cobranca } from '../Cobranca';
+import { useId, useRef, useState } from 'react';
 import { avisosDaProposta } from '../../guia/consistencia';
 import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar, podeDetalhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
@@ -77,6 +78,7 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
   return (
     <section id="sec-resumo" className="bloco" tabIndex={-1} aria-labelledby="titulo-resumo">
       <h2 id="titulo-resumo">Resumo</h2>
+      <Cobranca o={o} r={r} />
 
       <dl className="totais">
         {linhas.map(([nome, valor]) => (
@@ -150,6 +152,7 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
 export function usePdf() {
   const [detalhado, setDetalhado] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const ocupado = useRef(false); // dois toques no mesmo quadro ainda leem `gerando` falso
   const [resultado, setResultado] = useState<{
     de: string;
     curto: boolean;
@@ -158,7 +161,8 @@ export function usePdf() {
   } | null>(null);
 
   const gerar = async (o: Orcamento, curto: boolean) => {
-    if (gerando) return;
+    if (ocupado.current) return;
+    ocupado.current = true;
     const de = conteudoDoPdf(o, detalhado);
     setGerando(true);
     setResultado(null);
@@ -169,6 +173,7 @@ export function usePdf() {
       const texto = mensagemDeErro(erro, 'Não foi possível gerar o PDF.');
       setResultado({ de, curto, arquivo: null, texto });
     } finally {
+      ocupado.current = false;
       setGerando(false);
     }
   };
@@ -219,16 +224,24 @@ export function Pdf({ o, r, pdf, curto, avisosVisiveis = [] }: {
           ) : null}
         </>
       )}
-      {avisos.map((texto) => (
-        <p className="aviso" key={texto}>{texto}</p>
+      {avisos.map((texto, i) => (
+        <p className="aviso" key={`${i}:${texto}`}>{texto}</p>
       ))}
       <button
         type="button"
-        className={arquivo || curto?.destaque === false ? 'largo' : 'principal largo'}
+        className={arquivo || curto?.destaque === false ? 'largo com-icone' : 'principal largo com-icone'}
         disabled={bloqueado || gerando}
+        aria-busy={gerando || undefined}
         onClick={() => void gerar(o, Boolean(curto))}
       >
-        {gerando ? 'Gerando…' : 'Gerar PDF'}
+        {gerando ? (
+          <>
+            <span className="spinner" aria-hidden="true" />
+            Gerando…
+          </>
+        ) : (
+          'Gerar PDF'
+        )}
       </button>
       {arquivo && total !== null ? (
         <Envio

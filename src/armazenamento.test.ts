@@ -980,6 +980,7 @@ describe('G7: leitura do orçamento guiado de antes do novo roteiro', () => {
     }],
     execucao: 'normal',
     materiais: 'cliente',
+    modalidade: undefined, // ainda não existia
     andaime: 'nao',
     respondidas: ['imovel', 'elementos', 'area:outros', 'estado:outros', 'cor:outros', 'execucao', 'andaime', 'materiais'],
   };

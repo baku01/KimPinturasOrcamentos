@@ -86,12 +86,13 @@ export async function pedirJson(
   url: string,
   init: RequestInit,
   sinal?: AbortSignal,
+  limiteMs = TEMPO_LIMITE_MS,
 ): Promise<unknown> {
   sinal?.throwIfAborted();
   const controle = new AbortController();
   const cancelar = () => controle.abort();
   sinal?.addEventListener('abort', cancelar, { once: true });
-  const relogio = setTimeout(cancelar, TEMPO_LIMITE_MS);
+  const relogio = setTimeout(cancelar, limiteMs);
   try {
     let resposta: Response;
     try {

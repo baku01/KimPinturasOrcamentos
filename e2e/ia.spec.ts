@@ -18,7 +18,10 @@ import {
   barra,
   botao,
   campo,
+  cartaoDoProvedor,
   comoFoiPedido,
+  confirmacao,
+  dialogo,
   expect,
   exportar,
   fluxoOpenAI,
@@ -33,6 +36,7 @@ import {
   semCustosInternos,
   test,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import type { Pedido, Provedor, Rede, Resposta } from './apoio';
 import { comPerfil } from './conversa';
@@ -45,7 +49,7 @@ const NOME: Record<Provedor, string> = {
 /** A única opção que o seletor "Modelo" mostra, travado. */
 const OPCAO_DO_MODELO: Record<Provedor, string> = {
   anthropic: 'Sonnet 5.6, esforço alto',
-  openai: 'GPT-6.2 Sol, esforço alto',
+  openai: 'GPT-6.2 Sol, esforço médio',
 };
 
 const PAGINA_DA_LATA = 'https://tintas.exemplo.invalid/lata';
@@ -140,7 +144,7 @@ function simularProvedores(rede: Rede): void {
 
   rede.simular(ORIGEM.openai, (p) => {
     if (!autorizado(p, CHAVE.openai)) return json({ error: { type: 'invalid_request' } }, 401);
-    const corpo = JSON.parse(p.corpo) as { input: string };
+    const corpo = JSON.parse(p.corpo) as { input: { content: string }[] };
     return fluxoOpenAI({
       status: 'completed',
       output: [
@@ -148,7 +152,7 @@ function simularProvedores(rede: Rede): void {
         {
           type: 'message',
           content: [
-            { type: 'output_text', text: sugestao(ambienteDoPedido(corpo.input)), annotations: [] },
+            { type: 'output_text', text: sugestao(ambienteDoPedido(corpo.input.at(-1)?.content ?? '{}')), annotations: [] },
           ],
         },
       ],
@@ -159,9 +163,9 @@ function simularProvedores(rede: Rede): void {
 
 async function prepararPedido(page: Page, descricao: string): Promise<void> {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('João Conceição (teste)');
-  await campo(page, 'Contato do cliente').fill('(00) 00000-0000');
-  await campo(page, 'Endereço da obra').fill('Rua Fictícia, 123');
+  await preencherOpcional(page, 'Nome do cliente', 'João Conceição (teste)');
+  await preencherOpcional(page, 'Contato do cliente', '(00) 00000-0000');
+  await preencherOpcional(page, 'Endereço da obra', 'Rua Fictícia, 123');
   await usarCidade(page);
   await adicionarComodo(page);
   await campo(page, 'Descrição do serviço para a IA').fill(descricao);
@@ -230,7 +234,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     expect(comoFoiPedido(enviado)).toEqual({
       fluxo: true,
       modelo: MODELO[provedor],
-      esforco: 'high',
+      esforco: provedor === 'openai' ? 'medium' : 'high',
       teto: TETO.pesquisa,
     });
     expect(enviado.corpo).toContain('web_search');
@@ -328,10 +332,11 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await comPerfil(page);
     await guardarChave(page, provedor);
 
-    await expect(campo(page, 'Provedor de IA').getByRole('option')).toHaveText([
-      'Não usar', NOME.anthropic, NOME.openai,
-    ]);
-    const modelo = campo(page, 'Modelo');
+    const cartoes = page.getByRole('radiogroup', { name: 'Provedor de IA', exact: true });
+    await expect(cartoes.getByRole('radio')).toHaveCount(3);
+    await expect(cartaoDoProvedor(page, null)).not.toBeChecked();
+    await expect(cartaoDoProvedor(page, provedor)).toBeChecked();
+    const modelo = campo(page, provedor === 'openai' ? 'Modelo de pesquisa' : 'Modelo');
     await expect(modelo).toBeDisabled();
     await expect(modelo.getByRole('option')).toHaveText([OPCAO_DO_MODELO[provedor]]);
     await expect(page.locator('body')).not.toContainText(/codex/i);
@@ -359,7 +364,8 @@ for (const provedor of ['anthropic', 'openai'] as const) {
 
     const enviados = rede.pedidos.filter((p) => p.origem === ORIGEM[provedor]);
     expect(enviados.map(comoFoiPedido)).toEqual([
-      { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa },
+      { fluxo: true, modelo: provedor === 'openai' ? 'gpt-5.4-mini' : MODELO[provedor],
+        esforco: provedor === 'openai' ? 'low' : 'high', teto: TETO.conversa },
     ]);
   });
 }
@@ -382,7 +388,7 @@ test('trocar de região com a prévia aberta impede aplicar', async ({ page, red
   await botao(page, 'Pedir sugestão à IA').click();
   await expect(page.getByRole('group', { name: 'Prévia da sugestão' })).toBeVisible();
 
-  const regiao = secao(page, 'Cliente e região');
+  const regiao = secao(page, 'Região da obra');
   await campo(regiao, 'Cidade').fill('Outra Cidade de Teste');
   await campo(regiao, 'Estado (UF)').selectOption('RJ');
   await botao(regiao, 'Usar cidade').click();
@@ -442,4 +448,35 @@ test('a chave dura só a sessão, a não ser que se peça para lembrar', async (
   await botao(outraAba, 'Apagar chave da Anthropic').click();
   await expect(botao(outraAba, 'Apagar chave da Anthropic')).toHaveCount(0);
   expect(await armazenado(outraAba, 'localStorage')).not.toContain(chave);
+});
+
+// Com as animações ligadas: o segundo diálogo abre logo depois de o primeiro sair.
+test('excluir com um pedido em andamento pergunta duas vezes, e recusar mantém o pedido', async ({
+  page,
+  rede,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  rede.simular(ORIGEM.openai, () => new Promise<Resposta>(() => undefined));
+  await guardarChave(page, 'openai');
+  await prepararPedido(page, 'Pintar as paredes.');
+  await salvar(page);
+  await botao(page, 'Pedir sugestão à IA').click();
+  const cancelar = botao(page, 'Cancelar pedido');
+  await expect(cancelar).toBeVisible();
+
+  let primeira = confirmacao(page, true);
+  await botao(page, 'Excluir orçamento').click();
+  expect(await primeira).toContain('Interromper o pedido à IA?');
+  expect(await confirmacao(page, false)).toBe('Excluir este orçamento? Não dá para desfazer.');
+  await expect(dialogo(page)).toHaveCount(0);
+  await expect(cancelar).toBeVisible();
+
+  // O pedido segue, então a pergunta se repete.
+  primeira = confirmacao(page, true);
+  await botao(page, 'Excluir orçamento').click();
+  expect(await primeira).toContain('Interromper o pedido à IA?');
+  await confirmacao(page, true);
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Orçamentos', level: 1 })).toBeFocused();
+  expect(rede.pedidos.filter((p) => p.origem === ORIGEM.openai)).toHaveLength(1);
 });

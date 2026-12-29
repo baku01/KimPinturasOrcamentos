@@ -532,7 +532,7 @@ export function perguntaDeRecalculo(antes: Extra | undefined, depois: Extra): st
     ...(custoDigitado(antes) ? ['O custo por dia que você digitou continua.'] : []),
   ];
   const lista = mudancasDaViagem(antes, depois).map((m) => `- ${m}`);
-  return ['Atualizar o deslocamento?', lista.join('\n'), ...avisos].join('\n\n');
+  return [lista.join('\n'), ...avisos].join('\n\n');
 }
 
 // Km estimados para uma posição que já não é a atual não podem passar por estimativa.

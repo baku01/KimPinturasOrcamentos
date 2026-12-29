@@ -20,15 +20,18 @@ function tela(provedor: 'anthropic' | 'openai'): string {
 
 describe('seletor de modelo', () => {
   it.each([
-    ['openai', 'GPT-6.2 Sol, esforço alto'],
+    ['openai', 'GPT-6.2 Sol, esforço médio'],
     ['anthropic', 'Sonnet 5.6, esforço alto'],
   ] as const)('%s: travado em uma opção, seja qual for o gravado', (provedor, opcao) => {
     const html = tela(provedor);
     const seletor = /<select[^>]*disabled=""[^>]*>(.*?)<\/select>/.exec(html);
     expect(seletor?.[1]).toBe(`<option>${opcao}</option>`);
-    expect(html).toContain('O aplicativo usa sempre este modelo.');
+    expect(html).toContain(provedor === 'openai' ? 'GPT-5.4 mini com esforço baixo' : 'O aplicativo usa sempre este modelo.');
     expect(html).not.toContain('gpt-6.3-astra');
     expect(html).not.toContain('claude-opus-5-6');
     expect(html).not.toContain('Codex');
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toContain('aria-label="Provedor de IA"');
+    expect(html).toContain('Sem IA');
   });
 });

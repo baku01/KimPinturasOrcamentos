@@ -5,9 +5,9 @@ import {
   conversar,
   ESQUEMA_CONVERSA,
   INSTRUCOES_CONVERSA,
-  INSTRUCOES_SIMPLES,
   limparTextoDaPessoa,
   semValoresInventados,
+  textoFixoDaConversa,
   type PedidoConversa,
 } from './conversa';
 import { MODELO } from './modelo';
@@ -71,6 +71,7 @@ const obra: ObraParaIA = {
   horasMoveis: null,
   execucao: null,
   andaime: null,
+  modalidade: null,
   materiais: null,
   tintasDoCliente: false,
 };
@@ -88,6 +89,10 @@ const pedido: PedidoConversa = {
   opcoes: { referencias: [{ id: 'quarto-p', nome: 'Quarto pequeno' }], cores: ['branco'] },
 };
 
+// As opções do app não mudam: vão no texto fixo, que o provedor relê do cache.
+const FIXO = textoFixoDaConversa(pedido.opcoes, false);
+const SIMPLES = textoFixoDaConversa(pedido.opcoes, true);
+
 /** O que vai aos dois provedores a partir de `pedido`. */
 const mensagens = [
   { role: 'user', content: 'quarto 3x4, meu zap é [removido]' },
@@ -97,7 +102,6 @@ const mensagens = [
     content: JSON.stringify({
       obra,
       faltam: pedido.faltam,
-      opcoes: pedido.opcoes,
       mensagem: 'vai ficar branco',
     }),
   },
@@ -216,9 +220,8 @@ describe('pedido enviado', () => {
     expect(limparTextoDaPessoa('Zuleica [removido]', cliente).removidos).toBe(1);
   });
 
-  it('N2: a resposta vira mudança mesmo igual à obra, e “faltam” vale mais que “obra”', () => {
+  it('N2: a resposta vira mudança mesmo igual à obra', () => {
     expect(INSTRUCOES_CONVERSA).toContain('sempre vira mudança, mesmo igual à "obra"');
-    expect(INSTRUCOES_CONVERSA).toContain('"faltam" vale mais que "obra"');
     expect(INSTRUCOES_CONVERSA).toContain(
       '"Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]}',
     );
@@ -248,7 +251,7 @@ describe('pedido enviado', () => {
       model: 'claude-sonnet-5-6',
       max_tokens: 32000,
       system: [
-        { type: 'text', text: INSTRUCOES_CONVERSA, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: FIXO, cache_control: { type: 'ephemeral' } },
       ],
       messages: mensagens,
       output_config: {
@@ -259,6 +262,13 @@ describe('pedido enviado', () => {
     });
   });
 
+  it('as opções do app vão uma vez só, no fim do texto fixo', async () => {
+    expect(FIXO).toBe(`${INSTRUCOES_CONVERSA}\n\nopcoes: ${JSON.stringify(pedido.opcoes)}`);
+    fetchFalso.mockResolvedValueOnce(responde('anthropic', daIA()));
+    await falar('anthropic');
+    expect(corpoEnviado().split('quarto-p')).toHaveLength(2);
+  });
+
   it('OpenAI: o mesmo, sem guardar a conversa no provedor', async () => {
     fetchFalso.mockResolvedValueOnce(responde('openai', daIA()));
     await falar('openai');
@@ -266,12 +276,11 @@ describe('pedido enviado', () => {
     expect(fetchFalso.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/responses');
     expect(corpoEnviado()).not.toContain(CHAVE);
     expect(JSON.parse(corpoEnviado())).toEqual({
-      model: 'gpt-6.2-sol',
+      model: 'gpt-5.4-mini',
       store: false,
       max_output_tokens: 32000,
-      reasoning: { effort: 'high' },
+      reasoning: { effort: 'low' },
       stream: true,
-      prompt_cache_options: { mode: 'explicit' },
       text: {
         format: {
           type: 'json_schema',
@@ -283,13 +292,7 @@ describe('pedido enviado', () => {
       input: [
         {
           role: 'developer',
-          content: [
-            {
-              type: 'input_text',
-              text: INSTRUCOES_CONVERSA,
-              prompt_cache_breakpoint: { mode: 'explicit' },
-            },
-          ],
+          content: FIXO,
         },
         ...mensagens,
       ],
@@ -360,7 +363,7 @@ describe('pedido enviado', () => {
       system: { text: string }[];
       messages: { role: string; content: string }[];
     };
-    expect(corpo.system[0]?.text).toBe(INSTRUCOES_CONVERSA);
+    expect(corpo.system[0]?.text).toBe(FIXO);
     expect(corpo.messages.map((m) => m.role)).toEqual(['user']);
     expect(JSON.parse(corpo.messages[0]!.content)).toMatchObject({ mensagem: ataque });
     expect(r.texto).toBe(PADRAO);
@@ -375,9 +378,8 @@ describe('entrevista', () => {
   ];
 
   it('orienta a IA a seguir a fila, retomar uma dúvida e deixar a pesquisa para o app', () => {
-    expect(INSTRUCOES_CONVERSA).toContain('UMA pergunta');
-    expect(INSTRUCOES_CONVERSA).toContain('começo de "faltam"');
-    expect(INSTRUCOES_CONVERSA).toContain('Se não entendeu, pergunte de outro jeito');
+    expect(INSTRUCOES_CONVERSA).toContain('A interface escolhe o texto e os botões da próxima pergunta');
+    expect(INSTRUCOES_CONVERSA).toContain('Retorne pergunta "", sobre 0 e respostas []');
     expect(INSTRUCOES_CONVERSA).toContain('"Não sei" sozinho vale para a última pergunta');
     expect(INSTRUCOES_CONVERSA).toContain('Nunca anuncie a pesquisa');
     expect(INSTRUCOES_CONVERSA).toContain('Entrevista em três falas');
@@ -388,7 +390,6 @@ describe('entrevista', () => {
     expect(INSTRUCOES_CONVERSA).toContain('Eu levo a tinta e quero tirar 300 por dia');
     expect(INSTRUCOES_CONVERSA).toContain('"quem":"profissional","itens":"tinta"');
     expect(INSTRUCOES_CONVERSA).toContain('"diariaReais":300');
-    expect(INSTRUCOES_CONVERSA).toContain('pergunta: "Vai pintar só as paredes ou o teto também?"');
   });
 
   it.each(PROVEDORES)('%s: “não sei” pode pular os dois cômodos da mesma pergunta', async (provedor) => {
@@ -1008,7 +1009,7 @@ describe('modo simples', () => {
     anthropic: (model) => ({
       model,
       max_tokens: 32000,
-      system: INSTRUCOES_SIMPLES,
+      system: SIMPLES,
       messages: mensagens,
       output_config: { effort: 'high' },
       stream: true,
@@ -1017,16 +1018,16 @@ describe('modo simples', () => {
       model,
       store: false,
       max_output_tokens: 32000,
-      reasoning: { effort: 'high' },
+      reasoning: { effort: 'low' },
       stream: true,
-      input: [{ role: 'developer', content: INSTRUCOES_SIMPLES }, ...mensagens],
+      input: [{ role: 'developer', content: SIMPLES }, ...mensagens],
     }),
   };
 
   it('o formato vai em texto no fim das instruções fixas', () => {
-    expect(INSTRUCOES_SIMPLES.startsWith(INSTRUCOES_CONVERSA)).toBe(true);
-    expect(INSTRUCOES_SIMPLES).toContain(JSON.stringify(ESQUEMA_CONVERSA));
-    expect(INSTRUCOES_SIMPLES.endsWith('Responda só com o JSON.')).toBe(true);
+    expect(SIMPLES.startsWith(FIXO)).toBe(true);
+    expect(SIMPLES).toContain(JSON.stringify(ESQUEMA_CONVERSA));
+    expect(SIMPLES.endsWith('Responda só com o JSON.')).toBe(true);
   });
 
   it.each(PROVEDORES)('%s: recupera a pergunta enviada só em texto no modo simples', async (provedor) => {

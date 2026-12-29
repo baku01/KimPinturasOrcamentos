@@ -1,5 +1,6 @@
 // Instalação e atualização do aplicativo (PWA). O service worker está em public/sw.js.
 import { haPendenciaDeAtualizacao } from './telas/comum';
+import { temDialogoAberto } from './telas/Dialogo';
 
 interface PedidoDeInstalacao extends Event {
   prompt(): Promise<unknown>;
@@ -88,7 +89,7 @@ function focoEmOutroCampo(): boolean {
 }
 
 function haEdicaoEmCurso(): boolean {
-  return haPendenciaDeAtualizacao() || focoEmOutroCampo();
+  return haPendenciaDeAtualizacao() || temDialogoAberto() || focoEmOutroCampo();
 }
 
 /** A troca de tela foi aceita: o que se tocou antes não conta contra a tela nova. */

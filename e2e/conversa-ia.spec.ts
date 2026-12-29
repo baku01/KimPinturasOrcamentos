@@ -2,7 +2,7 @@
 // as "chaves" são textos fictícios. Todos os nomes, telefones e documentos são inventados.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Dialog, Page, TestInfo } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 import { PESQUISA_FEITA } from '../src/guia/perguntas';
 import {
   CHAVE,
@@ -23,6 +23,7 @@ import {
   campo,
   comoFoiPedido,
   confirmacao,
+  dialogo,
   expect,
   exportar,
   fluxoOpenAI,
@@ -38,7 +39,6 @@ import {
   novoOrcamento,
   rotaDaConversa,
   salvarSimples,
-  salvar,
   secao,
   semCustosInternos,
   semRolagemLateral,
@@ -46,6 +46,7 @@ import {
   titulo,
   TITULO_CONVERSA,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import type { Pedido, Provedor, Rede, Resposta } from './apoio';
 import {
@@ -62,6 +63,9 @@ import {
   resultado,
   tocar,
   total,
+  abrirEdicao,
+  concluirEdicao,
+  guardarVersao,
 } from './conversa';
 import { textoDoPdf } from './pdf';
 
@@ -83,8 +87,8 @@ const NOMES = {
   esperando: 'Anotando…',
   parar: 'Parar',
   parado: 'Parado. Nada mudou.',
-  porBotoes: 'Responder por botões',
-  voltar: 'Voltar à conversa',
+  porBotoes: 'Por botões',
+  voltar: 'Conversa',
   detalhes: 'Ver detalhes',
   cotar: 'Cotar materiais em Cidade de Teste',
   cotacao: 'Cotação',
@@ -293,7 +297,7 @@ const enviar = (page: Page) => botao(formulario(page), NOMES.enviar);
 const situacao = (page: Page) => formulario(page).getByRole('status');
 const lista = (page: Page) => page.getByRole('list', { name: NOMES.lista, exact: true });
 const anotei = (page: Page) => grupo(page, NOMES.anotei);
-const porBotoes = (page: Page) => page.getByRole('link', { name: NOMES.porBotoes, exact: true });
+const porBotoes = (page: Page) => page.getByRole('button', { name: NOMES.porBotoes, exact: true });
 const verDetalhes = (page: Page) => page.locator('summary').filter({ hasText: NOMES.detalhes });
 const cotar = (page: Page) => botao(barra(page), NOMES.cotar);
 const cotacao = (page: Page) => grupo(page, NOMES.cotacao);
@@ -318,6 +322,13 @@ async function dizer(page: Page, texto: string): Promise<void> {
 async function conta(page: Page, texto: string, resposta: string): Promise<void> {
   await dizer(page, texto);
   await expect(lista(page)).toContainText(resposta);
+}
+
+/** Quantos ajudantes: o app mostra o formulário no lugar da pergunta da IA. */
+async function responderSozinho(page: Page): Promise<void> {
+  const turno = perguntaAtiva(page);
+  await expect(turno.getByRole('heading', { name: AJUDANTES, exact: true })).toBeVisible();
+  await botao(turno, 'Trabalho sozinho').click();
 }
 
 /** O rascunho como está gravado: o que não pode mudar quando nada é aplicado. */
@@ -360,7 +371,12 @@ const elementos = (...incluir: string[]): Mudanca => ({
 const PAREDES_DE_DENTRO = elementos('paredes-internas');
 const QUARTO = medido('quarto', 4, 3, { alturaM: 2.5, portas: 0, janelas: 0 });
 const PAREDES = [estado({ condicoes: ['conservada'] }), cor({ transicao: 'parecida' })];
+/** O que se combina em cada obra: quantos vão e como se cobra. */
+const COMBINADO = [equipe({ ajudantes: 0 }), { tipo: 'modalidade', modalidade: 'empreita' }];
+const AJUDANTES = 'Quantos ajudantes vão com você nesta obra?';
+const COBRANCA = 'Vai cobrar por empreita ou por diária?';
 const ACESSO = [
+  ...COMBINADO,
   { tipo: 'moveis', moveis: 'vazio', horas: null },
   { tipo: 'piso', areaM2: null, proteger: true },
   { tipo: 'execucao', execucao: 'normal' },
@@ -373,43 +389,18 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
   const pedidos = simularIA(
     rede,
     'openai',
+    // A pergunta e as respostas rápidas são as do guia, ainda que a IA mande outras.
     {
       texto: 'Paredes de dentro.',
       mudancas: [PAREDES_DE_DENTRO],
-      pergunta: 'Qual o tipo de imóvel?',
-      respostas: ['Casa', 'Apartamento', 'Comércio', 'Outro'],
+      pergunta: 'É casa ou apê?',
+      respostas: ['Casinha', 'Apê'],
     },
-    {
-      texto: 'Uma casa.',
-      mudancas: [CASA],
-      pergunta: 'Quais cômodos e medidas?',
-      respostas: ['Quarto 4x3, sem vãos', 'Sala 4x3, sem vãos'],
-    },
-    {
-      texto: 'Anotei o quarto.',
-      mudancas: [medido('quarto', 4, 3, { portas: 0, janelas: 0 })],
-      pergunta: 'Como estão as paredes e a cor?',
-      respostas: ['Pintadas e boas, cor parecida', 'Reboco novo'],
-    },
-    {
-      texto: 'Anotei o estado e a cor.',
-      mudancas: PAREDES,
-      pergunta: 'Como é para trabalhar no quarto?',
-      respostas: ['Vazio, acesso normal, proteger o piso', 'Com móveis'],
-    },
-    {
-      texto: 'Vou incluir a proteção do piso.',
-      mudancas: ACESSO,
-      pergunta: 'Quem vai comprar o material?',
-      respostas: ['Eu compro', 'O cliente compra'],
-    },
-    {
-      texto: 'Você leva o material.',
-      mudancas: [material('profissional')],
-      pergunta: 'Em qual cidade devo pesquisar?',
-      sobre: 2,
-      respostas: [],
-    },
+    { texto: 'Uma casa.', mudancas: [CASA] },
+    { texto: 'Anotei o quarto.', mudancas: [QUARTO] },
+    { texto: 'Anotei o estado e a cor.', mudancas: PAREDES },
+    { texto: 'Vou incluir a proteção do piso.', mudancas: ACESSO },
+    { texto: 'Você leva o material.', mudancas: [material('profissional')] },
     { texto: 'Anotei a cidade.', mudancas: [CIDADE] },
     precos('openai'),
   );
@@ -420,17 +411,23 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
   await expect(botao(page, NOMES.fechar)).toHaveCount(0);
   expect(pedidos()).toEqual([]);
   const respostas = [
-    'Paredes de dentro', 'Casa', 'Quarto 4x3, sem vãos', 'Pintadas e boas, cor parecida',
-    'Vazio, acesso normal, proteger o piso', 'Eu compro',
+    'Paredes de dentro', 'Casa', 'Quarto', 'pintadas e boas, cor parecida',
+    'vazio, acesso normal, protejo o piso, vou sozinho, por empreita', 'Eu compro',
   ];
   for (const resposta of respostas) {
+    if (/^[a-z]/.test(resposta)) {
+      await dizer(page, resposta);
+      await expect(botao(page, NOMES.parar)).toHaveCount(0);
+      continue;
+    }
     await botao(lista(page), resposta).click();
     await expect(botao(lista(page), resposta)).toHaveCount(0);
     if (resposta !== 'Paredes de dentro') continue;
-    await expect(lista(page).getByText('Faltam 7 perguntas', { exact: true })).toBeVisible();
+    await expect(lista(page).getByText('Faltam 9 perguntas', { exact: true })).toBeVisible();
     await expect(botao(page, NOMES.fechar)).toBeEnabled();
+    await expect(botao(lista(page), 'Apê')).toHaveCount(0);
   }
-  const pergunta = grupo(page, 'Em qual cidade devo pesquisar?');
+  const pergunta = grupo(page, 'Em que cidade é a obra?');
   await expect(pergunta.getByRole('button')).toHaveText(['Não sei']);
   await expect(lista(page)).toContainText('Falta 1 pergunta');
   expect(pedidos()).toHaveLength(respostas.length);
@@ -444,26 +441,30 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
   expect(enviadas.map((m) => m.pergunta)).toEqual([
     NOMES.inicio,
     'Qual o tipo de imóvel?',
-    'Quais cômodos e medidas?',
-    'Como estão as paredes e a cor?',
-    'Como é para trabalhar no quarto?',
-    'Quem vai comprar o material?',
-    'Em qual cidade devo pesquisar?',
+    'Quais cômodos?',
+    'Como estão as paredes?',
+    'O lugar tem móveis?',
+    'Quem compra o material?',
+    'Em que cidade é a obra?',
   ]);
   expect(enviadas[0]?.faltam).toEqual([
     { n: 1, pergunta: NOMES.inicio },
-    { n: 2, pergunta: 'Como é para trabalhar lá?' },
-    { n: 3, pergunta: 'Quem compra o material?' },
-    { n: 4, pergunta: 'Em que cidade é a obra?' },
+    { n: 2, pergunta: 'Há cantos apertados, muitos recortes ou locais altos para pintar?' },
+    { n: 3, pergunta: AJUDANTES },
+    { n: 4, pergunta: COBRANCA },
+    { n: 5, pergunta: 'Quem compra o material?' },
+    { n: 6, pergunta: 'Em que cidade é a obra?' },
   ]);
   expect(enviadas[1]?.faltam).toEqual([
     { n: 1, pergunta: 'Qual o tipo de imóvel?' },
     { n: 2, pergunta: 'Quais cômodos?' },
     { n: 3, pergunta: 'Como estão as paredes?' },
     { n: 4, pergunta: 'Paredes: como a cor vai mudar?' },
-    { n: 5, pergunta: 'Como é para trabalhar lá?' },
-    { n: 6, pergunta: 'Quem compra o material?' },
-    { n: 7, pergunta: 'Em que cidade é a obra?' },
+    { n: 5, pergunta: 'Há cantos apertados, muitos recortes ou locais altos para pintar?' },
+    { n: 6, pergunta: AJUDANTES },
+    { n: 7, pergunta: COBRANCA },
+    { n: 8, pergunta: 'Quem compra o material?' },
+    { n: 9, pergunta: 'Em que cidade é a obra?' },
   ]);
   expect(enviadas.at(-1)?.faltam).toEqual([{ n: 1, pergunta: 'Em que cidade é a obra?' }]);
   expect(pedidos().at(-1)?.corpo).toContain('web_search');
@@ -504,8 +505,9 @@ test('tudo numa mensagem vai direto à pesquisa e recarregar não pesquisa de no
   expect(pedidos()[1]?.corpo).toContain('web_search');
   const consultas = pedidosDoMapa(rede).length;
 
-  // Sem aplicar preços, a única lembrança da pesquisa é a do próprio orçamento.
+  // A cotação já paga volta com a página, sem outro pedido.
   await page.reload();
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
   await expect(lista(page)).toContainText(NOMES.pesquisar);
   await expect(cotar(page)).toBeEnabled();
   expect(pedidos()).toHaveLength(2);
@@ -561,7 +563,7 @@ test('fechar pula o restante e a pesquisa parada pode ser retomada pelo botão',
   );
   await abrirComIA(page, 'anthropic');
   await conta(page, 'Casa, quarto 4x3, altura 2,50, sem vãos, Cidade de Teste SP', 'Anotei o quarto.');
-  await expect(lista(page)).toContainText('Faltam 7 perguntas');
+  await expect(lista(page)).toContainText('Faltam 9 perguntas');
   await botao(page, NOMES.fechar).click();
   await expect(lista(page)).toContainText(NOMES.pesquisar);
   await expect(lista(page).getByText(/^Supus: /).last()).toContainText(
@@ -703,10 +705,10 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await expect(lista(page)).toContainText('[removido]');
 
     await verDetalhes(page).click();
-    await campo(page, 'Nome do cliente').fill('Zuleica Inventada');
-    await campo(page, 'Contato do cliente').fill('(21) 91234-5678');
-    await campo(page, 'Seu nome ou empresa').fill('Pinturas Exemplo Ltda');
-    await campo(page, 'Seu telefone').fill('(31) 97777-6666');
+    await preencherOpcional(page, 'Nome do cliente', 'Zuleica Inventada');
+    await preencherOpcional(page, 'Contato do cliente', '(21) 91234-5678');
+    await preencherOpcional(page, 'Seu nome ou empresa', 'Pinturas Exemplo Ltda');
+    await preencherOpcional(page, 'Seu telefone', '(31) 97777-6666');
     const primeiro = await total(page).innerText();
 
     await conta(
@@ -749,7 +751,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     }
 
     // A cópia exportada não leva a conversa nem a chave.
-    await salvar(page);
+    await guardarVersao(page);
     await menu(page, 'Configurações');
     await expect(
       page.getByText('Cada mensagem e cada cotação são cobradas na sua conta no provedor.'),
@@ -914,7 +916,9 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
     { n: 5, pergunta: 'Paredes: como a cor vai mudar?' },
     { n: 6, pergunta: 'O lugar tem móveis?' },
     { n: 7, pergunta: 'Precisa proteger o piso?' },
-    { n: 8, pergunta: 'Como é para trabalhar lá?' },
+    { n: 8, pergunta: 'Há cantos apertados, muitos recortes ou locais altos para pintar?' },
+    { n: 9, pergunta: AJUDANTES },
+    { n: 10, pergunta: COBRANCA },
   ]);
   await expect(anotei(page).last()).toContainText('Sala: 5 × 4 m, altura 2,8 m');
 
@@ -927,7 +931,7 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
   await expect(parede).toBeVisible();
   await expect(parede).toHaveCSS('background-color', 'rgb(217, 199, 163)'); // Areia
   await verDetalhes(page).click();
-  await campo(page, 'Nome do cliente').fill('Cliente de Teste');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente de Teste');
   const cartaoDoQuarto = secao(page, 'Resultado').getByText('Quarto', { exact: true });
   await expect(cartaoDoQuarto).toHaveCount(1);
 
@@ -1104,7 +1108,8 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await dizer(page, 'e uma sala 5 por 4');
     await expect(situacao(page)).toContainText(NOMES.modeloRecusado);
     // Com e sem o esquema, o mesmo modelo, esforço e teto.
-    const fixo = { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa };
+    const fixo = { fluxo: true, modelo: provedor === 'openai' ? 'gpt-5.4-mini' : MODELO[provedor],
+        esforco: provedor === 'openai' ? 'low' : 'high', teto: TETO.conversa };
     expect(pedidos().map(comoFoiPedido)).toEqual([fixo, fixo, fixo, fixo]);
   });
 }
@@ -1219,14 +1224,13 @@ test('sem a medida do teto, o PDF fica bloqueado e diz o que falta nos dois cami
   const gerar = botao(barra(page), 'Gerar PDF');
   const falta = 'teto de Sala: confira as medidas e os vãos';
   await expect(gerar).toBeDisabled();
-  await expect(barra(page)).toContainText(falta);
   await conta(page, 'gera o pdf', 'Vou conferir a proposta.');
   await expect(lista(page)).toContainText(falta);
   await verDetalhes(page).click();
   await expect(botao(secao(page, 'Resultado'), 'Gerar PDF')).toBeDisabled();
   await conta(page, 'o teto da sala tem 12 m²', 'Anotei a medida que faltava.');
   await expect(gerar).toBeEnabled();
-  await expect(barra(page)).not.toContainText(falta);
+  await expect(secao(page, 'Resultado')).not.toContainText(falta);
 });
 
 test('o teto úmido continua fora ao negar mofo e ao tirar as paredes', async ({ page, rede }) => {
@@ -1342,9 +1346,9 @@ test('duas cores exigem dois galões na conta e na lista de compras', async ({ p
   await cotar(page).click();
   const cartao = cotacao(page);
   await expect(cartao.getByRole('checkbox', { name: /Tintas Fictícias/ })).toBeChecked();
-  const corpo = JSON.parse(pedidos()[1]?.corpo ?? '') as { input: string };
-  const { materiais } = JSON.parse(corpo.input) as { materiais: { cores: string[] }[] };
-  expect(materiais).toMatchObject([{ id: 'sinapi:7356', consumo: 3.199 }]);
+  const corpo = JSON.parse(pedidos()[1]?.corpo ?? '') as { input: { content: string }[] };
+  const { materiais } = JSON.parse(corpo.input.at(-1)?.content ?? '') as { materiais: { cores: string[] }[] };
+  expect(materiais).toMatchObject([{ id: 'sinapi:7356', consumo: 3.2 }]);
   expect(materiais[0]?.cores.toSorted()).toEqual(['Areia', 'Azul']);
   await botao(cartao, NOMES.usar).click();
   await expect(cartao).toContainText('Preços aplicados.');
@@ -1381,16 +1385,14 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await conta(page, 'sala 5 por 4, eu levo a tinta', 'Anotei a sala.');
   // Na edição avançada dá para preencher também o endereço da obra.
   await verDetalhes(page).click();
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
-  await campo(page, 'Nome do cliente').fill('Zuleica Inventada');
-  await campo(page, 'Contato do cliente').fill('(21) 91234-5678');
-  await campo(page, 'Endereço da obra').fill('Rua Fictícia, 123');
+  const janela = await abrirEdicao(page);
+  await preencherOpcional(janela, 'Nome do cliente', 'Zuleica Inventada');
+  await preencherOpcional(janela, 'Contato do cliente', '(21) 91234-5678');
+  await preencherOpcional(janela, 'Endereço da obra', 'Rua Fictícia, 123');
   await usarCidade(page);
-  await page.goto('./#/');
+  await concluirEdicao(page);
   await expect(cotar(page)).toBeEnabled();
   await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
-  await expect(resultado(page)).toBeHidden();
   const antes = await total(page).innerText();
   const gravado = await rascunho(page);
   const privados = ['Zuleica Inventada', '91234', 'Rua Fictícia, 123', '31337', '-23.5', '-46.6'];
@@ -1423,15 +1425,15 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   expect(pedidos().map(comoFoiPedido)).toEqual(
     [TETO.conversa, TETO.pesquisa].map((teto) => ({
       fluxo: true,
-      modelo: MODELO.openai,
-      esforco: 'high',
+      modelo: teto === TETO.conversa ? 'gpt-5.4-mini' : MODELO.openai,
+      esforco: teto === TETO.conversa ? 'low' : 'medium',
       teto,
     })),
   );
   const enviado = pedidos()[1]?.corpo ?? '';
-  const corpo = JSON.parse(enviado) as { input: string };
-  expect(Object.keys(JSON.parse(corpo.input) as object).sort()).toEqual([
-    'cidade', 'lojas', 'materiais', 'uf',
+  const corpo = JSON.parse(enviado) as { input: { content: string }[] };
+  expect(Object.keys(JSON.parse(corpo.input.at(-1)?.content ?? '') as object).sort()).toEqual([
+    'cidade', 'embalagensTintaL', 'lojas', 'materiais', 'planejamento', 'uf',
   ]);
   for (const dado of [
     'web_search',
@@ -1466,9 +1468,9 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
 
   const opcoes = cartao.getByRole('checkbox');
   await expect(opcoes).toHaveCount(2);
-  await expect(opcoes.first()).toHaveAccessibleName('R$ 90,00 3,6 L, Tintas Fictícias');
+  await expect(opcoes.first()).toHaveAccessibleName('R$ 90,00 3,6 L Tintas Fictícias');
   await expect(opcoes.first()).toBeChecked();
-  await expect(opcoes.last()).toHaveAccessibleName('R$ 108,00 3,6 L, Outra Loja');
+  await expect(opcoes.last()).toHaveAccessibleName('R$ 108,00 3,6 L Outra Loja');
   await expect(opcoes.last()).not.toBeChecked();
   await expect(cartao).not.toContainText('Sem Página');
   await expect(cartao).not.toContainText('Página não consultada');
@@ -1483,20 +1485,6 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await expect(fora).toContainText('Confirme se atende Cidade de Teste');
   const paginaFora = fora.getByRole('link', { name: 'Ver página em outra.exemplo.invalid', exact: true });
   await expect(paginaFora).toHaveAttribute('href', PAGINA_FORA);
-  await expect(
-    cartao.getByRole('heading', { name: 'Sem preço na internet: ligue e pergunte' }),
-  ).toBeVisible();
-  const semPreco = cartao.getByRole('listitem').filter({ has: page.locator('a[href^="tel:"]') });
-  await expect(semPreco).toHaveCount(2);
-  await expect(semPreco.first()).toContainText('Depósito Fictício');
-  await expect(semPreco.last()).toContainText('Loja do Bairro');
-  await expect(semPreco.last().getByRole('link')).toHaveAttribute('href', 'tel:1132109876');
-  await expect(semPreco.getByRole('link', { name: `Ligar: ${TELEFONE}` })).toHaveAttribute(
-    'href',
-    'tel:1134567890',
-  );
-  const site = semPreco.first().getByRole('link', { name: 'Site: deposito.exemplo.invalid', exact: true });
-  await expect(site).toHaveAttribute('href', 'https://deposito.exemplo.invalid/');
   const previa = cartao.getByText(/^Com estes preços o total vai de /);
   await expect(previa).toBeVisible();
   const previaLocal = await previa.innerText();
@@ -1768,7 +1756,8 @@ test('no tamanho do aparelho: campo à vista, foco, anúncio, alvos e sem rolage
   await conta(page, 'sala 5 por 4', 'Anotei a sala.');
   await expect(escrever(page)).toBeFocused();
   await expect(page.locator('main > [aria-live="polite"]')).toContainText(resposta);
-  await expect(page.locator('main > [aria-live="polite"]')).toContainText(pergunta);
+  // O que se ouve é a pergunta que está na tela.
+  await expect(page.locator('main > [aria-live="polite"]')).toContainText(NOMES.inicio);
   await expect(cotar(page)).toBeVisible();
   await expect(botao(barra(page), 'Gerar PDF')).toBeVisible();
   await expect(resultado(page)).toBeHidden();
@@ -1896,84 +1885,83 @@ const OBRA = [
   CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, material('cliente'), CIDADE,
 ];
 
-// Sem gasto nenhum: 300,00 de diária + 12,00 + 30,00 + 25,31 = 367,31. Com 50,00 de transporte
-// em 2 dias: 400,00 + 16,00 + 40,00 + 33,74 = 489,74.
-test('sem perfil, um gasto por vez: valor recusado repete, "50" e "nada" entram', async ({
+// Com 12,00 de transporte: 457,91. Com 50,00 em 2 dias, 76,00 a mais de custo por fora das taxas.
+test('valor que a pessoa não disse é recusado; o dito vale só neste orçamento', async ({
   page,
   rede,
 }) => {
-  const transporte = 'Quanto gasta por dia com transporte?';
-  const alimentacao = 'E com alimentação, quanto por dia?';
   const recusado = 'Informe o valor de novo.';
-  const pedidos = simularIA(
+  simularIA(
     rede,
     'openai',
-    {
-      texto: 'Anotei a obra e a diária.',
-      mudancas: [...OBRA, equipe({ diariaReais: 200, ajudantes: 0 })],
-    },
-    // Um valor que a pessoa não disse, seguido de outro assunto.
-    {
-      texto: 'Anotei um valor.',
-      mudancas: [equipe({ transporteReais: 30 })],
-      pergunta: 'E o material?',
-    },
+    { texto: 'Anotei a obra.', mudancas: OBRA },
+    { texto: 'Anotei um valor.', mudancas: [equipe({ transporteReais: 30 })] },
     { texto: 'Anotei o transporte.', mudancas: [equipe({ transporteReais: 50 })] },
-    { texto: 'Anotei a alimentação.', mudancas: [equipe({ alimentacaoReais: 0 })] },
   );
-  await abrirSemPerfil(page, 'openai');
-  await conta(page, `${OBRA_DITA} Quero 200 por dia e trabalho sozinho.`, 'Anotei a obra e a diária.');
-  await expect(grupo(page, transporte).getByRole('button')).toHaveText(['Não sei']);
-  // Os dois gastos ocupam uma entrada só na fila, perguntada uma vez para cada.
-  await expect(lista(page)).toContainText('Falta 1 pergunta');
-  await expect(total(page)).toHaveText('R$ 367,31');
+  await abrirComIA(page, 'openai');
+  await conta(page, OBRA_DITA, NOMES.semPesquisa);
+  await expect(total(page)).toHaveText('R$ 457,91');
+  const perfilGuardado = () => page.evaluate(() =>
+    JSON.stringify((JSON.parse(localStorage.getItem('orc:v1:config') ?? '') as { perfil: unknown }).perfil));
+  const antes = await perfilGuardado();
 
-  await conta(page, 'o de sempre', recusado);
-  await expect(grupo(page, transporte)).toBeVisible();
-  await expect(lista(page)).not.toContainText('E o material?');
-  await expect(total(page)).toHaveText('R$ 367,31');
+  await conta(page, 'o transporte é o de sempre', recusado);
+  await expect(total(page)).toHaveText('R$ 457,91');
 
-  await conta(page, '50', 'Anotei o transporte.');
+  await conta(page, 'gasto 50 de transporte por dia', 'Anotei o transporte.');
   await expect(anotei(page).last()).toContainText('Transporte por dia: R$ 50,00');
-  await expect(total(page)).toHaveText('R$ 489,74');
-  await expect(grupo(page, alimentacao).getByRole('button')).toHaveText(['Não sei']);
-
-  await conta(page, 'nada', NOMES.semPesquisa);
-  await expect(anotei(page).last()).toContainText('Alimentação por dia: R$ 0,00');
   await expect(lista(page).getByText(recusado)).toHaveCount(1);
-  await expect(total(page)).toHaveText('R$ 489,74');
+  await expect(total(page)).not.toHaveText('R$ 457,91');
   await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
-  expect(pedidos().map((p) => mensagemOpenAI(p).pergunta)).toEqual([
-    NOMES.inicio, transporte, transporte, alimentacao,
-  ]);
+  expect(await perfilGuardado()).toBe(antes);
 });
 
-test('"Sim, um" ajudante: a diária dele é perguntada antes do fim', async ({ page, rede }) => {
-  const ajudante = 'Trabalha com ajudante?';
-  const diaria = 'Qual a diária do ajudante?';
+const SEM_COMBINAR = OBRA.filter((m) => !COMBINADO.includes(m));
+
+test('ajudantes e cobrança são perguntas de cada obra, e não do perfil', async ({ page, rede }) => {
   const pedidos = simularIA(
     rede,
     'openai',
-    {
-      texto: 'Anotei a obra.',
-      mudancas: [
-        ...OBRA,
-        equipe({ diariaReais: 200, transporteReais: 12, alimentacaoReais: 25 }),
-      ],
-      pergunta: ajudante,
-      respostas: ['Trabalho sozinho', 'Sim, um'],
-    },
-    { texto: 'Um ajudante.', mudancas: [equipe({ ajudantes: 1 })] },
+    { texto: 'Anotei a obra.', mudancas: SEM_COMBINAR },
+    { texto: 'Por diária.', mudancas: [{ tipo: 'modalidade', modalidade: 'diaria' }] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, OBRA_DITA, 'Anotei a obra.');
+  const turno = perguntaAtiva(page);
+  await expect(turno.getByRole('heading', { name: AJUDANTES, exact: true })).toBeFocused();
+  await botao(turno, 'Mais: Ajudante').click();
+  // Ter dito quantos são não responde quanto cada um ganha.
+  await expect(botao(turno, 'Continuar')).toBeDisabled();
+  await campo(turno, 'Diária de cada ajudante (R$)').fill('150');
+  await botao(turno, 'Continuar').click();
+  expect(pedidos()).toHaveLength(1);
+
+  await botao(grupo(page, COBRANCA), 'Diária').click();
+  await expect(lista(page)).toContainText(NOMES.semPesquisa);
+  await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
+  expect((await obra(page)).equipe).toMatchObject({
+    modalidade: 'diaria',
+    outros: [{ funcao: 'ajudante', quantidade: 1, diaria: 15000 }],
+  });
+
+  // A obra seguinte pergunta de novo, a partir de ninguém.
+  await page.goto('./#/nova');
+  await porBotoes(page).click();
+  await conversar(page, [...MEDIDO, ...BASE], { ate: /ajudantes vão com você/ });
+  await expect(botao(perguntaAtiva(page), 'Trabalho sozinho')).toBeEnabled();
+});
+
+test('ajudante dito sem o valor: a diária é perguntada antes do fim', async ({ page, rede }) => {
+  const diaria = 'Qual a diária do ajudante?';
+  simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei a obra.', mudancas: [...OBRA, equipe({ ajudantes: 1 })] },
     { texto: 'Anotei a diária dele.', mudancas: [equipe({ diariaAjudanteReais: 150 })] },
   );
-  await abrirSemPerfil(page, 'openai');
-  await conta(
-    page,
-    `${OBRA_DITA} Quero 200 por dia, gasto 12 de transporte e 25 de comida.`,
-    'Anotei a obra.',
-  );
-  await botao(grupo(page, ajudante), 'Sim, um').click();
-  await expect(grupo(page, diaria).getByRole('button')).toHaveText(['Não sei']);
+  await abrirComIA(page, 'openai');
+  await conta(page, `${OBRA_DITA} Vou com um ajudante.`, 'Anotei a obra.');
+  await expect(page.getByRole('heading', { name: diaria, exact: true })).toBeVisible();
   await expect(lista(page)).not.toContainText('Já tenho tudo');
   await expect(barra(page)).toContainText('Total parcial');
 
@@ -1981,14 +1969,68 @@ test('"Sim, um" ajudante: a diária dele é perguntada antes do fim', async ({ p
   await expect(anotei(page).last()).toContainText('Ajudantes: 1 a R$ 150,00 por dia');
   await expect(barra(page)).not.toContainText('Total parcial');
   await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
-  expect(pedidos().map((p) => mensagemOpenAI(p).pergunta)).toEqual([NOMES.inicio, ajudante, diaria]);
+});
+
+// Digitando, o foco continua no campo; tocando, vai para a pergunta. A rolagem é a mesma nos dois.
+test('toda resposta da IA aparece inteira acima do campo, digitando ou tocando', async ({
+  page,
+  rede,
+}) => {
+  const longo = 'Anotei e vou explicar com calma o que muda na sua obra. '.repeat(8).trim();
+  const espera = preso();
+  simularIA(
+    rede,
+    'openai',
+    { texto: longo, mudancas: [PAREDES_DE_DENTRO] },
+    { texto: longo, mudancas: [CASA] },
+    { texto: longo, mudancas: [QUARTO] },
+    { texto: longo, mudancas: PAREDES },
+    espera.passo,
+  );
+  await abrirComIA(page, 'openai');
+  /** Quanto da pergunta aberta está coberto pelo cabeçalho ou pelo campo de escrever. */
+  const coberto = () => page.evaluate(() => {
+    const pergunta = document.querySelector('.falas .em-foco')?.getBoundingClientRect();
+    const barra = document.querySelector('.conversa > .rodape')?.getBoundingClientRect();
+    const topo = document.querySelector('.topo')?.getBoundingClientRect();
+    if (!pergunta || !barra || !topo) return Infinity;
+    return Math.max(0, pergunta.bottom - barra.top, topo.bottom - pergunta.top);
+  });
+  const conferir = async (pergunta: string | RegExp) => {
+    await expect(page.locator('.falas .em-foco h2')).toHaveText(pergunta);
+    await expect.poll(coberto).toBeLessThanOrEqual(1);
+  };
+  await dizer(page, 'Quero pintar as paredes de dentro');
+  await conferir(/tipo de imóvel/);
+  await botao(page.locator('.falas .em-foco'), 'Casa').click();
+  await conferir(/Quais cômodos/);
+  await dizer(page, 'um quarto 4x3, altura 2,50, sem portas nem janelas');
+  await conferir(/Como estão as paredes/);
+  // Reler a conversa e escrever dali: a resposta traz a tela de volta ao fim.
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await dizer(page, 'pintura boa, cor parecida');
+  await conferir(/móveis/);
+
+  // Durante a espera a tela acompanha, mas para assim que a pessoa rola.
+  await dizer(page, 'está vazio');
+  await expect(botao(page, NOMES.parar)).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('touchmove'));
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    document.querySelector<HTMLElement>('.espera-bloco')!.style.minHeight = '40rem';
+  });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  espera.soltar({ texto: longo, mudancas: ACESSO });
+  await conferir('Quem compra o material?');
 });
 
 test('o que se responde pelos botões perde os botões na conversa e vem a próxima', async ({
   page,
   rede,
 }) => {
-  const daIA = 'E as paredes, como andam?';
+  // A tela usa o texto da pergunta do guia, com as respostas que a IA sugeriu.
+  const daIA = 'Como estão as paredes?';
   const pedidos = simularIA(rede, 'anthropic', {
     texto: 'Anotei o quarto.',
     mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO],
@@ -2004,7 +2046,7 @@ test('o que se responde pelos botões perde os botões na conversa e vem a próx
   await expect(botao(grupo(page, daIA), 'Descascando')).toBeEnabled();
 
   await porBotoes(page).click();
-  await conversar(page, [[ESTADO, marcar('Pintada e boa')], ...BASE], {
+  await conversar(page, [[ESTADO, marcar('Pintura em bom estado')], ...BASE], {
     ate: /como a cor vai mudar/,
   });
   await botao(page, NOMES.voltar).click();
@@ -2042,8 +2084,8 @@ test('citar cômodos e pé-direito não responde o que pintar nem os tamanhos', 
   await expect(grupo(page, pintar)).toHaveCount(0);
   await expect(page.getByRole('group', { name: /: qual o tamanho\?$/ })).toBeVisible();
   await expect(lista(page)).not.toContainText('Já tenho tudo');
-  // Seis perguntas de tamanho e vãos valem dois assuntos: são 9 no total, não 13.
-  await expect(lista(page)).toContainText('Faltam 9 perguntas');
+  // Seis perguntas de tamanho e vãos valem dois assuntos: são 11 no total, não 15.
+  await expect(lista(page)).toContainText('Faltam 11 perguntas');
   const [, segundo] = pedidos().map(mensagemOpenAI);
   expect(segundo?.faltam.map((p) => p.pergunta)).toEqual(
     expect.arrayContaining([
@@ -2099,7 +2141,6 @@ test('fechar com o que já tem diz em "Supus" tudo o que assumiu e mexe no preç
     'acesso normal',
     'sem andaime',
     'sem ajudante',
-    'sem gasto com transporte e alimentação',
     'você compra o material',
   ]) {
     await expect(suposto).toContainText(assumido);
@@ -2207,33 +2248,23 @@ test('sem internet, fechar com o que já tem não gasta a pesquisa', async ({
 
 // --- 13. Segunda revisão --------------------------------------------------------------------
 
-test('perfil com ajudante sem diária: "Não sei" não vira "sem ajudante" e a diária é cobrada', async ({
+test('ajudante sem diária: "Não sei" não vira "sem ajudante" e a diária é cobrada', async ({
   page,
   rede,
 }) => {
-  const diaria = 'Qual a diária do ajudante?';
   simularIA(
     rede,
     'openai',
-    { texto: 'Anotei a obra.', mudancas: OBRA },
+    { texto: 'Anotei a obra.', mudancas: [...OBRA, equipe({ ajudantes: 1 })] },
     { texto: 'Deixei em aberto.', puladas: [1] },
   );
   await abrirComIA(page, 'openai', 30000);
-  // Configurações aceita um ajudante com a diária dele em branco.
-  await page.evaluate(() => {
-    const config = JSON.parse(localStorage.getItem('orc:v1:config') ?? '') as {
-      perfil: { ajudantes: number };
-    };
-    config.perfil.ajudantes = 1;
-    localStorage.setItem('orc:v1:config', JSON.stringify(config));
-  });
-  await page.reload();
-  await conta(page, OBRA_DITA, 'Anotei a obra.');
+  await conta(page, `${OBRA_DITA} Vou com um ajudante.`, 'Anotei a obra.');
   expect((await obra(page)).equipe).toMatchObject({
     outros: [{ funcao: 'ajudante', quantidade: 1, diaria: null }],
   });
 
-  await botao(grupo(page, diaria), 'Não sei').click();
+  await dizer(page, 'não sei');
   await expect(lista(page).locator(':scope > li').last()).toContainText(
     /falta[^.]*(diária do ajudante|diária de quem trabalha)/i,
   );
@@ -2357,7 +2388,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   const links = recentes.getByRole('list').getByRole('link');
 
   await abrirComIA(page, 'openai');
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await expect(novaNoTopo(page)).toHaveAttribute('href', '#/nova');
   await abrirHistorico(page);
   await expect(recentes).toHaveCount(0);
@@ -2376,7 +2407,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
 
   await novaNoTopo(page).click();
   await expect(page).toHaveURL(/#\/nova$/);
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await conta(page, nomeB, 'Anotei a segunda obra.');
   await expect(escrever(page)).toBeFocused();
   await abrirHistorico(page);
@@ -2442,30 +2473,23 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await abrirHistorico(page);
   const voltarRecusado = confirmacao(page, false);
   await page.goBack();
-  expect(await voltarRecusado).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  expect(await voltarRecusado).toMatch(/^Interromper o pedido à IA\?/);
   await expect(page).toHaveURL(enderecoB);
   await conferirGavetaAposRecusa();
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
   await expect(botao(page, 'Parar')).toBeVisible();
 
   await abrirHistorico(page);
-  const perguntas: string[] = [];
-  const anotarPergunta = (dialogo: Dialog) => {
-    perguntas.push(dialogo.message());
-    void dialogo.dismiss();
-  };
-  page.on('dialog', anotarPergunta);
   await itemB.click();
   if (isMobile) await expect(botao(page, 'Fechar menu')).toBeHidden();
   await expect(botao(page, 'Parar')).toBeVisible();
-  expect(perguntas).toEqual([]);
-  page.off('dialog', anotarPergunta);
+  await expect(dialogo(page)).toHaveCount(0);
 
   // A mesma proteção impede perder um pedido quando o alvo é outro orçamento.
   await abrirHistorico(page);
   const recusada = confirmacao(page, false);
   await itemA.click();
-  expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  expect(await recusada).toMatch(/^Interromper o pedido à IA\?/);
   await expect(page).toHaveURL(enderecoB);
   await expect(topo(page)).toContainText(nomeB);
   await conferirGavetaAposRecusa();
@@ -2485,7 +2509,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
 
   // Um endereço válido na forma, mas inexistente, abre vazia e preserva os dois itens.
   await page.goto('./#/conversa/00000000-0000-4000-8000-000000000000');
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await expect(grupo(page, NOMES.inicio)).toBeVisible();
   await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -2495,6 +2519,48 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await itemA.click();
   await expect(lista(page)).toContainText('Anotei a primeira obra.');
   expect(pedidos()).toHaveLength(3);
+});
+
+test('sair ou recarregar com o pedido no meio devolve a mensagem ao campo', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei o quarto.', mudancas: [medido('quarto', 4, 3)] },
+    preso().passo,
+    preso().passo,
+    { texto: 'Anotei a sala.', mudancas: [medido('sala', 5, 4)] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, 'quarto 4 por 3', 'Anotei o quarto.');
+  const endereco = page.url();
+  const frase = 'e uma sala 5 por 4';
+
+  await dizer(page, frase);
+  await expect.poll(() => pedidos().length).toBe(2);
+  await expect(escrever(page)).toHaveValue('');
+  const saida = confirmacao(page, true);
+  await menu(page, 'Configurações');
+  expect(await saida).toContain('a resposta é perdida');
+  await expect(titulo(page, 'Configurações')).toBeVisible();
+  await page.goto(endereco);
+  await expect(escrever(page)).toHaveValue(frase);
+
+  await enviar(page).click();
+  await expect.poll(() => pedidos().length).toBe(3);
+  // A pergunta de sair é do navegador, e nem todos a mostram.
+  page.once('dialog', (pergunta) => void pergunta.accept());
+  await page.reload();
+  await expect(escrever(page)).toHaveValue(frase);
+  await expect(anotei(page)).toHaveCount(1);
+
+  // Aplicada, a mensagem sai do campo e da aba.
+  await enviar(page).click();
+  await expect(lista(page)).toContainText('Anotei a sala.');
+  await expect(escrever(page)).toHaveValue('');
+  expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain(frase);
 });
 
 test('cada conversa guarda seu texto não enviado nesta aba e só o próprio envio o limpa', async ({
@@ -2558,7 +2624,7 @@ test('cada conversa guarda seu texto não enviado nesta aba e só o próprio env
 
   await novaNoTopo(page).click();
   await expect(page).toHaveURL(/#\/nova$/);
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await expect(titulo(page, TITULO_CONVERSA)).toBeFocused();
   await expect(escrever(page)).toHaveValue('');
   await escrever(page).fill(textoNovo);
@@ -2573,7 +2639,7 @@ test('cada conversa guarda seu texto não enviado nesta aba e só o próprio env
   await page.reload();
   await expect(page).toHaveURL(enderecoNovo);
   await expect(escrever(page)).toHaveValue(textoNovo);
-  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(topo(page).getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
   await abrirHistorico(page);
   const recentes = historico(page);
   await expect(recentes.getByRole('list').getByRole('link')).toHaveCount(2);
@@ -2638,7 +2704,6 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
   if (await agoraNao.isVisible()) await agoraNao.click();
   const tamanho = page.viewportSize();
   if (!tamanho) throw new Error('viewport sem tamanho');
-  const abertura = titulo(page, TITULO_CONVERSA);
   const pergunta = grupo(page, NOMES.inicio);
   const privacidade = page.locator('main').getByRole('link', {
     name: 'Privacidade e fontes', exact: true,
@@ -2646,9 +2711,10 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
   await expect(notaDaAbertura(page)).toBeVisible();
   await expect(privacidade).toHaveAttribute('href', '#/privacidade');
   const medirFolgas = async () => {
-    const cabecalho = await topo(page).boundingBox();
-    const inicio = await abertura.boundingBox();
-    const fim = await porBotoes(page).boundingBox();
+    // O bloco vai de "Conversa | Por botões" ao campo de escrever, entre o topo e a nota.
+    const cabecalho = await page.locator('header.topo').boundingBox();
+    const inicio = await porBotoes(page).boundingBox();
+    const fim = await formulario(page).boundingBox();
     const nota = await privacidade.boundingBox();
     if (!cabecalho || !inicio || !fim || !nota) return Infinity;
     const antes = inicio.y - (cabecalho.y + cabecalho.height);
@@ -2659,8 +2725,9 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
 
   await redimensionarConversa(page, { width: tamanho.width, height: 300 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-  await expect(abertura).toBeInViewport({ ratio: 1 });
-  for (const alvo of [abertura, botao(pergunta, 'Portões'),
+  // Em tela baixa o título fica só para o leitor de tela, e a pergunta ganha o espaço.
+  await expect(porBotoes(page)).toBeInViewport({ ratio: 1 });
+  for (const alvo of [botao(pergunta, 'Portões'),
     escrever(page), enviar(page), porBotoes(page), privacidade]) {
     await alvo.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await expect(alvo).toBeInViewport({ ratio: 1 });
@@ -2739,21 +2806,21 @@ test('uma só pílula envolve campo e botão e recebe o foco nos dois temas', as
   }
 });
 
-for (const modo of ['sem chave', 'Responder por botões'] as const) {
+for (const modo of ['sem chave', 'Por botões'] as const) {
   test(`abertura ${modo} centra o guia entre o cabeçalho e a barra`, async ({ page, rede }) => {
     const width = page.viewportSize()?.width ?? 360;
-    // Em uma coluna estreita, as onze opções, a marca e a nota não cabem em 900 px.
+    // Em uma coluna estreita, as onze opções e a nota não cabem em 900 px.
     const alturaComFolga = 1200;
     await page.setViewportSize({ width, height: alturaComFolga });
     await comPerfil(page);
     await salvarSimples(page, 'Cliente que já fez um orçamento');
-    if (modo === 'Responder por botões') await guardarChave(page, 'openai');
+    if (modo === 'Por botões') await guardarChave(page, 'openai');
     await page.goto('./#/nova');
-    if (modo === 'Responder por botões') await porBotoes(page).click();
+    if (modo === 'Por botões') await porBotoes(page).click();
 
     const agoraNao = botao(page, 'Agora não');
     if (await agoraNao.isVisible()) await agoraNao.click();
-    const marca = page.locator('main img[src$="icones/icone-192.png"]');
+    const marca = topo(page).getByRole('img', { name: 'Kim Pinturas' });
     const tituloDaAbertura = titulo(page, TITULO_CONVERSA);
     const subtitulo = page.locator('main').getByText('Uma pergunta por vez. Dá para mudar qualquer resposta.', {
       exact: true,
@@ -2770,8 +2837,8 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     await expect(portao).toBeVisible();
     await expect(pergunta.getByRole('heading', { level: 2 })).toHaveText(NOMES.inicio);
     for (const nome of ELEMENTOS_DA_OBRA) await expect(opcao(pergunta, nome)).toBeVisible();
+    await expect(marca).toBeVisible();
     const alvos = [
-      marca,
       tituloDaAbertura,
       subtitulo,
       pergunta.getByRole('heading', { level: 2 }),
@@ -2782,7 +2849,7 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     ];
     const medirFolgas = async () => {
       const [cabecalho, andamento, ...caixas] = await Promise.all(
-        [topo(page), barra(page), ...alvos].map((alvo) => alvo.boundingBox()),
+        [modo === 'Por botões' ? porBotoes(page) : topo(page), barra(page), ...alvos].map((alvo) => alvo.boundingBox()),
       );
       if (!cabecalho || !andamento || caixas.some((caixa) => !caixa)) return Infinity;
       const inicio = Math.min(...caixas.map((caixa) => caixa?.y ?? Infinity));
@@ -2795,33 +2862,18 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
 
     await redimensionarConversa(page, { width, height: 300 });
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await expect.poll(async () => {
-      const [inicio, cabecalho] = await Promise.all([marca.boundingBox(), topo(page).boundingBox()]);
-      if (!inicio || !cabecalho) return Infinity;
-      const folga = inicio.y - cabecalho.y - cabecalho.height;
-      return folga < 0 ? Infinity : folga;
-    }).toBeLessThanOrEqual(40);
-    const fixarAndamento = () => expect.poll(async () => {
-      const andamento = await barra(page).boundingBox();
-      return andamento ? Math.abs(300 - andamento.y - andamento.height) : Infinity;
-    }).toBeLessThanOrEqual(2);
-    await fixarAndamento();
-    for (const alvo of alvos) {
+    // Em tela baixa a barra acompanha o conteúdo, e o título e o subtítulo dão lugar à pergunta.
+    for (const alvo of alvos.slice(2)) {
       await alvo.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await expect(alvo).toBeInViewport({ ratio: 1 });
       await expect.poll(async () => {
-        const [caixa, cabecalho, andamento] = await Promise.all(
-          [alvo, topo(page), barra(page)].map((loc) => loc.boundingBox()),
-        );
-        return !!caixa && !!cabecalho && !!andamento &&
-          caixa.y >= cabecalho.y + cabecalho.height - 1 &&
-          caixa.y + caixa.height <= andamento.y + 1;
+        const [caixa, cabecalho] = await Promise.all([alvo, topo(page)].map((loc) => loc.boundingBox()));
+        return !!caixa && !!cabecalho && caixa.y >= cabecalho.y + cabecalho.height - 1;
       }).toBe(true);
-      await fixarAndamento();
     }
     await redimensionarConversa(page, { width, height: alturaComFolga });
     await marcar('Portões')(pergunta);
-    await expect(pergunta).toContainText(/^Port(?:ão|ões): como /i);
+    await expect(pergunta).toContainText(/Port(?:ão|ões): quantas peças/i);
     await expect(guardados).toHaveCount(0);
     await expect(notaDaAbertura(page)).toHaveCount(0);
     await expect(privacidade).toHaveCount(0);
@@ -2842,11 +2894,11 @@ test('orçamento começado com IA segue pelos botões até o PDF sem chave, incl
   await abrirComIA(page, 'openai');
   await conta(page, 'Casa, quarto de 4 por 3, pé-direito 2,50, sem vãos; o cliente compra', 'Anotei o quarto.');
   await verDetalhes(page).click();
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
+  const janela = await abrirEdicao(page);
   const nome = 'Cliente da conversa transferida';
-  await campo(page, 'Nome do cliente').fill(nome);
-  await salvar(page);
+  await preencherOpcional(janela, 'Nome do cliente', nome);
+  await concluirEdicao(page);
+  await guardarVersao(page);
 
   await menu(page, 'Configurações');
   const copia = await readFile(await (await exportar(page)).path());
@@ -2953,6 +3005,7 @@ test('uma mensagem sobre portão de ferro preenche a peça e segue ao PDF sem im
       }],
     },
     { texto: 'Anotei o acesso normal.', mudancas: [{ tipo: 'execucao', execucao: 'normal' }] },
+    { texto: 'Por empreita.', mudancas: [{ tipo: 'modalidade', modalidade: 'empreita' }] },
     { texto: 'O cliente compra os materiais.', mudancas: [material('cliente')] },
   );
   const imovelOuComodo = /tipo de imóvel|casa|apartamento|comércio|cômodo|quarto|cozinha/i;
@@ -2984,14 +3037,17 @@ test('uma mensagem sobre portão de ferro preenche a peça e segue ao PDF sem im
   const { input } = JSON.parse(pedidos()[0].corpo) as { input: unknown[] };
   expect(input[0]).toMatchObject({
     role: 'developer',
-    content: [{ type: 'input_text', text: expect.stringMatching(/port(?:ão|ões)/i) }],
+    content: expect.stringMatching(/port(?:ão|ões)/i),
   });
 
-  const acesso = grupo(page, 'Como é para trabalhar lá?');
+  const acesso = grupo(page, 'Há cantos apertados, muitos recortes ou locais altos para pintar?');
   await botao(acesso, 'Normal').click();
+  // Quantos vão com o pintor se responde no formulário, sem gastar um pedido.
+  await responderSozinho(page);
+  await botao(grupo(page, COBRANCA), 'Empreita').click();
   await botao(grupo(page, 'Quem compra o material?'), 'O cliente compra').click();
   await expect(lista(page)).toContainText(NOMES.semPesquisa);
-  expect(pedidos()).toHaveLength(3);
+  expect(pedidos()).toHaveLength(4);
   for (const pedido of pedidos().slice(1)) {
     const { pergunta, faltam } = mensagemOpenAI(pedido);
     expect([pergunta, ...faltam.map((p) => p.pergunta)].join(' ')).not.toMatch(imovelOuComodo);

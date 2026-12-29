@@ -14,7 +14,6 @@ import { MODELO } from '../../ia';
 import { conversar, limparTextoDaPessoa } from '../../ia/conversa';
 import {
   aplicarPrecos,
-  cotarMateriais,
   type Cotacao,
   type EtapaCotacao,
   type ItemDePreco,
@@ -22,19 +21,19 @@ import {
 import type { Orcamento, PerfilProfissional, Provedor } from '../../tipos';
 import {
   anunciar,
-  hojeIso,
   marcarPedidoIa,
   marcarPendenciaDeAtualizacao,
   mensagemDeErro,
   textoDoTotal,
 } from '../comum';
+import { notificarFim } from '../AvisoPesquisa';
+import { dispensarPesquisa, pesquisar, usePesquisa } from './pesquisas';
 import {
   FECHAR,
   alternarOpcao,
   desfazerPasso,
   fecharTurno,
   mudouAObra,
-  ordemDasOpcoes,
   pedidoDaConversa,
   premissasDaCotacao,
   type Passo,
@@ -56,9 +55,27 @@ export function acessoIa(): AcessoIA | null {
 
 type CotacaoNaTela =
   | { estado: 'resultado'; cotacao: Cotacao; premissas: string; cidade: string }
-  | { estado: 'usados'; de: string; para: string };
+  | { estado: 'usados'; de: string; para: string; pensamento?: string };
 
 type Espera = { tipo: 'conversa'; texto: string } | { tipo: 'cotacao'; etapa: EtapaCotacao };
+
+/** Só o campo de resposta observa o texto. O envio também pode limpá-lo ou restaurá-lo. */
+function rascunhoDeResposta(inicial: string) {
+  let texto = inicial;
+  const ouvintes = new Set<() => void>();
+  return {
+    ler: () => texto,
+    observar: (ouvinte: () => void) => {
+      ouvintes.add(ouvinte);
+      return () => { ouvintes.delete(ouvinte); };
+    },
+    definir: (novo: string) => {
+      if (novo === texto) return;
+      texto = novo;
+      ouvintes.forEach(ouvinte => ouvinte());
+    },
+  };
+}
 
 export function useIA({
   o,
@@ -81,27 +98,46 @@ export function useIA({
   aoPedirCidade: () => void;
   aguardandoCidade: boolean;
 }) {
-  const [texto, atualizarTexto] = useState(() => lerTextoDaConversa(o.id));
-  const textoAtual = useRef(texto);
-  const [esperando, setEsperando] = useState<Espera | null>(null);
+  const [rascunho] = useState(() => rascunhoDeResposta(lerTextoDaConversa(o.id)));
+  const [mensagemPendente, setEsperando] = useState<Espera | null>(null);
+  const [pensamento, setPensamento] = useState('');
+  const [etapa, setEtapa] = useState('');
+  const [pensamentos, setPensamentos] = useState<Record<string, string>>({});
   const [aviso, setAviso] = useState('');
   const [removidos, setRemovidos] = useState(0);
   const [passo, setPasso] = useState<Passo | null>(null);
-  const [cotacao, setCotacao] = useState<CotacaoNaTela | null>(null);
+  const [local, setCotacao] = useState<CotacaoNaTela | null>(null);
+  const pesquisa = usePesquisa(o.id);
+  const esperando: Espera | null = pesquisa?.controle
+    ? { tipo: 'cotacao', etapa: pesquisa.etapa } : mensagemPendente;
+  const desatualizada = pesquisa?.resultado && premissasDaCotacao(o) !== pesquisa.premissas;
+  const cotacao: CotacaoNaTela | null = desatualizada ? null : local ?? (pesquisa?.resultado
+    ? { estado: 'resultado', cotacao: pesquisa.resultado, premissas: pesquisa.premissas, cidade: pesquisa.cidade }
+    : null);
   const [avisoPendente, setAvisoPendente] = useState(() => !lerConfig().avisoIaVisto);
 
+  // A mensagem enviada continua guardada na aba até ser aplicada: recarregar ou sair da tela
+  // com o pedido no meio a devolve ao campo.
+  const emVoo = useRef('');
+  const guardarTexto = () => {
+    guardarTextoDaConversa(o.id, [emVoo.current, rascunho.ler()].filter(Boolean).join('\n'));
+  };
+
   const setTexto = (valor: string) => {
-    textoAtual.current = valor;
-    atualizarTexto(valor);
+    rascunho.definir(valor);
     marcarPendenciaDeAtualizacao('texto', valor !== '');
-    guardarTextoDaConversa(o.id, valor);
+    guardarTexto();
     if (valor !== '') identificarConversa();
   };
 
   const mostrarCotacao = (valor: CotacaoNaTela | null) => {
-    marcarPendenciaDeAtualizacao('cotacao', valor?.estado === 'resultado');
+    dispensarPesquisa(o.id);
     setCotacao(valor);
   };
+
+  useLayoutEffect(() => {
+    marcarPendenciaDeAtualizacao('cotacao', cotacao?.estado === 'resultado');
+  }, [cotacao?.estado]);
 
   // A resposta chega depois: ela lê o orçamento de agora, não o de quando a mensagem saiu.
   const atual = useRef({ o, perfil, aoAbrir });
@@ -110,7 +146,7 @@ export function useIA({
   }, [o, perfil, aoAbrir]);
   const pedido = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    marcarPendenciaDeAtualizacao('texto', textoAtual.current !== '');
+    marcarPendenciaDeAtualizacao('texto', rascunho.ler() !== '');
     return () => {
       pedido.current?.abort();
       pedido.current = null;
@@ -118,11 +154,12 @@ export function useIA({
       marcarPendenciaDeAtualizacao('texto', false);
       marcarPendenciaDeAtualizacao('cotacao', false);
     };
-  }, []);
+  }, [rascunho]);
 
   /** null se já há um pedido (dois toques valem um) ou se a chave foi apagada. */
   const comecar = (): { controle: AbortController; chave: string } | null => {
-    if (!acesso || pedido.current) return null;
+    if (!acesso || pedido.current || pesquisa?.controle) return null;
+    if (pesquisa?.erro) dispensarPesquisa(o.id);
     const chave = lerChave(acesso.provedor);
     if (!chave) {
       setAviso('A chave foi apagada. Cadastre outra em Configurações.');
@@ -140,6 +177,8 @@ export function useIA({
     pedido.current = null;
     marcarPedidoIa(false);
     setEsperando(null);
+    setPensamento('');
+    setEtapa('');
   };
 
   const marcarAvisoVisto = () => {
@@ -160,56 +199,21 @@ export function useIA({
       setAviso('Sem internet: a pesquisa precisa de conexão. Quando voltar, toque em Cotar materiais.');
       return;
     }
-    const { regiao } = base;
-    const inicio = regiao ? comecar() : null;
-    if (!acesso || !regiao || !inicio) return;
-    const { controle, chave } = inicio;
+    if (!acesso || !base.regiao || pedido.current || pesquisa?.controle) return;
+    const chave = lerChave(acesso.provedor);
+    if (!chave) {
+      setAviso('A chave foi apagada. Cadastre outra em Configurações.');
+      return;
+    }
     // Mesmo parada ou sem resultado, a pesquisa não se repete sozinha.
     const marcado = marcarPesquisa(base);
     if (marcado !== base) {
       guardar(marcado);
       setPasso((p) => (p && !mudouAObra(p.depois, base) ? { ...p, depois: marcado } : p));
     }
-    const premissas = premissasDaCotacao(base);
-    mostrarCotacao(null);
-    setEsperando({ tipo: 'cotacao', etapa: 'lojas' });
-    try {
-      const resultado = await cotarMateriais({
-        ...acesso,
-        o: base,
-        chave,
-        hoje: hojeIso(),
-        sinal: controle.signal,
-        aoAndar: (etapa) => {
-          if (pedido.current === controle) setEsperando({ tipo: 'cotacao', etapa });
-        },
-      });
-      if (controle.signal.aborted) {
-        setAviso('Cotação parada. Nada mudou.');
-      } else if (premissasDaCotacao(atual.current.o) !== premissas) {
-        setAviso('A cidade ou o material mudou durante a cotação. Cote de novo.');
-      } else {
-        const materiais = resultado.materiais.map((m) => ({
-          ...m,
-          opcoes: ordemDasOpcoes(m.opcoes),
-        }));
-        mostrarCotacao({
-          estado: 'resultado',
-          cotacao: { ...resultado, materiais },
-          premissas,
-          cidade: regiao.cidade,
-        });
-        anunciar('Cotação pronta. Confira antes de usar os preços.');
-      }
-    } catch (erro) {
-      setAviso(
-        controle.signal.aborted
-          ? 'Cotação parada. Nada mudou.'
-          : mensagemDeErro(erro, 'Não foi possível cotar os materiais.'),
-      );
-    } finally {
-      terminar(controle);
-    }
+    setAviso('');
+    setCotacao(null);
+    await pesquisar(base, acesso, chave);
   };
 
   /** O toque em "Cotar" ou o "cota aí": sem cidade, pergunta primeiro. */
@@ -244,7 +248,7 @@ export function useIA({
   };
 
   const enviar = async (pronta?: string) => {
-    const digitado = (pronta ?? texto).trim();
+    const digitado = (pronta ?? rascunho.ler()).trim();
     const inicio = digitado ? comecar() : null;
     if (!acesso || !inicio) return;
     const { controle, chave } = inicio;
@@ -255,14 +259,20 @@ export function useIA({
     // O texto volta se nada for aplicado, sem apagar o que se escreveu enquanto isso.
     const devolver = () => {
       if (pedido.current !== controle) return;
-      const restante = textoAtual.current;
+      emVoo.current = '';
+      const restante = rascunho.ler();
       setTexto(restante ? `${digitado}\n${restante}` : digitado);
     };
-    if (!pronta) setTexto('');
+    emVoo.current = digitado;
+    if (pronta) guardarTexto();
+    else setTexto('');
     setRemovidos(limpo.removidos);
+    setPensamento('');
+    setEtapa('Analisando o que você escreveu…');
     setEsperando({ tipo: 'conversa', texto: limpo.texto });
     marcarAvisoVisto();
     aoEnviar();
+    let fim = 'A IA respondeu. Confira a conversa.';
     try {
       const resposta = await conversar({
         ...acesso,
@@ -270,6 +280,12 @@ export function useIA({
         cliente: antes.cliente,
         pedido: pedidoDaConversa(antes, limpo.texto, atual.current.perfil),
         sinal: controle.signal,
+        aoPensar: (texto) => {
+          if (pedido.current === controle) setPensamento(texto);
+        },
+        aoEtapa: (novaEtapa) => {
+          if (pedido.current === controle) setEtapa(novaEtapa);
+        },
       });
       const agora = atual.current;
       setRemovidos(limpo.removidos + resposta.removidos);
@@ -278,8 +294,13 @@ export function useIA({
         setAviso('Parado. Nada mudou.');
       } else if (mudouAObra(antes, agora.o)) {
         devolver();
+        fim = 'A resposta da IA não foi aplicada.';
         setAviso('O orçamento mudou enquanto a IA respondia, então nada foi aplicado. Envie de novo.');
       } else {
+        const idResposta = crypto.randomUUID();
+        if (resposta.pensamento) {
+          setPensamentos((p) => ({ ...p, [idResposta]: resposta.pensamento! }));
+        }
         turno = fecharTurno({
           o: agora.o,
           mensagem: limpo.texto,
@@ -287,11 +308,14 @@ export function useIA({
           perfil: agora.perfil,
           passo,
           aguardandoCidade,
-          ids: [crypto.randomUUID(), crypto.randomUUID()],
+          ids: [crypto.randomUUID(), idResposta],
         });
+        emVoo.current = '';
+        guardarTexto();
       }
     } catch (erro) {
       devolver();
+      fim = 'Não foi possível concluir a resposta da IA.';
       setAviso(
         controle.signal.aborted
           ? 'Parado. Nada mudou.'
@@ -301,11 +325,14 @@ export function useIA({
       terminar(controle);
     }
     if (turno) concluir(turno);
+    // Quem parou ou saiu já sabe. Com a cotação em seguida, o aviso é o dela.
+    const vaiCotar = turno?.cotar && turno.orcamento.regiao?.cidade.trim();
+    if (!controle.signal.aborted && !vaiCotar) void notificarFim(fim);
   };
 
   const alternarPreco = (insumoId: string, n: number) => {
-    setCotacao((c) =>
-      c?.estado === 'resultado' ? { ...c, cotacao: alternarOpcao(c.cotacao, insumoId, n) } : c,
+    setCotacao(() =>
+      cotacao?.estado === 'resultado' ? { ...cotacao, cotacao: alternarOpcao(cotacao.cotacao, insumoId, n) } : cotacao,
     );
   };
 
@@ -322,7 +349,7 @@ export function useIA({
     setPasso({ id: 'precos', antes, depois });
     const de = textoDoTotal(calcular(antes));
     const para = textoDoTotal(calcular(depois));
-    mostrarCotacao({ estado: 'usados', de, para });
+    mostrarCotacao({ estado: 'usados', de, para, pensamento: cotacao.cotacao.pensamento });
     anunciar(`Preços aplicados. O total foi de ${de} para ${para}. Pronto. Confira o total e gere o PDF.`);
   };
 
@@ -339,10 +366,15 @@ export function useIA({
   };
 
   return {
-    texto,
+    lerTexto: rascunho.ler,
+    observarTexto: rascunho.observar,
     setTexto,
     esperando,
-    aviso,
+    inicioPesquisa: pesquisa?.inicio,
+    pensamento: pesquisa?.controle ? pesquisa.pensamento : pensamento,
+    etapa: pesquisa?.controle ? pesquisa.detalhe : etapa,
+    pensamentoDe: (id: string) => pensamentos[id],
+    aviso: aviso || pesquisa?.erro || (desatualizada ? 'A obra mudou. Cote de novo para atualizar preços e prazo.' : ''),
     removidos,
     passo,
     podeDesfazer,
@@ -350,7 +382,7 @@ export function useIA({
     avisoPendente,
     enviar,
     fechar,
-    parar: () => pedido.current?.abort(),
+    parar: () => (pesquisa?.controle ?? pedido.current)?.abort(),
     desfazer,
     pedirCotacao,
     alternarPreco,

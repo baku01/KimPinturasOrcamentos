@@ -28,6 +28,7 @@ import {
   test,
   titulo,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import type { Resposta } from './apoio';
 import {
@@ -362,7 +363,7 @@ test.describe('com servidor próprio', () => {
     await expect(page.getByText('Sem internet. Você pode criar')).toBeVisible();
 
     await novoOrcamento(page, servidor.url);
-    const regiao = secao(page, 'Cliente e região');
+    const regiao = secao(page, 'Região da obra');
     await expect(botao(regiao, 'Usar minha localização')).toBeDisabled();
     await expect(botao(regiao, 'Buscar CEP')).toBeDisabled();
     await usarCidade(page);
@@ -400,7 +401,7 @@ test.describe('com servidor próprio', () => {
     await page.goto(servidor.url);
     await aguardarControle(page);
     await novoOrcamento(page, servidor.url);
-    const regiao = secao(page, 'Cliente e região');
+    const regiao = secao(page, 'Região da obra');
     await campo(regiao, 'CEP').fill('00000000');
     await botao(regiao, 'Buscar CEP').click();
     await expect(regiao).toContainText('Região: Cidade de Teste - SP.');
@@ -421,6 +422,7 @@ test.describe('com servidor próprio', () => {
     await aguardarControle(page);
     const cachesAnteriores = await nomesDosCaches(page);
     await novoOrcamento(page, servidor.url);
+    await page.locator('summary').filter({ hasText: 'Dados do cliente (opcional)' }).click();
     await campo(page, 'Nome do cliente').click();
     await page.keyboard.type('Cliente do Rascunho');
     await marcar(page);
@@ -523,7 +525,7 @@ test.describe('com servidor próprio', () => {
         await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
         await expect(primeiraPergunta(page)).toBeVisible();
         await expect(respostaDeImovel(page)).toHaveCount(0);
-        await expect(page.locator('header.topo')).toContainText('Kim Pinturas');
+        await expect(page.locator('header.topo').getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
       } else {
         await expect(respostaDeImovel(page)).toContainText('Apartamento');
         await expect(respostaDeImovel(page)).not.toContainText('Casa');
@@ -641,7 +643,7 @@ test.describe('com servidor próprio', () => {
 
     const nome = 'Cliente da conversa concluída';
     const resultadoDaConversa = secao(page, 'Resultado');
-    await campo(resultadoDaConversa, 'Nome do cliente').fill(nome);
+    await preencherOpcional(resultadoDaConversa, 'Nome do cliente', nome);
     const detalhes = caixaDeDetalhes(page);
     const pronto = resultadoDaConversa.getByText('PDF pronto.', { exact: true });
     const baixar = botao(resultadoDaConversa, 'Baixar PDF');
@@ -722,10 +724,10 @@ test.describe('com servidor próprio', () => {
     await guardarChave(page, 'openai', false, servidor.url);
     await page.goto(`${servidor.url}#/`);
     await aguardarControle(page);
-    await page.getByRole('link', { name: 'Responder por botões', exact: true }).click();
+    await page.getByRole('button', { name: 'Por botões', exact: true }).click();
     await conversar(page, [...MEDIDO, ...BASE]);
     const totalOriginal = await total(page).innerText();
-    await botao(page, 'Voltar à conversa').click();
+    await botao(page, 'Conversa').click();
     const compositor = page.getByRole('form', { name: 'Conversar com a IA', exact: true });
     await campo(compositor, 'Conte a obra do seu jeito').fill('A altura do quarto é 2,80 m.');
     await botao(compositor, 'Enviar').click();
@@ -783,7 +785,7 @@ test.describe('com servidor próprio', () => {
   });
 
   for (const { tela, rota, secaoDoCep } of [
-    { tela: 'Novo orçamento', rota: '#/orcamento/novo', secaoDoCep: 'Cliente e região' },
+    { tela: 'Novo orçamento', rota: '#/orcamento/novo', secaoDoCep: 'Região da obra' },
     { tela: 'Configurações', rota: '#/config', secaoDoCep: 'De onde você sai' },
   ]) {
     test(`voltar à tela tocada preserva o CEP digitado em ${tela}`, async ({ page }) => {

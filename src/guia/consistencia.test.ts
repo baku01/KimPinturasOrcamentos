@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { calcular } from '../calculo';
 import { adicionarServico, novoExtra, novoOrcamento, removerServico } from '../padroes';
-import type { Coordenadas, Orcamento, PerfilProfissional } from '../tipos';
+import type { Coordenadas, Orcamento, PerfilProfissional, Pessoa } from '../tipos';
 import { verificar } from './consistencia';
 import { vaosPadrao } from './medidas';
 import { montar } from './montar';
@@ -204,7 +204,11 @@ const CASOS: [string, string, () => Orcamento, (o: Orcamento) => Orcamento][] = 
   [
     'ajudante sem remuneração',
     'ajudante',
-    () => montado(respostas(), { ...perfil, ajudantes: 1 }),
+    () => {
+      const o = montado(respostas());
+      const outros: Pessoa[] = [{ id: 'ajudante', funcao: 'ajudante', quantidade: 1, diaria: null }];
+      return o.equipe ? { ...o, equipe: { ...o.equipe, outros } } : o;
+    },
     (o) =>
       o.equipe
         ? {

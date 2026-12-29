@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { buscarLojas, linkBuscaPreco } from '../../lojas';
-import type { Loja, Orcamento } from '../../tipos';
+import type { Coordenadas, Loja, Orcamento } from '../../tipos';
 import { CampoEscolha } from '../campos';
-import { dominio, focar, mensagemDeErro, numero, useOnline } from '../comum';
+import { ContatoLoja } from '../ContatoLoja';
+import { focar, mensagemDeErro, numero, useOnline } from '../comum';
 import type { OrigemDaPosicao } from '../Localizar';
 import { CreditoMapa } from '../Privacidade';
+import { EsqueletoLojas } from '../Skeleton';
 
 const RAIOS_KM = [5, 10, 20];
 
@@ -30,37 +32,49 @@ export function Lojas({
   const [raio, setRaio] = useState('5');
   const [termo, setTermo] = useState('');
   const [limite, setLimite] = useState(10);
-  const [buscando, setBuscando] = useState(false);
-  const [aviso, setAviso] = useState('');
+  // A busca vale para a posição em que foi pedida: mudou a posição, ela some da tela.
+  const [busca, setBusca] = useState<{ de: Coordenadas; andamento: boolean; aviso: string } | null>(null);
   const pedido = useRef<AbortController | null>(null);
   const coords = o.regiao?.coords ?? null;
   const peloCentro = coords !== null && o.regiao?.centroDaCidade === true;
 
-  useEffect(() => () => pedido.current?.abort(), []);
+  const { andamento: buscando, aviso } =
+    busca && busca.de === coords ? busca : { andamento: false, aviso: '' };
+
+  useEffect(
+    () => () => {
+      pedido.current?.abort();
+      pedido.current = null;
+    },
+    [coords],
+  );
 
   const buscar = async () => {
-    if (!coords) return;
+    if (!coords || pedido.current) return;
     const controle = new AbortController();
     pedido.current = controle;
-    setBuscando(true);
-    setAviso('');
+    setBusca({ de: coords, andamento: true, aviso: '' });
+    const terminar = (texto: string) => {
+      if (pedido.current !== controle) return;
+      pedido.current = null;
+      setBusca({ de: coords, andamento: false, aviso: texto });
+    };
     try {
       const achadas = await buscarLojas(coords, Number(raio) * 1000, controle.signal);
+      if (pedido.current !== controle) return;
       aoAchar(achadas);
       setLimite(10);
-      setAviso(
+      terminar(
         achadas.length === 0
           ? 'Nenhuma loja no mapa dentro desse raio. Tente um raio maior.'
           : `Lojas encontradas: ${achadas.length}.`,
       );
     } catch (erro) {
-      setAviso(
+      terminar(
         controle.signal.aborted
           ? 'Busca cancelada.'
           : mensagemDeErro(erro, 'Não foi possível buscar as lojas.'),
       );
-    } finally {
-      setBuscando(false);
     }
   };
 
@@ -102,6 +116,7 @@ export function Lojas({
       </div>
       <p className="nota">A busca de lojas envia a localização ao Overpass, serviço de mapas.</p>
       <p role="status" className="nota">{buscando ? 'Buscando lojas…' : aviso}</p>
+      {buscando ? <EsqueletoLojas /> : null}
 
       {lojas && lojas.length > 0 ? (
         <>
@@ -129,14 +144,8 @@ export function Lojas({
                     {numero(loja.distanciaM / 1000, 1)} km
                   </p>
                   {loja.endereco ? <p className="nota">{loja.endereco}</p> : null}
-                  {loja.telefone ? <p className="nota">Telefone: {loja.telefone}</p> : null}
-                  {loja.site ? null : <p className="nota">Site não informado</p>}
+                  <ContatoLoja {...loja} />
                   <p className="links">
-                    {loja.site ? (
-                      <a href={loja.site} target="_blank" rel="noopener noreferrer" aria-label={`Abrir site de ${nome}`}>
-                        Site: {dominio(loja.site)}
-                      </a>
-                    ) : null}
                     <a href={linkBuscaPreco(loja, termoAtual, o.regiao?.cidade ?? '')} target="_blank" rel="noopener noreferrer" aria-label={`Buscar preço em ${nome}`}>
                       Buscar preço
                     </a>

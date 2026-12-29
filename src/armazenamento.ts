@@ -39,6 +39,7 @@ const PREFIXO_ORCAMENTO = 'orc:v1:orcamento:';
 const CHAVE_CONFIG = 'orc:v1:config';
 const PREFIXO_RASCUNHO = 'orc:v1:rascunho:';
 const chaveDoTextoDaConversa = (id: string) => `orc:v1:texto-conversa:${id}`;
+const PREFIXO_PESQUISA = 'orc:v1:pesquisa:';
 const FORMATO_COPIA = 'orcamentos-de-pintura';
 const MAX_MENSAGENS = 200;
 const MAX_TEXTO_MENSAGEM = 2000;
@@ -224,6 +225,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
     .union([z.object({ alturaM: medida, meses: numero }), z.literal('nao')])
     .nullable(),
   materiais: z.enum(['profissional', 'cliente']).nullable(),
+  modalidade: z.enum(['empreita', 'diaria']).nullable().optional(),
   respondidas: z.array(texto),
   descartados: z.array(texto),
 });
@@ -231,6 +233,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
 // --- orçamento e configuração ---------------------------------------------
 
 const equipe = z.object({
+  modalidade: z.enum(['empreita', 'diaria']).optional(),
   voce: centavosOuNulo,
   outros: z.array(
     z.object({
@@ -264,6 +267,7 @@ const mensagem = z.object({
 });
 
 const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
+  tituloChat: texto.max(80).optional(),
   versao: z.union([z.literal(1), z.literal(2)]),
   id: texto.min(1),
   criadoEm: texto,
@@ -364,6 +368,7 @@ const perfil: z.ZodType<PerfilProfissional> = z.object({
   alimentacaoDia: numero,
   ajudantes: numero,
   diariaAjudante: centavosOuNulo,
+  diariasAjudantes: z.array(centavosOuNulo).max(20).optional(),
   jornadaH: numero,
   despesasMes: z.object({ ferramentas: numero, equipamentos: numero, outras: numero }),
   reservaPct: numero,
@@ -529,6 +534,7 @@ export function salvar(o: Orcamento): void {
 
 export function excluir(id: string): void {
   guardarTextoDaConversa(id, '');
+  guardarPesquisaDaAba(id, null);
   remover('localStorage', PREFIXO_ORCAMENTO + id);
 }
 
@@ -547,6 +553,34 @@ export function guardarTextoDaConversa(id: string, texto: string): void {
     gravar('sessionStorage', chave, texto);
   } catch {
     // Se a sessão não puder gravar, o campo continua funcionando em memória.
+  }
+}
+
+// A cotação já paga também só dura nesta aba. Recarregar, ou o celular descartar a página em
+// segundo plano, não a perde. Quem confere o conteúdo é a tela da conversa.
+export function lerPesquisasDaAba(): { id: string; texto: string }[] {
+  try {
+    return Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
+      .filter((chave) => chave !== null)
+      .filter((chave) => chave.startsWith(PREFIXO_PESQUISA))
+      .map((chave) => ({
+        id: chave.slice(PREFIXO_PESQUISA.length),
+        texto: ler('sessionStorage', chave) ?? '',
+      }));
+  } catch {
+    return []; // sem acesso à sessão
+  }
+}
+
+export function guardarPesquisaDaAba(id: string, texto: string | null): void {
+  if (texto === null) {
+    remover('sessionStorage', PREFIXO_PESQUISA + id);
+    return;
+  }
+  try {
+    gravar('sessionStorage', PREFIXO_PESQUISA + id, texto);
+  } catch {
+    // Sem espaço ou bloqueado: a cotação continua em memória até fechar a página.
   }
 }
 
@@ -579,7 +613,10 @@ export function gravarRascunho(o: Orcamento): boolean {
 
 export function apagarRascunho(id: string): void {
   // Salvar ou descartar alterações mantém a conversa se o orçamento ainda existe.
-  if (ler('localStorage', PREFIXO_ORCAMENTO + id) === null) guardarTextoDaConversa(id, '');
+  if (ler('localStorage', PREFIXO_ORCAMENTO + id) === null) {
+    guardarTextoDaConversa(id, '');
+    guardarPesquisaDaAba(id, null);
+  }
   remover('localStorage', PREFIXO_RASCUNHO + id);
 }
 

@@ -5,7 +5,6 @@ import { ORIGENS } from '../rede';
 import {
   ErroIA,
   erroPorStatus,
-  ESFORCO,
   localDoUsuario,
   MAX_TOKENS_CONVERSA,
   MAX_TOKENS_SAIDA,
@@ -15,9 +14,7 @@ import {
   type Turno,
 } from './esquema';
 import { lerSSE } from './sse';
-
-// Esforço alto com busca demora, e resposta abandonada é paga e perdida. Dá para cancelar.
-const LIMITE_MS = 20 * 60 * 1000;
+import { vigiar } from './vigia';
 
 // Como o provedor identifica um erro: no HTTP, no evento `error` e em `response.failed`.
 const detalhe = z.object({ type: z.string().nullish(), code: z.string().nullish() });
@@ -31,6 +28,9 @@ const formatoResposta = z.object({
   output: z.array(
     z.object({
       type: z.string(),
+      summary: z
+        .array(z.object({ type: z.string(), text: z.string().nullish() }))
+        .nullish(),
       content: z
         .array(
           z.object({
@@ -66,6 +66,8 @@ const formatoEvento = z.object({
   code: z.unknown().optional(),
   error: detalhe.nullish().catch(null),
   response: z.unknown().optional(),
+  delta: z.string().nullish(),
+  item: z.object({ type: z.string().nullish() }).nullish(),
 });
 
 function lerJson(texto: string): unknown {
@@ -89,50 +91,65 @@ function erroHttp(status: number, corpo: unknown): ErroIA {
   return erroPorCodigo(erro?.type, erro?.code) ?? erroPorStatus(status);
 }
 
-/** A resposta do evento que encerra o stream. Os outros eventos não interessam. */
-function eventoFinal(dados: string): { resposta: unknown } | undefined {
-  const lido = formatoEvento.safeParse(lerJson(dados));
-  if (!lido.success) return undefined;
-  const { type, code, error, response } = lido.data;
-  if (type === 'error') {
-    throw erroPorCodigo(code, error?.type, error?.code) ?? new ErroIA('indisponivel');
-  }
-  return FINAIS.includes(type) ? { resposta: response } : undefined;
-}
-
 /** Um `fetch`, com cancelamento e tempo limite; só devolve resposta concluída e com texto. */
-async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
-  // Sem `AbortSignal.any`, que falta no Safari anterior ao 17.4: um controle só para o
-  // cancelamento e o tempo limite. Sinal já abortado é barrado em `chaveParaEnvio`.
-  const controle = new AbortController();
-  const abortar = () => controle.abort();
-  sinal.addEventListener('abort', abortar);
-  const temporizador = setTimeout(abortar, LIMITE_MS);
+async function enviar(
+  chave: string,
+  pedido: object,
+  sinal: AbortSignal,
+  aoPensar?: (pensamento: string) => void,
+  aoEtapa?: (etapa: string) => void,
+) {
+  // Fechar a conexão é o jeito documentado de cancelar uma resposta que não é `background`.
+  const vigia = vigiar(sinal);
   let recebida: unknown;
+  let pensamento = '';
+  let buscasConcluidas = 0;
+  const tratarEvento = (dados: string): { resposta: unknown } | undefined => {
+    const lido = formatoEvento.safeParse(lerJson(dados));
+    if (!lido.success) return undefined;
+    const { type, code, error, response, delta, item } = lido.data;
+    if (type === 'error') {
+      throw erroPorCodigo(code, error?.type, error?.code) ?? new ErroIA('indisponivel');
+    }
+    if (
+      type === 'response.reasoning_summary_text.delta' &&
+      delta
+    ) {
+      pensamento += delta;
+      aoPensar?.(pensamento);
+    } else if (type === 'response.reasoning_summary_part.done' && pensamento && !pensamento.endsWith('\n\n')) {
+      pensamento += '\n\n';
+    } else if (type === 'response.output_item.added' && item?.type) {
+      if (item.type === 'reasoning') aoEtapa?.('Analisando detalhes da obra…');
+      else if (item.type === 'web_search_call') aoEtapa?.('Pesquisando preços na internet…');
+      else if (item.type === 'message') aoEtapa?.('Organizando a resposta…');
+    } else if (type === 'response.web_search_call.searching') {
+      aoEtapa?.('Consultando lojas e páginas…');
+    } else if (type === 'response.web_search_call.completed') {
+      buscasConcluidas += 1;
+      aoEtapa?.(`Buscas na internet concluídas: ${buscasConcluidas}. Conferindo os resultados…`);
+    }
+    return FINAIS.includes(type) ? { resposta: response } : undefined;
+  };
   try {
     const resposta = await fetch(`${ORIGENS.openai}/v1/responses`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...pedido, stream: true }),
-      signal: controle.signal,
+      signal: vigia.sinal,
     });
+    vigia.recebeu();
     // Pedido recusado vem em JSON, não em eventos.
     if (!resposta.ok) throw erroHttp(resposta.status, lerJson(await resposta.text()));
-    const fim = resposta.body && (await lerSSE(resposta.body, eventoFinal));
+    const fim = resposta.body && (await lerSSE(resposta.body, tratarEvento, vigia.recebeu));
     if (!fim) throw new Error('sem evento final');
     recebida = fim.resposta;
   } catch (erro) {
     if (erro instanceof ErroIA) throw erro;
     // O erro original não é repassado: pode conter o cabeçalho com a chave.
-    if (sinal.aborted) throw new ErroIA('cancelado');
-    // Abortado sem cancelamento do usuário: foi o temporizador.
-    if (controle.signal.aborted) {
-      throw new ErroIA('indisponivel', 'A IA demorou demais para responder.');
-    }
-    throw new ErroIA('rede');
+    throw vigia.motivo() ?? new ErroIA('rede');
   } finally {
-    clearTimeout(temporizador);
-    sinal.removeEventListener('abort', abortar);
+    vigia.encerrar();
   }
 
   const lida = formatoResposta.safeParse(recebida);
@@ -156,12 +173,22 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
     .join('');
   if (!final) throw new ErroIA('resposta_invalida');
 
+  if (!pensamento.trim()) {
+    pensamento = output
+      .filter((item) => item.type === 'reasoning')
+      .flatMap((item) => item.summary ?? [])
+      .map((s) => s.text ?? '')
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
   return {
     final,
     partes,
     output,
     tokensEntrada: usage?.input_tokens ?? 0,
     tokensSaida: usage?.output_tokens ?? 0,
+    ...(pensamento.trim() ? { pensamento: pensamento.trim() } : {}),
   };
 }
 
@@ -172,7 +199,8 @@ export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
       model: c.modelo,
       store: false,
       max_output_tokens: MAX_TOKENS_SAIDA,
-      reasoning: { effort: ESFORCO },
+      reasoning: { effort: 'medium' },
+      ...(c.nome === 'cotacao' && { tool_choice: 'required' }),
       max_tool_calls: c.maxBuscas,
       tools: [{ type: 'web_search', user_location: localDoUsuario(c.local) }],
       include: ['web_search_call.action.sources'],
@@ -181,10 +209,15 @@ export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
           format: { type: 'json_schema', name: c.nome, strict: true, schema: c.esquema },
         },
       }),
-      instructions: c.sistema,
-      input: c.mensagem,
+      // Em `instructions` o texto fixo ficaria fora do cache e seria cobrado inteiro sempre.
+      input: [
+        { role: 'developer', content: c.sistema },
+        { role: 'user', content: c.mensagem },
+      ],
     },
     c.sinal,
+    c.aoPensar,
+    c.aoEtapa,
   );
 
   const links = [
@@ -201,23 +234,15 @@ export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
 }
 
 export async function conversarOpenAI(c: ChamadaConversa): Promise<Turno> {
-  // O texto fixo vai numa mensagem `developer`, com o ponto de cache logo depois dele:
-  // em `instructions` ele não entraria no cache.
-  const fixo = {
-    role: 'developer',
-    content: c.esquema
-      ? [{ type: 'input_text', text: c.sistema, prompt_cache_breakpoint: { mode: 'explicit' } }]
-      : c.sistema,
-  };
-  const { final, tokensEntrada, tokensSaida } = await enviar(
+  const fixo = { role: 'developer', content: c.sistema };
+  const { final, tokensEntrada, tokensSaida, pensamento } = await enviar(
     c.chave,
     {
       model: c.modelo,
       store: false,
       max_output_tokens: MAX_TOKENS_CONVERSA,
-      reasoning: { effort: ESFORCO },
+      reasoning: { effort: 'low' },
       ...(c.esquema && {
-        prompt_cache_options: { mode: 'explicit' },
         text: {
           format: { type: 'json_schema', name: 'conversa', strict: true, schema: c.esquema },
         },
@@ -225,6 +250,13 @@ export async function conversarOpenAI(c: ChamadaConversa): Promise<Turno> {
       input: [fixo, ...c.mensagens],
     },
     c.sinal,
+    c.aoPensar,
+    c.aoEtapa,
   );
-  return { texto: final, tokensEntrada, tokensSaida };
+  return {
+    texto: final,
+    tokensEntrada,
+    tokensSaida,
+    ...(pensamento ? { pensamento } : {}),
+  };
 }

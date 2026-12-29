@@ -25,6 +25,7 @@
 //   proteger          'sim' | 'nao'
 //   execucao          'normal' | 'dificil' | 'muito-dificil'
 //   andaime           'nao' | { alturaM, meses }
+//   modalidade        'empreita' | 'diaria'
 //   materiais         'profissional' | 'cliente'
 //   regiao            qualquer: quem grava a cidade é a tela
 import type { PerfilProfissional } from '../tipos';
@@ -215,8 +216,8 @@ export const COMODOS: (Opcao & { valor: TipoComodo })[] = (
 
 export const CONDICOES: (Opcao & { valor: Condicao })[] = (
   [
-    ['conservada', 'Pintada e boa', 'lisa', 'Já tem tinta, sem defeito.'],
-    ['nova', 'Parede nova', 'alvenaria', 'Reboco ou massa sem tinta.'],
+    ['conservada', 'Pintura em bom estado', 'lisa', 'Já tem tinta, sem defeito.'],
+    ['nova', 'Sem pintura', 'alvenaria', 'Reboco ou massa sem tinta.'],
     ['pequenas', 'Poucos defeitos', 'pontos', 'Riscos e furinhos em alguns lugares.'],
     ['muitas', 'Muitos defeitos', 'parte', 'Ondas e riscos na parede quase toda.'],
     ['descascando', 'Descascando', 'descascando', 'A tinta levanta, faz bolha ou sai na unha.'],
@@ -245,7 +246,7 @@ const ESTADOS: Opcao[] = [
 ];
 
 const TETOS = [
-  opcao('bom', 'Bom', 'sim', 'É só pintar.'),
+  opcao('bom', 'Pintura em bom estado', 'sim', 'É só pintar.'),
   opcao('mofo', 'Mofo', 'mofo'),
   opcao('descascando', 'Descascando', 'descascando'),
   opcao('umidade', 'Umidade', 'gota-alerta'),
@@ -330,19 +331,15 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     lista.push({ id, grupo, tipo, texto, opcoes: [], opcional: false, ...resto });
   };
 
-  // Depois da primeira resposta o perfil já existe, mas as três continuam neste orçamento.
+  // Depois da primeira resposta o perfil já existe, mas as duas continuam neste orçamento.
   const soNeste = (id: string): boolean => r.respondidas.includes(`${EQUIPE_DITA}:${id}`);
   const perfilNovo =
     c.perfil === null ||
-    r.respondidas.some((id) => id.startsWith('perfil-') && !soNeste(id));
+    r.respondidas.some(
+      (id) => id.startsWith('perfil-') && id !== 'perfil-ajudante' && !soNeste(id),
+    );
   if (perfilNovo || soNeste('perfil-diaria')) {
     perguntar('perfil-diaria', 'voce', 'dinheiro', 'Quanto você quer ganhar por dia?');
-  }
-  if (perfilNovo || soNeste('perfil-ajudante')) {
-    perguntar('perfil-ajudante', 'voce', 'contadores', 'Trabalha com ajudante?', {
-      ajuda: 'Quantos, e a diária de cada um.',
-      opcoes: [opcao('ajudante', 'Ajudante', 'pintor')],
-    });
   }
   if (perfilNovo || soNeste('perfil-gastos')) {
     const gastos = 'Quanto gasta por dia com transporte e alimentação?';
@@ -422,7 +419,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
         d?.condicoes.some((x) => x.condicao === o.valor),
     );
     if (comParte.length > 0) {
-      perguntar(id('parte'), 'estado', 'partes', `${onde}: quanto está assim?`, {
+      perguntar(id('parte'), 'estado', 'partes', `${onde}: qual parte da superfície precisa desse reparo?`, {
         ...extra,
         opcoes: comParte,
       });
@@ -466,7 +463,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       );
     }
     if (r.comodos.length > 1) {
-      perguntar('diferente', 'estado', 'varias', 'Algum cômodo está diferente?', {
+      perguntar('diferente', 'estado', 'varias', 'Algum cômodo tem paredes em outro estado ou vai receber outra cor?', {
         ajuda: 'Se todos estão iguais, é só continuar.',
         opcoes: r.comodos.map((x) => opcao(x.id, x.nome, 'area')),
         opcional: true,
@@ -517,7 +514,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
   for (const elemento of PECAS) {
     if (!r.elementos.includes(elemento)) continue;
     const padrao = PECAS_PADRAO[elemento];
-    perguntar(`peca:${elemento}`, 'tamanho', 'peca', `${NOME_PECA[elemento]}: como são?`, {
+    perguntar(`peca:${elemento}`, 'tamanho', 'peca', `${NOME_PECA[elemento]}: quantas peças, de que material e quais as medidas?`, {
       alvo: elemento,
       ajuda: `Medida comum: ${decimal(padrao.larguraM)} × ${decimal(padrao.alturaM)} m.`,
     });
@@ -543,9 +540,9 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     perguntar('proteger', 'execucao', 'uma', 'Precisa proteger o piso?', { opcoes: SIM_NAO });
   }
 
-  perguntar('execucao', 'execucao', 'uma', 'Como é para trabalhar lá?', {
+  perguntar('execucao', 'execucao', 'uma', 'Há cantos apertados, muitos recortes ou locais altos para pintar?', {
     opcoes: [
-      opcao('normal', 'Normal', 'sim'),
+      opcao('normal', 'Normal', 'sim', 'Acesso fácil e poucos recortes.'),
       opcao('dificil', 'Difícil', 'escada', 'Muito recorte ou canto apertado.'),
       opcao('muito-dificil', 'Muito difícil', 'escada', 'Lugar alto ou de acesso ruim.'),
     ],
@@ -553,6 +550,25 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
   if (r.externas.length > 0 || peDireitoAlto(r)) {
     perguntar('andaime', 'execucao', 'numero', 'Vai precisar de andaime?', {
       opcoes: [opcao('nao', 'Não', 'nao'), opcao('sim', 'Sim', 'escada')],
+    });
+  }
+
+  // A equipe e o jeito de cobrar dependem da obra: só se perguntam depois de descrevê-la. Um
+  // orçamento terminado antes de existirem estas perguntas reabre terminado.
+  const terminadoAntes = r.modalidade === undefined && r.respondidas.includes('materiais');
+  if (!terminadoAntes || r.respondidas.includes('perfil-ajudante')) {
+    perguntar('perfil-ajudante', 'voce', 'contadores', 'Quantos ajudantes vão com você nesta obra?', {
+      ajuda: 'A equipe define o prazo. A resposta vale só para esta obra.',
+      opcoes: [opcao('ajudante', 'Ajudante', 'pintor')],
+    });
+  }
+  if (!terminadoAntes) {
+    perguntar('modalidade', 'final', 'uma', 'Vai cobrar por empreita ou por diária?', {
+      ajuda: 'Muda como o preço aparece para o cliente. O total é o mesmo.',
+      opcoes: [
+        opcao('empreita', 'Empreita', 'sim', 'Um preço pelo serviço completo.'),
+        opcao('diaria', 'Diária', 'pintor', 'Mostra o valor por dia de trabalho.'),
+      ],
     });
   }
 
@@ -600,6 +616,7 @@ export function novasRespostas(): RespostasGuia {
     execucao: null,
     andaime: null,
     materiais: null,
+    modalidade: null,
     respondidas: [],
     descartados: [],
   };
@@ -832,6 +849,8 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       return { ...r, execucao: valor as RespostasGuia['execucao'] };
     case 'andaime':
       return { ...r, andaime: valor as RespostasGuia['andaime'] };
+    case 'modalidade':
+      return { ...r, modalidade: valor as RespostasGuia['modalidade'] };
     case 'materiais':
       return {
         ...r,
@@ -1241,6 +1260,8 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
     case 'andaime':
       if (r.andaime === null) return '';
       return r.andaime === 'nao' ? 'Não' : `Sim, ${decimal(r.andaime.meses)} mês(es)`;
+    case 'modalidade':
+      return escolha(r.modalidade ?? null);
     case 'materiais':
       if (r.respondidas.includes(TINTA_CLIENTE)) return 'O cliente compra tintas, vernizes e esmaltes';
       if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'Eu compro tintas, vernizes e esmaltes';

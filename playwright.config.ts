@@ -13,6 +13,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: 0, // repetir esconderia instabilidade
+  maxFailures: process.env.CI ? 15 : 0, // com tantas falhas, a rodada para em vez de se arrastar
   timeout: 60_000,
   expect: { timeout: 15_000 }, // a primeira geração de PDF carrega um pedaço grande
   reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],

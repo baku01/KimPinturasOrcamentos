@@ -15,6 +15,7 @@ import {
   areasSomaveis,
   dimensoes,
 } from './medidas';
+import { comDiarias, diariasDaEquipe } from '../ajudantes';
 import { equipeDoPerfil, montar } from './montar';
 import {
   COMODOS,
@@ -227,12 +228,20 @@ export const mudanca = z.union([
     ),
   }),
   z.strictObject({
+    tipo: z.literal('modalidade'),
+    modalidade: z.enum(['empreita', 'diaria']).describe('Como cobra do cliente nesta obra.'),
+  }),
+  z.strictObject({
     tipo: z.literal('cidade'),
     cidade: texto,
     uf: z
       .string()
       .refine((s) => /^[A-Za-z]{2}$/.test(s))
       .describe('Sigla do estado.'),
+  }),
+  z.strictObject({
+    tipo: z.literal('diarias-ajudantes'),
+    valores: z.array(numero(0.01, 1_000_000)).refine(v => v.length > 0 && v.length <= 10),
   }),
   z.strictObject({
     tipo: z.literal('equipe'),
@@ -302,6 +311,7 @@ export interface ObraParaIA {
   horasMoveis: number | null;
   execucao: RespostasGuia['execucao'];
   andaime: RespostasGuia['andaime'];
+  modalidade: 'empreita' | 'diaria' | null;
   materiais: RespostasGuia['materiais'];
   tintasDoCliente: boolean;
 }
@@ -361,6 +371,7 @@ export function obraParaIA(r: RespostasGuia): ObraParaIA {
     horasMoveis: r.horasMoveis,
     execucao: r.execucao,
     andaime: r.andaime,
+    modalidade: r.modalidade ?? null,
     materiais: r.materiais,
     tintasDoCliente: quemCompraTinta(r) === 'cliente',
   };
@@ -927,7 +938,7 @@ function acharOutraArea(p: Passo, nome: string | null): AreaExterna | undefined 
   const alvo = areas.find((a) => ids.has(a.id));
   if (alvo && ids.size === 1) return alvo;
   if (dito && ids.size > 1) {
-    p.recusadas.push('Mais de uma área tem esse nome. Dê nomes diferentes em “Responder por botões”.');
+    p.recusadas.push('Mais de uma área tem esse nome. Dê nomes diferentes em “Por botões”.');
     return;
   }
   const opcoes = listaOu(areas.map((a) => a.nome || 'a área ainda sem nome'));
@@ -1316,7 +1327,7 @@ function marcarTeto(p: Passo, alvo: string | undefined, m: De<'estado'>): void {
 }
 
 const CONFIRMAR_UMIDADE =
-  'Confirme o conserto no botão da umidade ou corrija o estado em “Responder por botões”.';
+  'Confirme o conserto no botão da umidade ou corrija o estado em “Por botões”.';
 
 function mudarEstado(p: Passo, m: De<'estado'>): void {
   if (m.tirar.includes('umidade')) {
@@ -1503,7 +1514,7 @@ function mudarDemaos(p: Passo, m: De<'demaos'>, lugares: string[] | null): void 
   p.feitas.push(`${onde}${String(demaos)} demãos (${nome})`);
 }
 
-function mudarEquipe(p: Passo, m: De<'equipe'>, perfil: PerfilProfissional): void {
+function mudarEquipe(p: Passo, m: De<'equipe'>, perfil: PerfilProfissional, individuais?: number[]): void {
   const comDiaria = m.diariaReais !== null;
   const comAjudante = m.ajudantes !== null || m.diariaAjudanteReais !== null;
   const comGastos = m.transporteReais !== null || m.alimentacaoReais !== null;
@@ -1513,20 +1524,17 @@ function mudarEquipe(p: Passo, m: De<'equipe'>, perfil: PerfilProfissional): voi
   const ajudante = e.outros.find((x) => x.funcao === 'ajudante');
   const diaria = centavos(m.diariaAjudanteReais);
   // "Levo um ajudante a 150" conta uma pessoa mesmo sem o número.
-  const quantidade = m.ajudantes ?? (ajudante?.quantidade || (diaria === null ? 0 : 1));
-  const outros = e.outros.filter((x) => x.funcao !== 'ajudante');
-  if (quantidade > 0 || ajudante) {
-    outros.push({
-      id: ajudante?.id ?? 'ajudante',
-      funcao: 'ajudante',
-      quantidade,
-      diaria: diaria ?? ajudante?.diaria ?? perfil.diariaAjudante,
-    });
-  }
+  const quantidade = m.ajudantes ?? (diariasDaEquipe(e).length || (diaria === null ? 0 : 1));
+  const anteriores = diariasDaEquipe(e);
+  const valores = individuais?.map(centavos) ?? Array.from({ length: quantidade }, (_, i) =>
+    diaria ?? (i < anteriores.length ? anteriores[i] ?? null : perfil.diariaAjudante),
+  );
+  const outros = comDiarias(e, valores).outros;
+  if (!quantidade && ajudante) outros.push({ ...ajudante, quantidade: 0 });
   const equipe: Equipe = {
     ...e,
     voce: centavos(m.diariaReais) ?? e.voce,
-    outros,
+    outros: comAjudante ? outros : e.outros,
     transporteDia: centavos(m.transporteReais) ?? e.transporteDia,
     alimentacaoDia: centavos(m.alimentacaoReais) ?? e.alimentacaoDia,
   };
@@ -1578,8 +1586,9 @@ function mudarEquipe(p: Passo, m: De<'equipe'>, perfil: PerfilProfissional): voi
   }
   if (m.ajudantes !== null || diaria !== null) {
     const valor = outros.find((x) => x.funcao === 'ajudante')?.diaria ?? null;
-    const cada = quantidade > 0 && valor !== null ? ` a ${emReais(valor)} por dia` : '';
-    p.feitas.push(`Ajudantes: ${String(quantidade)}${cada}`);
+    const cada = quantidade > 0 && valor !== null && new Set(diariasDaEquipe(equipe)).size === 1 ? ` a ${emReais(valor)} por dia` : '';
+    const detalhe = individuais ? ' · ' + individuais.map(v => emReais(Math.round(v * 100))).join(', ') : cada;
+    p.feitas.push(`Ajudantes: ${String(quantidade)}${detalhe}`);
   }
   if (m.transporteReais !== null) {
     p.feitas.push(`Transporte por dia: ${emReais(equipe.transporteDia)}`);
@@ -1757,6 +1766,10 @@ export function aplicarMudancas(
       p.feitas.push(`${quem} compra todo o material.`);
     }
   }
+  for (const m of de('modalidade')) {
+    gravar(p, 'modalidade', m.modalidade);
+    p.feitas.push(m.modalidade === 'empreita' ? 'Cobrança por empreita' : 'Cobrança por diária');
+  }
   for (const m of de('andaime')) mudarAndaime(p, m);
 
   for (const m of de('imovel')) {
@@ -1782,6 +1795,12 @@ export function aplicarMudancas(
     if (p.o !== antes && p.o.guia) p.o = montar(p.o, p.o.guia, perfil);
   }
   for (const m of de('equipe')) mudarEquipe(p, m, perfil);
+  for (const { valores } of de('diarias-ajudantes')) {
+    mudarEquipe(p, {
+      tipo: 'equipe', ajudantes: valores.length, diariaReais: null, diariaAjudanteReais: null,
+      transporteReais: null, alimentacaoReais: null,
+    }, perfil, valores);
+  }
   for (const m of de('valor-final')) {
     const valorFinal = m.reais === null ? null : Math.round(m.reais * 100);
     p.o = { ...p.o, valorFinal };

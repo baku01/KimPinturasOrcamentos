@@ -47,6 +47,7 @@ import {
   test,
   titulo,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import type { Mapa, Rede } from './apoio';
 import { textoDoPdf } from './pdf';
@@ -116,7 +117,7 @@ async function configurarViagem(page: Page, rede: Rede): Promise<void> {
 /** Cômodo pintado na obra em (-23,500; -46,600): R$ 584,48 sem o deslocamento. */
 async function montarOrcamento(page: Page): Promise<void> {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill(CLIENTE);
+  await preencherOpcional(page, 'Nome do cliente', CLIENTE);
   await usarCidade(page);
   await adicionarComodo(page);
   await adicionarServico(page);
@@ -341,7 +342,7 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
   await gastos.fill('20');
   await expect(gastos).toHaveValue('20');
   await menu(page, 'Orçamentos');
-  await expect(secao(page, 'Rascunhos não salvos')).toHaveCount(0);
+  await expect(secao(page, 'Em andamento')).toHaveCount(0);
   await botao(page, `Abrir orçamento de ${CLIENTE}`).click();
   await expect(porDia(page)).toHaveValue('36,50');
   await expect(doResumo(page, 'Total')).toHaveText('R$ 625,25');
@@ -378,7 +379,7 @@ test('o deslocamento não cria rolagem horizontal em 320 px', async ({ page, red
 });
 
 async function trocarCidade(page: Page, cidade: string): Promise<void> {
-  const regiao = secao(page, 'Cliente e região');
+  const regiao = secao(page, 'Região da obra');
   await campo(regiao, 'Cidade').fill(cidade);
   await botao(regiao, 'Usar cidade').click();
   await expect(regiao).toContainText(`Região: ${cidade} - SP.`);
@@ -395,7 +396,7 @@ test('trocar a região avisa que os km estimados são os antigos, até recalcula
   await montarOrcamento(page);
   await botao(bloco(page), 'Usar minhas configurações').click();
   await expect(doResumo(page, 'Total')).toHaveText('R$ 618,55');
-  const naRegiao = secao(page, 'Cliente e região').getByText(
+  const naRegiao = secao(page, 'Região da obra').getByText(
     'Atenção: os km do deslocamento são da região ou do local de saída anterior. Confira o bloco Deslocamento, em Custos.',
   );
   const noBloco = bloco(page).getByRole('alert');
@@ -450,7 +451,7 @@ test('custo por dia digitado sobrevive ao Recalcular', async ({ page, rede }) =>
   const pergunta = confirmacao(page, true);
   await botao(bloco(page), 'Recalcular').click();
   expect(await pergunta).toBe(
-    'confirm: Atualizar o deslocamento?\n\n- dados do veículo atualizados\n\nO custo por dia que você digitou continua.',
+    'Recalcular o deslocamento? - dados do veículo atualizados\n\nO custo por dia que você digitou continua.',
   );
   await expect(botao(bloco(page), 'Recalcular')).toHaveCount(0);
   await expect(porDia(page)).toHaveValue('45');
@@ -540,8 +541,8 @@ async function configurarSaida(page: Page): Promise<void> {
 /** Orçamento com o endereço da obra digitado e a região pelo CEP. */
 async function obraPorCep(page: Page): Promise<void> {
   await novoOrcamento(page);
-  await campo(page, 'Endereço da obra').fill(ENDERECO_DIGITADO);
-  const regiao = secao(page, 'Cliente e região');
+  await preencherOpcional(page, 'Endereço da obra', ENDERECO_DIGITADO);
+  const regiao = secao(page, 'Região da obra');
   await campo(regiao, 'CEP').fill(CEP_OBRA);
   await botao(regiao, 'Buscar CEP').click();
   await expect(regiao).toContainText(`Região: ${CIDADE} - SP.`);
@@ -614,7 +615,7 @@ test('sem rua nem CEP no mapa, a tela avisa que a posição é do centro e pede 
   await expect(secao(page, 'De onde você sai').getByText(APROXIMADA)).toBeVisible();
 
   await obraPorCep(page);
-  await expect(secao(page, 'Cliente e região').getByText(APROXIMADA)).toBeVisible();
+  await expect(secao(page, 'Região da obra').getByText(APROXIMADA)).toBeVisible();
   await expect(bloco(page)).toContainText('Posição pelo centro da cidade: digite os km.');
   await expect(km(page)).toHaveValue('');
 

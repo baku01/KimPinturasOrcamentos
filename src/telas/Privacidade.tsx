@@ -15,7 +15,7 @@ export function Privacidade() {
       <p>
         Seus dados ficam só neste aparelho. A localização, o CEP, a rua desse CEP e a cidade vão
         para os serviços de mapa e de CEP quando você busca. Com a IA, o que você escreve, a obra,
-        a cidade, os itens e as lojas vão para o provedor escolhido.
+        a cidade, os itens e as lojas vão para o provedor escolhido. Para estimar o prazo, a cotação inclui áreas, demãos, jornada e tamanho da equipe.
       </p>
       <p>
         Preços de referência: {REFERENCIA.fonte}, {REFERENCIA.mes}. Mapas e lojas: <CreditoMapa />

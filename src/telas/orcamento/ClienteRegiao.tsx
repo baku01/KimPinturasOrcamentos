@@ -28,13 +28,7 @@ export function ClienteRegiao({
 
   return (
     <section id="sec-regiao" className="bloco" tabIndex={-1} aria-labelledby="titulo-regiao">
-      <h2 id="titulo-regiao">Cliente e região</h2>
-
-      <div className="grade">
-        <CampoTexto rotulo="Nome do cliente" valor={o.cliente.nome} aoMudar={cliente('nome')} autoComplete="off" />
-        <CampoTexto rotulo="Contato do cliente" valor={o.cliente.contato} aoMudar={cliente('contato')} autoComplete="off" />
-        <CampoTexto rotulo="Endereço da obra" valor={o.cliente.enderecoObra} aoMudar={cliente('enderecoObra')} autoComplete="off" />
-      </div>
+      <h2 id="titulo-regiao">Região da obra</h2>
 
       {o.regiao ? (
         <p className="destaque">
@@ -61,6 +55,15 @@ export function ClienteRegiao({
         semPosicao="Região definida. Não localizamos a cidade no mapa, então a busca de lojas fica indisponível."
         aoEscolher={usar}
       />
+
+      <details className="dados-opcionais">
+        <summary>Dados do cliente (opcional)</summary>
+        <div className="grade">
+          <CampoTexto rotulo="Nome do cliente" valor={o.cliente.nome} aoMudar={cliente('nome')} autoComplete="off" />
+          <CampoTexto rotulo="Contato do cliente" valor={o.cliente.contato} aoMudar={cliente('contato')} autoComplete="off" />
+          <CampoTexto rotulo="Endereço da obra" valor={o.cliente.enderecoObra} aoMudar={cliente('enderecoObra')} autoComplete="off" />
+        </div>
+      </details>
     </section>
   );
 }

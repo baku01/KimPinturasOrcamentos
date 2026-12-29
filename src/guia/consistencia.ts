@@ -262,7 +262,10 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
   );
   const primeiro = semPreco[0];
   if (primeiro) {
-    exigir('precos', `Falta o preço de ${String(semPreco.length)} material(is) que você compra.`, {
+    const texto = semPreco.length === 1
+      ? 'Falta o preço de 1 material que você compra.'
+      : `Faltam os preços de ${semPreco.length} materiais que você compra.`;
+    exigir('precos', texto, {
       rotulo: 'Preencher',
       tipo: 'abrir-item',
       alvo: primeiro.itemId,

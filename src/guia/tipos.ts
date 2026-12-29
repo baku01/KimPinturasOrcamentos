@@ -132,6 +132,7 @@ export interface RespostasGuia {
   execucao: 'normal' | 'dificil' | 'muito-dificil' | null; // 1 / 1,3 / 1,6 (hipótese)
   andaime: { alturaM: number | null; meses: number } | null | 'nao';
   materiais: 'profissional' | 'cliente' | null;
+  modalidade?: 'empreita' | 'diaria' | null; // ausente = guia de antes desta pergunta
   respondidas: string[];
   descartados: string[];
 }
