@@ -102,6 +102,10 @@ O resto daqueles documentos continua valendo.
     espera a troca de tela ou a reabertura do app. O cache prioriza a última versão que esteve ativa.
     As regras e os limites estão na seção 5 de `arquitetura.md`.
 
+25. **PDF do orçamento (29/12/2026).** Por decisão do usuário, o PDF explica os serviços e os
+    valores ao cliente, usa as cores do logo e sai sem assinatura, campo de aprovação ou seção
+    de responsabilidades. Os materiais indicam o que está incluído e o que o cliente compra.
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`

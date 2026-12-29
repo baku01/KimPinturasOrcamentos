@@ -1350,7 +1350,7 @@ describe('correções na mesma obra', () => {
     const id = doLugar(orcamento, 'muro', 'pintura-parede-externa')?.id;
     expect(r.areas.find((a) => a.servicoId === id)?.areaM2).toBe(24);
     const pdf = montarDocumento(orcamento, r, '2000-01-01', { detalhado: true });
-    expect(JSON.stringify(pdf.content)).toContain('Área informada: 24 m²');
+    expect(JSON.stringify(pdf.content)).toContain('"text":"Área informada: 24\u00a0m²"');
   });
 
   it('N6: problema geral alcança a sala sem apagar o mofo local', () => {
