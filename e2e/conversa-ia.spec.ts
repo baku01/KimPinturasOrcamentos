@@ -2501,20 +2501,31 @@ test('cada conversa guarda seu texto não enviado nesta aba e só o próprio env
   page,
   rede,
 }) => {
-  const nomeA = 'Cliente da sala';
-  const nomeB = 'Cliente da varanda';
-  const textoA = 'Pintar as paredes internas da casa com tinta lavável.';
-  const textoB = 'Preparar a varanda.\nConfirmar a cor antes da pintura.';
-  const resposta = 'Anotei as paredes da casa.';
-  const pedidos = simularIA(rede, 'openai', {
-    texto: resposta,
-    mudancas: [PAREDES_DE_DENTRO, CASA],
-  });
+  const nomeA = 'Quero pintar a sala';
+  const nomeB = 'Quero pintar o quarto';
+  const textoA = 'A sala mede 5 por 4 e terá tinta lavável.';
+  const textoB = 'Preparar o quarto.\nConfirmar a cor antes da pintura.';
+  const textoNovo = 'Ainda vou medir a varanda.';
+  const respostaA = 'Anotei a primeira obra.';
+  const respostaB = 'Anotei a segunda obra.';
+  const respostaFinal = 'Anotei as medidas da sala.';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: respostaA, mudancas: [PAREDES_DE_DENTRO, CASA] },
+    { texto: respostaB, mudancas: [PAREDES_DE_DENTRO, { tipo: 'imovel', imovel: 'apartamento' }] },
+    { texto: respostaFinal, mudancas: [medido('sala', 5, 4)] },
+  );
 
-  await comPerfil(page);
-  await salvarSimples(page, nomeA);
-  await salvarSimples(page, nomeB);
-  await guardarChave(page, 'openai');
+  await abrirComIA(page, 'openai');
+  await conta(page, nomeA, respostaA);
+  await expect(topo(page)).toContainText(nomeA);
+  await novaNoTopo(page).click();
+  await expect(page).toHaveURL(/#\/nova$/);
+  await expect(titulo(page, TITULO_CONVERSA)).toBeFocused();
+  await conta(page, nomeB, respostaB);
+  await expect(topo(page)).toContainText(nomeB);
+  expect(rede.pedidos).toHaveLength(2);
 
   const abrirPeloHistorico = async (nome: string, texto: string) => {
     await abrirHistorico(page);
@@ -2546,26 +2557,48 @@ test('cada conversa guarda seu texto não enviado nesta aba e só o próprio env
   await expect(escrever(page)).toHaveValue(textoB);
 
   await novaNoTopo(page).click();
+  await expect(page).toHaveURL(/#\/nova$/);
   await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(titulo(page, TITULO_CONVERSA)).toBeFocused();
   await expect(escrever(page)).toHaveValue('');
+  await escrever(page).fill(textoNovo);
+  await expect(page).toHaveURL(/#\/conversa\/[^/]+$/);
+  const enderecoNovo = page.url();
+  expect([enderecoA, enderecoB]).not.toContain(enderecoNovo);
+
+  await irParaTela(page, './#/config', 'Configurações');
+  await page.goBack();
+  await expect(page).toHaveURL(enderecoNovo);
+  await expect(escrever(page)).toHaveValue(textoNovo);
+  await page.reload();
+  await expect(page).toHaveURL(enderecoNovo);
+  await expect(escrever(page)).toHaveValue(textoNovo);
+  await expect(topo(page)).toContainText('Kim Pinturas');
+  await abrirHistorico(page);
+  const recentes = historico(page);
+  await expect(recentes.getByRole('list').getByRole('link')).toHaveCount(2);
+  await expect(recentes.locator(`a[href="${new URL(enderecoNovo).hash}"]`)).toHaveCount(0);
 
   await abrirPeloHistorico(nomeA, textoA);
-  expect(rede.pedidos).toEqual([]);
+  expect(rede.pedidos).toHaveLength(2);
+  expect(pedidos().map((pedido) => mensagemOpenAI(pedido).mensagem)).toEqual([nomeA, nomeB]);
   await enviar(page).click();
-  await expect(lista(page)).toContainText(resposta);
+  await expect(lista(page)).toContainText(respostaFinal);
   await expect(escrever(page)).toHaveValue('');
-  expect(pedidos().map((pedido) => mensagemOpenAI(pedido).mensagem)).toEqual([textoA]);
-  expect(rede.pedidos).toHaveLength(1);
+  expect(pedidos().map((pedido) => mensagemOpenAI(pedido).mensagem)).toEqual([nomeA, nomeB, textoA]);
+  expect(rede.pedidos).toHaveLength(3);
 
   await page.reload();
   await expect(page).toHaveURL(enderecoA);
+  await expect(topo(page)).toContainText(nomeA);
   await expect(lista(page)).toContainText(textoA);
   await expect(escrever(page)).toHaveValue('');
   await abrirPeloHistorico(nomeB, textoB);
   await page.reload();
   await expect(page).toHaveURL(enderecoB);
+  await expect(topo(page)).toContainText(nomeB);
   await expect(escrever(page)).toHaveValue(textoB);
-  expect(rede.pedidos).toHaveLength(1);
+  expect(rede.pedidos).toHaveLength(3);
 });
 
 /** O tamanho do Playwright pode mudar antes de o visualViewport e a ancoragem de rolagem assentarem. */
