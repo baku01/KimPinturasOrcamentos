@@ -392,9 +392,8 @@ test.describe('primeira pergunta no celular em pé', () => {
         const medir = () => {
           const rodape = document.querySelector<HTMLElement>('.conversa .rodape');
           const raiz = document.documentElement;
-          if (!rodape || raiz.style.getPropertyValue('--barra') !== `${rodape.offsetHeight}px`) {
-            return null;
-          }
+          const alturaDaBarra = parseFloat(raiz.style.getPropertyValue('--barra'));
+          if (!rodape || alturaDaBarra !== rodape.offsetHeight) return null;
           const caixas = [el, rodape, ...el.querySelectorAll('button')].map((alvo) => {
             const { x, y, width, height } = alvo.getBoundingClientRect();
             return [x, y, width, height];
@@ -411,10 +410,16 @@ test.describe('primeira pergunta no celular em pé', () => {
 
     const abrir = async (width: number, height: number) => {
       await page.setViewportSize({ width, height });
-      await page.goto('./');
+      // Mudar a query abre outro documento, sem reaproveitar a rolagem da largura anterior.
+      await page.goto(`./?largura=${width}#/nova`);
       await expect(turno.getByRole('heading', { name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true }))
         .toHaveAttribute('id', 'pergunta-elementos');
-      await expect(turno.getByRole('button', { pressed: false })).toHaveCount(11);
+      const opcoes = turno.locator('button.escolha');
+      await expect(opcoes).toHaveCount(ELEMENTOS_DA_OBRA.length);
+      for (const [indice, nome] of ELEMENTOS_DA_OBRA.entries()) {
+        await expect(opcoes.nth(indice)).toHaveAccessibleName(nome);
+        await expect(opcoes.nth(indice)).toHaveAttribute('aria-pressed', 'false');
+      }
       await expect(barra(page)).toContainText('0 respondidas');
       await esperarLayout();
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
@@ -467,6 +472,15 @@ test.describe('primeira pergunta no celular em pé', () => {
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     await naoEncoberto(page, ultima);
     await inteiroELivre(ultima);
+    // O degradê não participa do hit test, mas também precisa ficar abaixo do cartão.
+    await expect.poll(() => acoes.evaluate((faixa) => {
+      const cartao = faixa.parentElement?.querySelector('.escolha:last-child');
+      const degrade = getComputedStyle(faixa, '::before');
+      const altura = degrade.content === 'none' ? 0 : parseFloat(degrade.height);
+      return cartao
+        ? cartao.getBoundingClientRect().bottom + altura - faixa.getBoundingClientRect().top
+        : Infinity;
+    }), { message: 'Outra coisa inteira acima do degradê de Continuar' }).toBeLessThanOrEqual(0);
     await ultima.tap();
     await expect(ultima).toHaveAttribute('aria-pressed', 'true');
     await expect(continuar).toBeEnabled();
@@ -477,8 +491,10 @@ test.describe('primeira pergunta no celular em pé', () => {
     await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)))
       .toBe(2 * fonte);
     await esperarLayout();
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-      .toBeLessThanOrEqual(320);
+    await expect.poll(() => page.evaluate(() => {
+      const raiz = document.documentElement;
+      return raiz.scrollWidth - raiz.clientWidth;
+    })).toBeLessThanOrEqual(0);
     for (const nome of ELEMENTOS_DA_OBRA) {
       const opcao = botao(turno, nome);
       const { scrollWidth, clientWidth } = await opcao.evaluate((el) => ({
