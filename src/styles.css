@@ -873,6 +873,10 @@ progress {
   padding: 2rem 0 0.5rem;
 }
 
+.heroi.curto {
+  padding-top: 0;
+}
+
 .heroi img {
   border-radius: 0.875rem;
 }
@@ -1159,7 +1163,7 @@ button[aria-disabled='true'] {
   background: var(--fundo);
 }
 
-/* Na tela inicial o campo é o assunto: fica no meio da página. */
+/* No início o campo vem logo abaixo da primeira pergunta. */
 .rodape.solto {
   position: static;
 }
@@ -1258,16 +1262,28 @@ button.icone.enviar {
   text-align: center;
 }
 
-.exemplos {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.5rem;
+.msg .pergunta-ia {
+  font-size: 1.125rem;
 }
 
-.exemplos .nota {
+.msg .atalhos {
   margin: 0;
-  text-align: center;
+}
+
+.msg .atalhos button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.andamento-ia {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+}
+
+.andamento-ia button {
+  text-decoration: underline;
 }
 
 .msg {

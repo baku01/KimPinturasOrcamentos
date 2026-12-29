@@ -1,10 +1,18 @@
 // A conversa, no que é conta e texto: o que a tela mostra e faz, sem tocar no navegador.
 import { calcular, materiaisPorCor } from '../../calculo';
-import { avisosDaProposta } from '../../guia/consistencia';
+import { avisosDaProposta, exclusoesPorUmidade } from '../../guia/consistencia';
 import { pinturaDoComodo } from '../../guia/diagnostico';
+import {
+  filaDaEntrevista,
+  marcarPesquisa,
+  pesquisaFeita,
+  pular,
+  supostasDoPulo,
+} from '../../guia/entrevista';
 import { ambienteDoComodo, areaExterna, dimensoes, REFERENCIAS, tudoAzulejado } from '../../guia/medidas';
+import { montar } from '../../guia/montar';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
-import { novasRespostas, perguntas, type Pergunta } from '../../guia/perguntas';
+import { novasRespostas, perguntas, PULADA, type Pergunta } from '../../guia/perguntas';
 import type { RespostasGuia, Tamanho } from '../../guia/tipos';
 import type { PedidoConversa, RespostaConversa } from '../../ia/conversa';
 import type { Cotacao, ItemDePreco } from '../../ia/cotacao';
@@ -68,6 +76,41 @@ export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia 
   return { ...g, comodos: g.comodos.map((x) => (x === c ? { ...x, tamanho } : x)) };
 }
 
+/** Botão só quando um toque responde tudo: escolha única, cômodo de referência ou azulejo. */
+const umToqueResponde = (p: Pergunta): boolean =>
+  p.tipo === 'uma' || p.tipo === 'tamanho' || p.id.startsWith('azulejo:');
+
+const perguntaDoGuia = (p: Pergunta) => ({
+  pergunta: p.texto,
+  perguntaId: p.id,
+  respostas: umToqueResponde(p) ? p.opcoes.slice(0, 4).map((x) => x.rotulo) : [],
+});
+
+// Perguntas do app que trocam de texto sem trocar de id: um gasto por vez, e o ajudante.
+const TEXTOS_QUE_MUDAM = [
+  'Trabalha com ajudante?',
+  'Qual a diária do ajudante?',
+  'Quanto gasta por dia com transporte?',
+  'E com alimentação, quanto por dia?',
+];
+
+/** Na abertura e nas conversas antigas, só grava a pergunta quando a pessoa responde. */
+export function falasDaEntrevista(o: Orcamento, fila: Pergunta[]): MensagemConversa[] {
+  const falas = o.conversa ?? [];
+  const ultima = falas.at(-1);
+  const primeira = fila[0];
+  // Respondida por outro caminho (botões), a pergunta sai de cena. Conversa antiga não tem o id.
+  const item = fila.find((p) => p.id === ultima?.perguntaId);
+  const vencida =
+    ultima?.perguntaId &&
+    (!item || (item.texto !== ultima.pergunta && TEXTOS_QUE_MUDAM.includes(ultima.pergunta ?? '')));
+  if (!primeira || (ultima?.pergunta && !vencida)) return falas;
+  return [
+    ...falas,
+    { id: `pergunta-${ultima?.id ?? 'inicio'}`, de: 'ia', texto: '', ...perguntaDoGuia(primeira) },
+  ];
+}
+
 /** O que vai à IA; a mensagem nova, já sem dados pessoais, é a última do histórico. */
 export function pedidoDaConversa(
   o: Orcamento,
@@ -75,14 +118,24 @@ export function pedidoDaConversa(
   perfil: PerfilProfissional | null,
 ): PedidoConversa {
   const g = o.guia ?? novasRespostas();
-  const lista = perguntas(g, { perfil, temRegiao: o.regiao !== null });
-  const nova: Pick<MensagemConversa, 'de' | 'texto'> = { de: 'pessoa', texto: mensagem };
+  const fila = filaDaEntrevista(o, perfil);
+  const falas = falasDaEntrevista(o, fila);
+  // Sem fila, a pergunta que ficou no fim já foi respondida.
+  const feita = fila.length ? falas.at(-1) : undefined;
+  const nova: Pick<MensagemConversa, 'de' | 'texto' | 'pergunta'> = { de: 'pessoa', texto: mensagem };
   return {
-    historico: [...(o.conversa ?? []), nova]
+    historico: [...falas, nova]
       .slice(-MAX_HISTORICO)
-      .map(({ de, texto }) => ({ de, texto })),
+      .map(({ de, texto, pergunta }) => ({
+        de,
+        texto: de === 'ia' && pergunta ? [texto, pergunta].filter(Boolean).join('\n') : texto,
+      })),
     obra: obraParaIA(g),
-    faltam: lista.filter((p) => !g.respondidas.includes(p.id)).map((p) => p.texto),
+    faltam: fila.map((p, i) => ({ n: i + 1, pergunta: p.texto })),
+    ultima:
+      feita?.pergunta && feita.perguntaId
+        ? { id: feita.perguntaId, texto: feita.pergunta }
+        : null,
     opcoes: {
       referencias: REFERENCIAS.map(({ id, nome }) => ({ id, nome })),
       cores: NOMES_DAS_TINTAS,
@@ -111,7 +164,7 @@ export const mudouAObra = (antes: Orcamento, depois: Orcamento): boolean =>
 
 /** "Desfazer": a obra volta ao que era; o que é do cliente e a conversa ficam. */
 export const voltarObra = (atual: Orcamento, antes: Orcamento): Orcamento => ({
-  ...antes,
+  ...(pesquisaFeita(atual) ? marcarPesquisa(antes) : antes),
   cliente: atual.cliente,
   prestador: atual.prestador,
   validadeDias: atual.validadeDias,
@@ -245,13 +298,12 @@ export function desenhoDoLugar(o: Orcamento, id: string): DesenhoDoLugar | null 
   };
 }
 
-const minuscula = (s: string): string => s.charAt(0).toLocaleLowerCase('pt-BR') + s.slice(1);
 const semPonto = (s: string): string => s.replace(/[.\s]+$/, '');
 
-/** "Ainda falta: tamanho da sala, sua diária." */
-export function linhaDoQueFalta(g: RespostasGuia, lista: Pergunta[]): string | null {
-  const nomes = oQueFalta(g, lista).map((p) => minuscula(semPonto(rotuloDaPergunta(g, p))));
-  return nomes.length === 0 ? null : `Ainda falta: ${nomes.join(', ')}.`;
+/** Conta assuntos: o tamanho de três cômodos é uma pergunta só, como a IA faz. */
+export function andamentoDaEntrevista(fila: readonly Pick<Pergunta, 'id'>[]): string {
+  const n = new Set(fila.map((p) => p.id.split(':')[0])).size;
+  return n === 1 ? 'Falta 1 pergunta' : `Faltam ${n} perguntas`;
 }
 
 export const linhaDoSuposto = (supostos: string[]): string =>
@@ -319,6 +371,46 @@ export const premissasDaCotacao = (o: Orcamento): string =>
 
 export const temPrecoCotado = (r: Resultado): boolean =>
   r.materiais.some((m) => m.embalagens.some((e) => e.origem.tipo === 'ia'));
+
+const TUDO = 'Já tenho tudo.';
+const UMIDADE = 'Há umidade: o conserto se confirma em “Responder por botões”.';
+
+/** Com material, cidade e a pesquisa por fazer: o que se diz antes dela. Null se não cabe. */
+function antesDaPesquisa(o: Orcamento, r: Resultado): string | null {
+  // Serviço sem área: falta uma medida, e a cotação sairia incompleta.
+  if (r.areas.length < o.servicos.length || !o.regiao?.cidade.trim()) return null;
+  if (!haMaterialParaCotar(r) || pesquisaFeita(o) || temPrecoCotado(r)) return null;
+  // O preço do material é o que a pesquisa traz. O resto que trava o PDF é dito.
+  const resto = r.pendencias.filter(
+    (x) => x.motivo !== 'preco' || !o.insumos.some((i) => i.id === x.itemId),
+  );
+  const semMaterial = { ...r, pendencias: resto, total: resto.length ? null : r.parcial };
+  return pendenciasDoPdf(semMaterial) ?? TUDO;
+}
+
+// Orçamento só da edição avançada não tem entrevista, mesmo que uma mensagem crie um guia.
+const temObra = (g: RespostasGuia): boolean =>
+  g.elementos.length + g.comodos.length + g.externas.length > 0;
+
+/** A fila fechou sem pesquisar (pelos botões, ou com recusa): a conversa diz que falta o toque. */
+export function conviteParaCotar(o: Orcamento): string | null {
+  // Sem internet, a última fala já disse isso.
+  if (!o.guia || !temObra(o.guia) || o.conversa?.at(-1)?.texto.includes('Cotar materiais')) {
+    return null;
+  }
+  const pronta = antesDaPesquisa(o, calcular(o));
+  if (!pronta) return null;
+  const umidade = exclusoesPorUmidade(o).length > 0;
+  // Depois de uma recusa ou com umidade sem conserto, não se diz que está tudo certo.
+  const ressalva = umidade || !!o.conversa?.at(-1)?.recusados?.length;
+  return [
+    ressalva && pronta === TUDO ? '' : pronta,
+    'Toque em Cotar materiais para eu pesquisar os preços.',
+    umidade ? UMIDADE : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 /** A opção marcada vem primeiro; as outras seguem como vieram, da mais barata à mais cara. */
 export const ordemDasOpcoes = <T extends Pick<ItemDePreco, 'marcado'>>(opcoes: readonly T[]): T[] => [
@@ -388,21 +480,43 @@ export interface Turno {
   anuncio: string;
 }
 
+export const FECHAR = 'Fechar com o que já tem';
+
 /** Aplica o que a IA devolveu sobre o orçamento como está agora. */
 export function fecharTurno(a: {
   o: Orcamento;
   mensagem: string; // já sem dados pessoais
-  resposta: RespostaConversa;
+  resposta: RespostaConversa | null; // null ao fechar a entrevista sem chamar a IA
   perfil: PerfilProfissional | null;
   passo: Passo | null;
   ids: [pessoa: string, ia: string];
   aguardandoCidade?: boolean;
+  semRede?: boolean;
 }): Turno {
-  const { o, mensagem, resposta, perfil, passo, ids } = a;
+  const { o, mensagem, perfil, passo, ids } = a;
+  const doPerfil = perfil ?? PERFIL_INICIAL;
+  const fila = filaDaEntrevista(o, perfil);
+  const falas = falasDaEntrevista(o, fila);
+  const feita = falas.at(-1)?.perguntaId; // a pergunta que esta mensagem responde
+  const resposta: RespostaConversa = a.resposta ?? {
+    texto: 'Fechei com o que já temos.',
+    pergunta: '',
+    sobre: 0,
+    respostas: [],
+    mudancas: [],
+    suposicoes: [],
+    ignoradas: 0,
+    valorRecusado: false,
+    acao: 'nenhuma',
+    puladas: fila.map((_, i) => i + 1),
+  };
+  let texto = resposta.texto;
   let novo = o;
   let feitas: string[] = [];
   let supostas: string[] = [];
+  let puladas: Pergunta[] = [];
   const notas: string[] = [];
+  let pedidoIncompleto = resposta.ignoradas > 0 || resposta.valorRecusado;
   let proximo = passo;
 
   if (resposta.acao === 'desfazer') {
@@ -414,11 +528,63 @@ export function fecharTurno(a: {
       notas.push('Não há o que desfazer.');
     }
   } else {
-    const r = aplicarMudancas(o, resposta.mudancas, perfil ?? PERFIL_INICIAL);
-    novo = r.orcamento;
+    // Os números são da fila enviada. O "não sei" solto é da última pergunta feita.
+    const solto =
+      !resposta.puladas.length && /^(n[aã]o sei|tanto faz|pula)[.!]?$/i.test(mensagem);
+    const numeros = solto
+      ? [Math.max(fila.findIndex((p) => p.id === feita), 0) + 1]
+      : resposta.puladas;
+    puladas = fila.filter((_, i) => numeros.includes(i + 1));
+    // O pulo vale sobre a obra antiga: as mudanças renumeram cômodos e separam perguntas. A
+    // equipe e o que pintar não renumeram, e a própria mensagem pode dizê-los: pulam depois.
+    const fimDaMensagem = (id: string) => id === 'elementos' || id.startsWith('perfil-');
+    const antes = o.guia ?? novasRespostas();
+    const cedo = puladas.map((p) => p.id).filter((id) => !fimDaMensagem(id));
+    const tarde = puladas.map((p) => p.id).filter(fimDaMensagem);
+    const guia = cedo.length ? pular(antes, cedo) : antes;
+    const base = guia === antes ? o : montar(o, guia, doPerfil);
+    const r = aplicarMudancas(base, resposta.mudancas, doPerfil);
+    const meio = r.orcamento.guia ?? novasRespostas();
+    const fim = tarde.length ? pular(meio, tarde) : meio;
+    novo = fim === meio ? r.orcamento : montar(r.orcamento, fim, doPerfil);
     feitas = r.feitas;
-    supostas = [...new Set([...r.supostas, ...resposta.suposicoes])];
     notas.push(...r.recusadas);
+    pedidoIncompleto ||= r.recusadas.length > 0;
+    // A mensagem pode renumerar ou separar cômodos, e a marca do pulo vai junto: o id por
+    // cômodo que vale é o que o pulo pôs a mais em relação à mesma mensagem sem ele.
+    const semPulo = guia === antes ? r : aplicarMudancas(o, resposta.mudancas, doPerfil);
+    const jaPuladas = semPulo.orcamento.guia?.respondidas ?? meio.respondidas;
+    const nome = (id: string) => id.split(':')[0];
+    const nomesPulados = new Set(cedo.map(nome));
+    const renumeradas = meio.respondidas
+      .filter((x) => x.startsWith(PULADA) && !jaPuladas.includes(x))
+      .map((x) => x.slice(PULADA.length))
+      .filter((id) => id.includes(':') && nomesPulados.has(nome(id)));
+    const gerais = cedo.filter(
+      (id) => !id.includes(':') && guia.respondidas.includes(PULADA + id),
+    );
+    // Só o que ficou mesmo pulado: a própria mensagem pode ter respondido.
+    const assumidas = [...gerais, ...renumeradas].filter(
+      (id) =>
+        !novo.guia?.respondidas.includes(id) &&
+        !(id === 'regiao' && novo.regiao?.cidade.trim()),
+    );
+    // As frases saem da obra de agora, com os nomes de agora, como se o pulo ainda não fosse feito.
+    const semAsMarcas = meio.respondidas.filter(
+      (x) => !assumidas.some((id) => x === PULADA + id),
+    );
+    supostas = [
+      ...new Set([
+        ...r.supostas,
+        ...resposta.suposicoes,
+        ...supostasDoPulo({ ...meio, respondidas: semAsMarcas }, assumidas, novo.equipe),
+        ...supostasDoPulo(meio, tarde, novo.equipe),
+      ]),
+    ];
+    if (assumidas.includes('regiao')) notas.push('Falta informar a cidade da obra.');
+    if (tarde.includes('perfil-diaria') && fim.respondidas.includes(PULADA + 'perfil-diaria')) {
+      notas.push('Falta informar sua diária.');
+    }
     if (mudouAObra(o, novo)) proximo = { id: ids[1], antes: o, depois: novo };
   }
   if (resposta.ignoradas > 0) {
@@ -426,9 +592,14 @@ export function fecharTurno(a: {
   }
 
   const g = novo.guia ?? novasRespostas();
+  const restantes = filaDaEntrevista(novo, perfil);
+  const indispensavel = restantes.find(
+    (p) => (p.id === 'elementos' || p.id === 'comodos') && puladas.some((x) => x.id === p.id),
+  );
+  const primeira = indispensavel ?? restantes[0];
+  if (indispensavel) texto = 'Sem isso não dá para montar o orçamento.';
   let abrir: Turno['abrir'] = null;
   let cotar = false;
-  const pedidoIncompleto = notas.length > 0;
   if (resposta.acao === 'gerar-pdf') {
     const lista = perguntas(g, { perfil, temRegiao: novo.regiao !== null });
     const r = calcular(novo);
@@ -464,20 +635,73 @@ export function fecharTurno(a: {
     } else {
       cotar = true;
     }
+  } else if (
+    temObra(g) &&
+    !primeira &&
+    !pedidoIncompleto &&
+    resposta.acao === 'nenhuma' &&
+    // Só quando a mensagem encerrou a fila ou mexeu na obra: "quanto deu?" não pesquisa.
+    (fila.length > 0 || mudouAObra(o, novo))
+  ) {
+    const r = calcular(novo);
+    const lista = perguntas(g, { perfil, temRegiao: novo.regiao !== null }).filter(
+      (p) => !g.respondidas.includes(PULADA + p.id),
+    );
+    const semMedida = r.areas.length < novo.servicos.length;
+    const umidade = exclusoesPorUmidade(novo).length > 0;
+    const pronta = antesDaPesquisa(novo, r);
+    if (pronta) {
+      cotar = !a.semRede;
+      const pesquisa = cotar
+        ? `Vou pesquisar os preços em ${novo.regiao?.cidade.trim()}.`
+        : 'Para pesquisar os preços preciso de internet: quando voltar, toque em Cotar materiais.';
+      texto = `${pronta} ${pesquisa}`;
+    } else if (fila.length || semMedida) {
+      // Só umidade: não há o que somar, e o que falta é confirmar o conserto.
+      const falta =
+        umidade && !temConta(novo)
+          ? 'Para o PDF ainda falta confirmar o conserto da umidade.'
+          : faltaParaOPdf(g, lista, r, temConta(novo));
+      if (falta) texto = falta;
+      else if (!haMaterialParaCotar(r)) texto = 'Já tenho tudo. Confira e gere o PDF.';
+    }
+    if (umidade) {
+      notas.push(UMIDADE);
+    }
   }
 
   const [pessoa, ia] = ids;
+  const fala = falaDaIA(ia, texto, feitas, supostas, notas);
+  if (primeira && !(cotar && !novo.regiao?.cidade.trim())) {
+    // Valor recusado: a mesma pergunta, no texto do guia, para o número valer da segunda vez.
+    const repetida = resposta.valorRecusado
+      ? (restantes.find((p) => p.id === feita) ?? primeira)
+      : null;
+    const citada = fila[resposta.sobre - 1];
+    const alvo = restantes.find((p) => p.id === citada?.id) ?? primeira;
+    // O texto do assunto citado mudou (era o outro gasto): vale a pergunta do app.
+    const mudou = alvo.id === citada?.id && alvo.texto !== citada.texto;
+    const doGuia =
+      indispensavel ?? repetida ?? (!resposta.pergunta ? primeira : mudou ? alvo : null);
+    if (doGuia) {
+      Object.assign(fala, perguntaDoGuia(doGuia));
+    } else {
+      fala.pergunta = resposta.pergunta;
+      fala.perguntaId = alvo.id;
+      fala.respostas = alvo.id === 'regiao' ? [] : resposta.respostas;
+    }
+  }
   const conversa: MensagemConversa[] = [
-    ...(o.conversa ?? []),
+    ...falas,
     { id: pessoa, de: 'pessoa', texto: mensagem },
-    falaDaIA(ia, resposta.texto, feitas, supostas, notas),
+    fala,
   ];
   return {
     orcamento: { ...novo, conversa },
     passo: proximo,
     abrir,
     cotar,
-    anuncio: [resposta.texto, ...feitas, supostas.length ? linhaDoSuposto(supostas) : '', ...notas]
+    anuncio: [texto, ...feitas, supostas.length ? linhaDoSuposto(supostas) : '', ...notas, fala.pergunta]
       .filter(Boolean)
       .join('. ')
       .replace(/([.!?…])\. /g, '$1 '),

@@ -66,6 +66,12 @@ export function TelaOrcamento({ id }: { id: string | null }) {
   return <Editor inicial={inicial} />;
 }
 
+/** O endereço passa a ser o do rascunho: recarregar ou voltar reabre este. */
+export function adotarEndereco(id: string): void {
+  // Quem já saiu da edição, com o `hashchange` por chegar, não é puxado de volta.
+  if (window.location.hash.startsWith('#/orcamento/')) trocarEndereco(`/orcamento/${id}`);
+}
+
 const ETAPAS = [
   ['sec-regiao', 'Região'],
   ['sec-ambientes', 'Ambientes'],
@@ -90,8 +96,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
   useEffect(() => {
     if (!alterado) return;
     const gravou = gravarRascunho(o);
-    // Com rascunho, o endereço passa a ser o dele: recarregar ou voltar reabre este.
-    if (gravou) trocarEndereco(`/orcamento/${o.id}`);
+    if (gravou) adotarEndereco(o.id);
     // Enquanto não grava, sair da tela ou fechar pede confirmação.
     marcarSemRascunho(!gravou);
     // O aviso é um estado só: continua na tela sem se repetir a cada tecla.

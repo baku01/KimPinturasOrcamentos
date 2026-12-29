@@ -3,10 +3,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
+import { PESQUISA_FEITA } from '../src/guia/perguntas';
 import {
   CHAVE,
   LOJAS,
   ORIGEM,
+  adicionarComodo,
+  adicionarServico,
   artefato,
   barra,
   botao,
@@ -21,6 +24,7 @@ import {
   legivel,
   menoresQue44,
   menu,
+  novoOrcamento,
   salvar,
   secao,
   semCustosInternos,
@@ -33,13 +37,16 @@ import {
 import type { Pedido, Provedor, Rede, Resposta } from './apoio';
 import {
   BASE,
+  ESTADO,
   MEDIDO,
   cidade,
   comPerfil,
   conversar,
+  marcar,
   medida,
   perguntaAtiva,
   resultado,
+  tocar,
   total,
 } from './conversa';
 import { textoDoPdf } from './pdf';
@@ -69,7 +76,11 @@ const NOMES = {
   cotacao: 'Cotação',
   usar: 'Usar estes preços',
   descartar: 'Descartar',
-  exemplos: 'Toque num exemplo para começar:',
+  inicio: 'Qual o tipo de imóvel?',
+  fechar: 'Fechar com o que já tem',
+  pesquisar: 'Já tenho tudo. Vou pesquisar os preços em Cidade de Teste.',
+  semPesquisa: 'Já tenho tudo. Confira e gere o PDF.',
+  pronto: 'Pronto. Confira o total e gere o PDF.',
   aviso: (provedor: Provedor) =>
     `O que você escrever aqui vai para ${PROVEDOR[provedor]}, com a sua chave. Não escreva dados do cliente.`,
   tiradosTres: 'Tirei do texto antes de enviar: 3 dados pessoais.',
@@ -87,6 +98,10 @@ interface Turno {
   texto: string;
   mudancas?: Mudanca[];
   suposicoes?: string[];
+  pergunta?: string;
+  sobre?: number; // o `n` de "faltam" de que a pergunta trata
+  respostas?: string[];
+  puladas?: number[];
   acao?: 'nenhuma' | 'gerar-pdf' | 'cotar';
 }
 type Passo = Turno | Resposta;
@@ -232,9 +247,21 @@ function simularIA(
     const passo = await fila[proximo++];
     if (!passo) return json({ erro: 'pedido a mais' }, 500);
     if ('corpo' in passo) return passo;
-    return respostaDaIA(provedor, { mudancas: [], suposicoes: [], acao: 'nenhuma', ...passo });
+    return respostaDaIA(provedor, {
+      mudancas: [], suposicoes: [], pergunta: '', respostas: [], puladas: [], acao: 'nenhuma',
+      ...passo,
+    });
   });
   return () => rede.pedidos.filter((p) => p.origem === ORIGEM[provedor]);
+}
+
+function mensagemOpenAI(p: Pedido) {
+  const { input } = JSON.parse(p.corpo) as { input: { content: string }[] };
+  return JSON.parse(input.at(-1)?.content ?? '') as {
+    mensagem: string;
+    pergunta?: string; // a última feita, que a pessoa está respondendo
+    faltam: { n: number; pergunta: string }[];
+  };
 }
 
 function preso<T = Passo>(): { passo: Promise<T>; soltar: (passo: T) => void } {
@@ -256,11 +283,15 @@ const verDetalhes = (page: Page) => page.locator('summary').filter({ hasText: NO
 const cotar = (page: Page) => botao(barra(page), NOMES.cotar);
 const cotacao = (page: Page) => grupo(page, NOMES.cotacao);
 
-async function abrirComIA(page: Page, provedor: Provedor, diaria?: number): Promise<void> {
-  await comPerfil(page, diaria);
+async function abrirSemPerfil(page: Page, provedor: Provedor): Promise<void> {
   await guardarChave(page, provedor);
   await page.goto('./');
   await expect(escrever(page)).toBeVisible();
+}
+
+async function abrirComIA(page: Page, provedor: Provedor, diaria?: number): Promise<void> {
+  await comPerfil(page, diaria);
+  await abrirSemPerfil(page, provedor);
 }
 
 async function dizer(page: Page, texto: string): Promise<void> {
@@ -282,7 +313,7 @@ const rascunho = (page: Page) =>
   });
 
 interface Obra {
-  guia: { comodos: unknown[]; consertoAntes: boolean };
+  guia: { comodos: unknown[]; consertoAntes: boolean; respondidas: string[] };
   ambientes: unknown[];
   servicos: { ambienteId: string; catalogoId?: string }[];
   insumos: unknown[];
@@ -304,9 +335,217 @@ function formas(valor: string): string[] {
   return [escrito, semMilhar, semMilhar.replace(',', '.'), semMilhar.replace(',', '')];
 }
 
-// --- 1. Da frase ao PDF ---------------------------------------------------------------------
+// --- 1. Entrevista e PDF --------------------------------------------------------------------
 
-test('da frase ao PDF, com o mesmo total dos botões e nada da IA na proposta', async ({
+const CASA = { tipo: 'imovel', imovel: 'casa' };
+const elementos = (...incluir: string[]): Mudanca => ({
+  tipo: 'elementos', comodo: null, nome: null, incluir, tirar: [],
+});
+// Citar um cômodo não diz o que pintar: sem isto, "O que vai pintar?" continua em aberto.
+const PAREDES_DE_DENTRO = elementos('paredes-internas');
+const QUARTO = medido('quarto', 4, 3, { alturaM: 2.5, portas: 0, janelas: 0 });
+const PAREDES = [estado({ condicoes: ['conservada'] }), cor({ transicao: 'parecida' })];
+const ACESSO = [
+  { tipo: 'moveis', moveis: 'vazio', horas: null },
+  { tipo: 'piso', areaM2: null, proteger: true },
+  { tipo: 'execucao', execucao: 'normal' },
+];
+
+test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async ({
+  page,
+  rede,
+}, info) => {
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Uma casa.',
+      mudancas: [CASA],
+      pergunta: 'O que vamos pintar na casa?',
+      respostas: ['Paredes do quarto 4x3, sem vãos', 'Teto da sala'],
+    },
+    {
+      texto: 'Anotei o quarto.',
+      mudancas: [PAREDES_DE_DENTRO, medido('quarto', 4, 3, { portas: 0, janelas: 0 })],
+      pergunta: 'Como estão as paredes e a cor?',
+      respostas: ['Pintadas e boas, cor parecida', 'Reboco novo'],
+    },
+    {
+      texto: 'Anotei o estado e a cor.',
+      mudancas: PAREDES,
+      pergunta: 'Como é para trabalhar no quarto?',
+      respostas: ['Vazio, acesso normal, proteger o piso', 'Com móveis'],
+    },
+    {
+      texto: 'Vou incluir a proteção do piso.',
+      mudancas: ACESSO,
+      pergunta: 'Quem vai comprar o material?',
+      respostas: ['Eu compro', 'O cliente compra'],
+    },
+    {
+      texto: 'Você leva o material.',
+      mudancas: [material('profissional')],
+      pergunta: 'Em qual cidade devo pesquisar?',
+      sobre: 2,
+      respostas: [],
+    },
+    { texto: 'Anotei a cidade.', mudancas: [CIDADE] },
+    precos('openai'),
+  );
+  await abrirComIA(page, 'openai');
+  await expect(grupo(page, NOMES.inicio)).toBeVisible();
+  // Na abertura ainda não há contagem nem "Fechar": os dois vêm depois da primeira resposta.
+  await expect(lista(page)).not.toContainText(/Faltam? \d+ perguntas?/);
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
+  expect(pedidos()).toEqual([]);
+  const respostas = [
+    'Casa', 'Paredes do quarto 4x3, sem vãos', 'Pintadas e boas, cor parecida',
+    'Vazio, acesso normal, proteger o piso', 'Eu compro',
+  ];
+  for (const resposta of respostas) {
+    await botao(lista(page), resposta).click();
+    await expect(botao(lista(page), resposta)).toHaveCount(0);
+    if (resposta !== 'Casa') continue;
+    await expect(lista(page)).toContainText('Faltam 4 perguntas');
+    await expect(botao(page, NOMES.fechar)).toBeEnabled();
+  }
+  const pergunta = grupo(page, 'Em qual cidade devo pesquisar?');
+  await expect(pergunta.getByRole('button')).toHaveText(['Não sei']);
+  await expect(lista(page)).toContainText('Falta 1 pergunta');
+  expect(pedidos()).toHaveLength(respostas.length);
+  const cidade = 'Cidade de Teste, SP';
+  await conta(page, cidade, NOMES.pesquisar);
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  expect(pedidos()).toHaveLength(respostas.length + 2);
+  const enviadas = pedidos().slice(0, -1).map(mensagemOpenAI);
+  expect(enviadas.map((m) => m.mensagem)).toEqual([...respostas, cidade]);
+  expect(enviadas.map((m) => m.pergunta)).toEqual([
+    NOMES.inicio,
+    'O que vamos pintar na casa?',
+    'Como estão as paredes e a cor?',
+    'Como é para trabalhar no quarto?',
+    'Quem vai comprar o material?',
+    'Em qual cidade devo pesquisar?',
+  ]);
+  expect(enviadas.at(-1)?.faltam).toEqual([{ n: 1, pergunta: 'Em que cidade é a obra?' }]);
+  expect(pedidos().at(-1)?.corpo).toContain('web_search');
+  const antes = await total(page).innerText();
+  await botao(cotacao(page), NOMES.usar).click();
+  await expect(total(page)).not.toHaveText(antes);
+  await expect(cotacao(page)).toContainText(NOMES.pronto);
+  const depois = await total(page).innerText();
+  const pdf = await gerarEBaixarPdf(page, barra(page), artefato(info, 'proposta-entrevista.pdf'));
+  expect(textoDoPdf(pdf.bytes)).toContain(depois.replace(/\s/g, ''));
+});
+
+const DESCRICAO =
+  'Casa, quarto 4x3, altura 2,50, sem portas nem janelas. Paredes boas, cor parecida. ' +
+  'Vazio, proteger o piso, acesso normal.';
+
+test('tudo numa mensagem vai direto à pesquisa e recarregar não pesquisa de novo', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(
+    rede,
+    'anthropic',
+    {
+      texto: 'Anotei o quarto.',
+      mudancas: [
+        CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, material('profissional'), CIDADE,
+      ],
+    },
+    precos('anthropic'),
+    { texto: 'O total está no resumo.' },
+  );
+  await abrirComIA(page, 'anthropic');
+  await conta(page, DESCRICAO + ' Eu compro tudo, Cidade de Teste, SP.', NOMES.pesquisar);
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
+  expect(pedidos()).toHaveLength(2);
+  expect(pedidos()[1]?.corpo).toContain('web_search');
+  const consultas = pedidosDoMapa(rede).length;
+
+  // Sem aplicar preços, a única lembrança da pesquisa é a do próprio orçamento.
+  await page.reload();
+  await expect(lista(page)).toContainText(NOMES.pesquisar);
+  await expect(cotar(page)).toBeEnabled();
+  expect(pedidos()).toHaveLength(2);
+  await conta(page, 'quanto deu?', 'O total está no resumo.');
+  expect(pedidos()).toHaveLength(3);
+  expect(pedidos().filter((p) => p.corpo.includes('web_search'))).toHaveLength(1);
+  expect(pedidosDoMapa(rede)).toHaveLength(consultas);
+});
+
+test('sem pergunta da IA o guia pergunta, e "Não sei" vira suposição e sai da fila', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei o quarto.', mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO] },
+    { texto: 'Vou usar o padrão.', puladas: [1] },
+    { texto: 'Deixei a cidade em aberto.', puladas: [1] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, DESCRICAO, 'Anotei o quarto.');
+  const materiais = 'Quem compra o material?';
+  const cidade = 'Em que cidade é a obra?';
+  await expect(lista(page)).toContainText('Faltam 2 perguntas');
+  await expect(botao(grupo(page, materiais), 'Eu compro')).toBeEnabled();
+  await botao(grupo(page, materiais), 'Não sei').click();
+  await expect(lista(page)).toContainText('Supus: você compra o material.');
+  await expect(grupo(page, materiais)).toHaveCount(0);
+  await expect(lista(page)).toContainText('Falta 1 pergunta');
+  await expect(grupo(page, cidade)).toBeVisible();
+  await conta(page, 'pula', 'Falta informar a cidade da obra.');
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
+  expect(pedidos()).toHaveLength(3);
+  const [, segundo, terceiro] = pedidos().map(mensagemOpenAI);
+  expect(segundo?.mensagem).toBe('Não sei');
+  expect(segundo?.faltam).toEqual([{ n: 1, pergunta: materiais }, { n: 2, pergunta: cidade }]);
+  expect(terceiro?.faltam).toEqual([{ n: 1, pergunta: cidade }]);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+});
+
+test('fechar pula o restante e a pesquisa parada pode ser retomada pelo botão', async ({
+  page,
+  rede,
+}) => {
+  const parado = preso();
+  const pedidos = simularIA(
+    rede,
+    'anthropic',
+    { texto: 'Anotei o quarto.', mudancas: [CASA, QUARTO, CIDADE] },
+    parado.passo,
+    precos('anthropic'),
+  );
+  await abrirComIA(page, 'anthropic');
+  await conta(page, 'Casa, quarto 4x3, altura 2,50, sem vãos, Cidade de Teste SP', 'Anotei o quarto.');
+  await expect(lista(page)).toContainText('Faltam 7 perguntas');
+  await botao(page, NOMES.fechar).click();
+  await expect(lista(page)).toContainText(NOMES.pesquisar);
+  await expect(lista(page).getByText(/^Supus: /).last()).toContainText(
+    'vai pintar só paredes de dentro',
+  );
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
+  await expect(page.getByText('Pesquisando preços…', { exact: true })).toBeVisible();
+  await expect.poll(() => pedidos().length).toBe(2);
+  expect(pedidos()[1]?.corpo).toContain('web_search');
+  await botao(page, NOMES.parar).click();
+  await expect(situacao(page)).toHaveText('Cotação parada. Nada mudou.');
+  parado.soltar(precos('anthropic'));
+  await expect(cotacao(page)).toHaveCount(0);
+  await expect(cotar(page)).toBeEnabled();
+  await cotar(page).click();
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  expect(pedidos()).toHaveLength(3);
+  expect(pedidos()[2]?.corpo).toContain('web_search');
+});
+
+test('cliente compra tudo: sem pesquisa, PDF com o mesmo total dos botões e nada da IA', async ({
   page,
   rede,
 }, info) => {
@@ -314,38 +553,33 @@ test('da frase ao PDF, com o mesmo total dos botões e nada da IA na proposta', 
     rede,
     'anthropic',
     {
-      texto: 'Anotei o quarto. Como estão as paredes?',
-      mudancas: [
-        { tipo: 'imovel', imovel: 'casa' },
-        medido('quarto', 4, 3, { alturaM: 2.5, portas: 0, janelas: 0 }),
-      ],
+      texto: 'Anotei o quarto.',
+      pergunta: 'Como estão as paredes?',
+      respostas: ['Pintadas e boas', 'Descascando'],
+      mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO],
     },
     {
       texto: 'Anotei o resto da obra.',
-      mudancas: [
-        estado({ condicoes: ['conservada'] }),
-        cor({ transicao: 'parecida' }),
-        { tipo: 'moveis', moveis: 'vazio', horas: null },
-        { tipo: 'piso', areaM2: null, proteger: true },
-        { tipo: 'execucao', execucao: 'normal' },
-        material('cliente'),
-        CIDADE,
-      ],
+      mudancas: [...PAREDES, ...ACESSO, material('cliente'), CIDADE],
     },
     { texto: 'Vou gerar.', acao: 'gerar-pdf' },
   );
   await abrirComIA(page, 'anthropic');
   await conta(
     page,
-    'Casa, um quarto de 4 por 3 com pé-direito de 2,50, sem porta nem janela',
+    'Casa, pintar as paredes de um quarto de 4 por 3 com pé-direito de 2,50, sem porta nem janela',
     'Anotei o quarto.',
   );
   await conta(
     page,
     'Parede pintada e boa, cor parecida, vazio, protege o piso, o cliente compra o material, é em Cidade de Teste, SP',
-    'Anotei o resto da obra.',
+    NOMES.semPesquisa,
   );
   await expect(total(page)).toHaveText('R$ 457,91');
+  await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
+  await expect(cotar(page)).toHaveCount(0);
+  expect(pedidos()).toHaveLength(2);
+  expect(pedidosDoMapa(rede)).toEqual([]);
   const daIA = await total(page).innerText();
 
   await conta(page, 'gera o pdf', 'Vou gerar.');
@@ -385,7 +619,7 @@ test('da frase ao PDF, com o mesmo total dos botões e nada da IA na proposta', 
 
   // A mesma obra respondida só por botões, numa conversa nova.
   await page.goto('./#/nova');
-  await expect(page.getByText(NOMES.exemplos)).toBeVisible();
+  await expect(lista(page)).toContainText(NOMES.inicio);
   await porBotoes(page).click();
   await conversar(page, [...MEDIDO, ...BASE]);
   await expect(total(page)).toHaveText(daIA);
@@ -442,7 +676,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     const segundo = await total(page).innerText();
     await campo(page, 'Valor final (R$)').fill('4321,09');
     await expect(total(page)).toHaveText('R$ 4.321,09');
-    await conta(page, 'quanto deu?', 'Pode informar o valor de novo?');
+    await conta(page, 'quanto deu?', 'Informe o valor de novo.');
     await expect(total(page)).toHaveText('R$ 4.321,09');
     await expect(lista(page)).not.toContainText('Valor fechado');
 
@@ -595,7 +829,7 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
   page,
   rede,
 }) => {
-  simularIA(
+  const pedidos = simularIA(
     rede,
     'openai',
     {
@@ -624,10 +858,14 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
     'Supus: sala com 2,6 m de altura. Se não for assim, é só escrever.',
   );
   await expect(anotei(page).getByRole('button')).toHaveCount(0);
-  await expect(page.getByText(/^Ainda falta: tipo de imóvel,/)).toHaveText(
-    'Ainda falta: tipo de imóvel, portas e janelas da sala, estado das paredes.',
-  );
+  await expect(botao(grupo(page, NOMES.inicio), 'Casa')).toBeEnabled();
   await conta(page, 'não, a altura da sala é 2,80 m', 'Corrigi a altura.');
+  expect(pedidos().map(mensagemOpenAI)[1]?.faltam.slice(0, 4)).toEqual([
+    { n: 1, pergunta: NOMES.inicio },
+    { n: 2, pergunta: 'O que vai pintar?' },
+    { n: 3, pergunta: 'Sala: quantas portas e janelas?' },
+    { n: 4, pergunta: 'Como estão as paredes?' },
+  ]);
   await expect(anotei(page).last()).toContainText('Sala: 5 × 4 m, altura 2,8 m');
 
   const antes = await obra(page);
@@ -1071,7 +1309,6 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
   await expect(resultado(page)).toBeHidden();
   const antes = await total(page).innerText();
-  const obraAntes = await obra(page);
   const gravado = await rascunho(page);
   const privados = ['Zuleica Inventada', '91234', 'Rua Fictícia, 123', '31337', '-23.5', '-46.6'];
   for (const dado of privados) {
@@ -1085,6 +1322,11 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await expect(page.getByText('Procurando lojas perto…', { exact: true })).toBeVisible();
   await expect.poll(() => pedidosDoMapa(rede).length).toBe(1);
   expect(pedidos()).toHaveLength(1);
+  // Só a marca de pesquisa feita entra no rascunho antes de aceitar os preços.
+  const marcado = JSON.parse(gravado) as Obra & { conversa: unknown[] };
+  expect(marcado.guia.respondidas).not.toContain(PESQUISA_FEITA);
+  marcado.guia.respondidas.push(PESQUISA_FEITA);
+  expect(JSON.parse(await rascunho(page))).toStrictEqual(marcado);
   // Só duas lojas a 10 km. A terceira só aparece quando o raio dobra.
   mapa.soltar(json({ elements: LOJAS_DA_COTACAO.slice(0, 2) }));
   const cartao = cotacao(page);
@@ -1172,7 +1414,7 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await expect(previa).toHaveText(previaLocal);
   await conferir(page, 'cotação');
   await expect(total(page)).toHaveText(antes);
-  expect(await rascunho(page)).toBe(gravado);
+  expect(JSON.parse(await rascunho(page))).toStrictEqual(marcado);
 
   await botao(cartao, NOMES.usar).click();
   await expect(total(page)).not.toHaveText(antes);
@@ -1188,12 +1430,70 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   expect(texto).not.toMatch(/cotação|pesquisado|TintasFictícias|exemplo\.invalid/i);
 
   await botao(cartao, NOMES.desfazer).click();
-  await expect(lista(page)).toContainText('Desfiz: os preços voltaram aos de antes.');
+  const desfeito = 'Desfiz: os preços voltaram aos de antes.';
+  await expect(lista(page)).toContainText(desfeito);
   await expect(cartao).toHaveCount(0);
   await expect(total(page)).toHaveText(antes);
-  expect(await obra(page)).toEqual(obraAntes);
+  expect(JSON.parse(await rascunho(page))).toStrictEqual({
+    ...marcado,
+    conversa: [...marcado.conversa, { id: expect.any(String), de: 'ia', texto: desfeito }],
+  });
   expect(await rascunho(page)).not.toContain(PAGINA_LOCAL);
   expect(pedidos()).toHaveLength(2);
+});
+
+test('orçamento da edição avançada sem guia só pesquisa por toque e continua sem guia', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(rede, 'openai', { texto: 'O total está no resumo.' }, precos('openai'));
+  await guardarChave(page, 'openai');
+  await novoOrcamento(page);
+  await adicionarComodo(page);
+  await adicionarServico(page);
+  await usarCidade(page);
+  const inicial = JSON.parse(await rascunho(page)) as { id: string; servicos: unknown[] };
+  expect(inicial.servicos).toHaveLength(1);
+  expect(inicial).not.toHaveProperty('guia');
+  // A lista reabriria o rascunho na edição avançada.
+  await page.evaluate((id) => localStorage.setItem('orc:v1:conversa', id), inicial.id);
+  await page.goto('./#/');
+  await expect(cotar(page)).toBeEnabled();
+  await expect(lista(page)).toBeEmpty();
+  expect(pedidos()).toEqual([]);
+  await conta(page, 'quanto deu?', 'O total está no resumo.');
+  await expect(lista(page).getByRole('group')).toHaveCount(0);
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
+  expect(pedidos()).toHaveLength(1);
+  expect(pedidos().map((p) => mensagemOpenAI(p).faltam)).toEqual([[]]);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+  const gravado = await rascunho(page);
+  expect(JSON.parse(gravado)).not.toHaveProperty('guia');
+  await cotar(page).click();
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  expect(pedidos()).toHaveLength(2);
+  expect(pedidos()[1]?.corpo).toContain('web_search');
+  expect(await rascunho(page)).toBe(gravado);
+});
+
+test('só o app anuncia a pesquisa quando o modelo promete procurar nas lojas', async ({
+  page,
+  rede,
+}) => {
+  const promessa = 'Vou procurar nas lojas.';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei o quarto.', mudancas: [QUARTO, material('profissional')] },
+    { texto: promessa, acao: 'cotar' },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, 'quarto 4x3, altura 2,50, sem vãos, compro tudo', 'Anotei o quarto.');
+  await conta(page, 'cota aí', 'Entendi o pedido de cotação.');
+  await expect(perguntaAtiva(page)).toContainText('Em que cidade é a obra?');
+  await expect(page.locator('main')).not.toContainText(promessa);
+  expect(pedidos()).toHaveLength(2);
+  expect(pedidosDoMapa(rede)).toEqual([]);
 });
 
 test('"cota aí" pede a cidade e segue sem mapa; descartar e parar preservam a obra', async ({
@@ -1208,14 +1508,14 @@ test('"cota aí" pede a cidade e segue sem mapa; descartar e parar preservam a o
     rede,
     'anthropic',
     { texto: 'Anotei o quarto.', mudancas: [medido('quarto', 4, 3), material('profissional')] },
-    { texto: 'Vou procurar nas lojas.', acao: 'cotar' },
+    { texto: 'Entendi o pedido de cotação.', acao: 'cotar' },
     precos('anthropic'),
     parado.passo,
   );
   await abrirComIA(page, 'anthropic');
   await conta(page, 'quarto 4 por 3, eu compro o material', 'Anotei o quarto.');
   await expect(botao(barra(page), 'Cotar materiais')).toBeVisible();
-  await conta(page, 'cota aí', 'Vou procurar nas lojas.');
+  await conta(page, 'cota aí', 'Entendi o pedido de cotação.');
   await expect(perguntaAtiva(page)).toContainText('Em que cidade é a obra?');
   await expect(botao(perguntaAtiva(page), 'Deixar para depois')).toBeVisible();
   expect(pedidosDoMapa(rede)).toEqual([]);
@@ -1262,16 +1562,19 @@ test('sem chave a tela inicial não fala em IA', async ({ page, rede }) => {
   await expect(perguntaAtiva(page)).toBeVisible();
   await expect(formulario(page)).toHaveCount(0);
   await expect(escrever(page)).toHaveCount(0);
-  await expect(page.getByText(NOMES.exemplos)).toHaveCount(0);
+  await expect(botao(page, NOMES.fechar)).toHaveCount(0);
   await expect(porBotoes(page)).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(/\bIA\b/);
   expect(rede.pedidos).toEqual([]);
 });
 
 test('recarregar a página mantém a conversa', async ({ page, rede }) => {
+  const pergunta = 'O quarto fica em que tipo de imóvel?';
   const pedidos = simularIA(rede, 'anthropic', {
     texto: 'Anotei o quarto.',
     mudancas: [medido('quarto', 4, 3)],
+    pergunta,
+    respostas: ['Casa', 'Apartamento', 'R$ 300,00'],
   });
   await abrirComIA(page, 'anthropic');
   await conta(page, 'quarto 4 por 3', 'Anotei o quarto.');
@@ -1281,6 +1584,10 @@ test('recarregar a página mantém a conversa', async ({ page, rede }) => {
   await page.reload();
   await expect(lista(page)).toContainText('quarto 4 por 3');
   await expect(lista(page)).toContainText('Anotei o quarto.');
+  await expect(grupo(page, pergunta).getByRole('button')).toHaveText([
+    'Casa', 'Apartamento', 'Não sei',
+  ]);
+  await expect(grupo(page, NOMES.inicio)).toHaveCount(0);
   await expect(anotei(page)).toContainText('Quarto: 4 × 3 m');
   await expect(total(page)).toHaveText(valor);
   await expect(escrever(page)).toHaveValue('');
@@ -1326,12 +1633,15 @@ test('no tamanho do aparelho: campo à vista, foco, anúncio, alvos e sem rolage
   page,
   rede,
 }, info) => {
-  const resposta = 'Anotei a sala. Como estão as paredes?';
+  const resposta = 'Anotei a sala.';
+  const pergunta = 'A sala fica numa casa ou num apartamento?';
   const pedidos = simularIA(
     rede,
     'openai',
     {
       texto: resposta,
+      pergunta,
+      respostas: ['Casa', 'Apartamento', 'Outro'],
       mudancas: [medido('sala', 5, 4), material('profissional'), CIDADE],
       suposicoes: ['pé-direito comum'],
     },
@@ -1340,7 +1650,10 @@ test('no tamanho do aparelho: campo à vista, foco, anúncio, alvos e sem rolage
   await abrirComIA(page, 'openai');
   await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
   await expect(escrever(page)).toHaveCSS('font-size', '16px');
-  await expect(page.locator('.exemplos').getByRole('button')).toHaveCount(3);
+  await expect(lista(page)).toContainText(NOMES.inicio);
+  for (const nome of ['Casa', 'Apartamento', 'Comércio', 'Outro', 'Não sei']) {
+    await expect(botao(page, nome)).toBeEnabled();
+  }
   await expect(porBotoes(page)).toBeVisible();
   await campoEEnvioVisiveis(page);
   await conferir(page, 'início com IA');
@@ -1348,6 +1661,7 @@ test('no tamanho do aparelho: campo à vista, foco, anúncio, alvos e sem rolage
   await conta(page, 'sala 5 por 4', 'Anotei a sala.');
   await expect(escrever(page)).toBeFocused();
   await expect(page.locator('main > [aria-live="polite"]')).toContainText(resposta);
+  await expect(page.locator('main > [aria-live="polite"]')).toContainText(pergunta);
   await expect(cotar(page)).toBeVisible();
   await expect(botao(barra(page), 'Gerar PDF')).toBeVisible();
   await expect(resultado(page)).toBeHidden();
@@ -1416,8 +1730,15 @@ for (const width of [390, 1280]) {
   test(`fotos da conversa com IA em ${String(width)}px`, async ({ page, rede }, info) => {
     test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
     rede.simular(ORIGEM.overpass, () => json({ elements: LOJAS_DA_COTACAO.slice(0, 2) }));
+    const casa = {
+      texto: 'Anotei que é uma casa.',
+      mudancas: [CASA],
+      pergunta: 'O que você vai pintar na casa?',
+      respostas: ['Paredes de dentro', 'Paredes e tetos', 'Fachada', 'Portas'],
+    };
     const obraDaFoto = {
-      texto: 'Anotei a sala e o quarto. Falta alguma coisa?',
+      texto: 'Anotei a sala e o quarto.',
+      pergunta: 'Quantas portas e janelas tem cada um?',
       mudancas: [
         medido('sala', 5, 4),
         comodo('quarto', { porte: 'medio' }),
@@ -1428,15 +1749,27 @@ for (const width of [390, 1280]) {
       ],
       suposicoes: ['descascando em um quarto da parede'],
     };
-    simularIA(rede, 'anthropic', obraDaFoto, precos('anthropic'));
+    simularIA(rede, 'anthropic', casa, obraDaFoto, precos('anthropic'));
     await page.setViewportSize({ width, height: 844 });
     await abrirComIA(page, 'anthropic');
     await fotografar(page, info, 'ia-01-inicio');
 
+    await botao(grupo(page, NOMES.inicio), 'Casa').click();
+    await expect(grupo(page, casa.pergunta).getByRole('button')).toHaveText([
+      ...casa.respostas, 'Não sei',
+    ]);
+    if (width === 390) {
+      await expect(lista(page).getByText(casa.pergunta, { exact: true })).toBeInViewport();
+      await expect(grupo(page, casa.pergunta)).toBeInViewport({ ratio: 1 });
+      await expect(lista(page).getByText('Faltam 4 perguntas')).toBeInViewport();
+      await fotografar(page, info, 'ia-01-entrevista');
+    }
+
     await conta(page, 'sala 5 por 4 e um quarto descascando, tudo areia', 'Anotei a sala');
     await fotografar(page, info, 'ia-02-conversa-com-anotei');
 
-    await cotar(page).click();
+    await botao(page, NOMES.fechar).click();
+    await expect(lista(page)).toContainText(NOMES.pesquisar);
     await expect(cotacao(page).getByRole('checkbox', { name: /Tintas Fictícias/ })).toBeChecked();
     await fotografar(page, info, 'ia-03-cotacao', { inteira: true });
 
@@ -1447,3 +1780,440 @@ for (const width of [390, 1280]) {
     await fotografar(page, info, 'ia-04-resultado', { inteira: true });
   });
 }
+
+// --- 12. A entrevista, item por item --------------------------------------------------------
+
+const OBRA_DITA = `${DESCRICAO} O cliente compra o material, é em Cidade de Teste, SP.`;
+const OBRA = [
+  CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, material('cliente'), CIDADE,
+];
+
+// Sem gasto nenhum: 300,00 de diária + 12,00 + 30,00 + 25,31 = 367,31. Com 50,00 de transporte
+// em 2 dias: 400,00 + 16,00 + 40,00 + 33,74 = 489,74.
+test('sem perfil, um gasto por vez: valor recusado repete, "50" e "nada" entram', async ({
+  page,
+  rede,
+}) => {
+  const transporte = 'Quanto gasta por dia com transporte?';
+  const alimentacao = 'E com alimentação, quanto por dia?';
+  const recusado = 'Informe o valor de novo.';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei a obra e a diária.',
+      mudancas: [...OBRA, equipe({ diariaReais: 200, ajudantes: 0 })],
+    },
+    // Um valor que a pessoa não disse, seguido de outro assunto.
+    {
+      texto: 'Anotei um valor.',
+      mudancas: [equipe({ transporteReais: 30 })],
+      pergunta: 'E o material?',
+    },
+    { texto: 'Anotei o transporte.', mudancas: [equipe({ transporteReais: 50 })] },
+    { texto: 'Anotei a alimentação.', mudancas: [equipe({ alimentacaoReais: 0 })] },
+  );
+  await abrirSemPerfil(page, 'openai');
+  await conta(page, `${OBRA_DITA} Quero 200 por dia e trabalho sozinho.`, 'Anotei a obra e a diária.');
+  await expect(grupo(page, transporte).getByRole('button')).toHaveText(['Não sei']);
+  // Os dois gastos ocupam uma entrada só na fila, perguntada uma vez para cada.
+  await expect(lista(page)).toContainText('Falta 1 pergunta');
+  await expect(total(page)).toHaveText('R$ 367,31');
+
+  await conta(page, 'o de sempre', recusado);
+  await expect(grupo(page, transporte)).toBeVisible();
+  await expect(lista(page)).not.toContainText('E o material?');
+  await expect(total(page)).toHaveText('R$ 367,31');
+
+  await conta(page, '50', 'Anotei o transporte.');
+  await expect(anotei(page).last()).toContainText('Transporte por dia: R$ 50,00');
+  await expect(total(page)).toHaveText('R$ 489,74');
+  await expect(grupo(page, alimentacao).getByRole('button')).toHaveText(['Não sei']);
+
+  await conta(page, 'nada', NOMES.semPesquisa);
+  await expect(anotei(page).last()).toContainText('Alimentação por dia: R$ 0,00');
+  await expect(lista(page).getByText(recusado)).toHaveCount(1);
+  await expect(total(page)).toHaveText('R$ 489,74');
+  await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
+  expect(pedidos().map((p) => mensagemOpenAI(p).pergunta)).toEqual([
+    NOMES.inicio, transporte, transporte, alimentacao,
+  ]);
+});
+
+test('"Sim, um" ajudante: a diária dele é perguntada antes do fim', async ({ page, rede }) => {
+  const ajudante = 'Trabalha com ajudante?';
+  const diaria = 'Qual a diária do ajudante?';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei a obra.',
+      mudancas: [
+        ...OBRA,
+        equipe({ diariaReais: 200, transporteReais: 12, alimentacaoReais: 25 }),
+      ],
+      pergunta: ajudante,
+      respostas: ['Trabalho sozinho', 'Sim, um'],
+    },
+    { texto: 'Um ajudante.', mudancas: [equipe({ ajudantes: 1 })] },
+    { texto: 'Anotei a diária dele.', mudancas: [equipe({ diariaAjudanteReais: 150 })] },
+  );
+  await abrirSemPerfil(page, 'openai');
+  await conta(
+    page,
+    `${OBRA_DITA} Quero 200 por dia, gasto 12 de transporte e 25 de comida.`,
+    'Anotei a obra.',
+  );
+  await botao(grupo(page, ajudante), 'Sim, um').click();
+  await expect(grupo(page, diaria).getByRole('button')).toHaveText(['Não sei']);
+  await expect(lista(page)).not.toContainText('Já tenho tudo');
+  await expect(barra(page)).toContainText('Total parcial');
+
+  await conta(page, '150', NOMES.semPesquisa);
+  await expect(anotei(page).last()).toContainText('Ajudantes: 1 a R$ 150,00 por dia');
+  await expect(barra(page)).not.toContainText('Total parcial');
+  await expect(botao(barra(page), 'Gerar PDF')).toBeEnabled();
+  expect(pedidos().map((p) => mensagemOpenAI(p).pergunta)).toEqual([NOMES.inicio, ajudante, diaria]);
+});
+
+test('o que se responde pelos botões perde os botões na conversa e vem a próxima', async ({
+  page,
+  rede,
+}) => {
+  const daIA = 'E as paredes, como andam?';
+  const pedidos = simularIA(rede, 'anthropic', {
+    texto: 'Anotei o quarto.',
+    mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO],
+    pergunta: daIA,
+    respostas: ['Pintadas e boas', 'Descascando'],
+  });
+  await abrirComIA(page, 'anthropic');
+  await conta(
+    page,
+    'Casa, pintar as paredes de um quarto 4x3, altura 2,50, sem portas nem janelas',
+    'Anotei o quarto.',
+  );
+  await expect(botao(grupo(page, daIA), 'Descascando')).toBeEnabled();
+
+  await porBotoes(page).click();
+  await conversar(page, [[ESTADO, marcar('Pintada e boa')], ...BASE], {
+    ate: /como a cor vai mudar/,
+  });
+  await botao(page, NOMES.voltar).click();
+
+  await expect(grupo(page, daIA)).toHaveCount(0);
+  await expect(botao(lista(page), 'Descascando')).toHaveCount(0);
+  const seguinte = page.getByRole('group', { name: /como a cor vai mudar/ });
+  await expect(botao(seguinte, 'Não sei')).toBeEnabled();
+  expect(pedidos()).toHaveLength(1);
+});
+
+test('citar cômodos e pé-direito não responde o que pintar nem os tamanhos', async ({
+  page,
+  rede,
+}) => {
+  const pintar = 'O que vai pintar?';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei os cômodos.',
+      mudancas: [
+        CASA,
+        comodo('quarto', { quantidade: 2, alturaM: 2.6 }),
+        comodo('sala', { alturaM: 2.6 }),
+      ],
+    },
+    { texto: 'Só as paredes.', mudancas: [PAREDES_DE_DENTRO] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, 'Casa, 2 quartos e sala, pé-direito 2,60', 'Anotei os cômodos.');
+  await expect(grupo(page, pintar).getByRole('button')).toHaveText(['Não sei']);
+
+  await conta(page, 'só as paredes', 'Só as paredes.');
+  await expect(grupo(page, pintar)).toHaveCount(0);
+  await expect(page.getByRole('group', { name: /: qual o tamanho\?$/ })).toBeVisible();
+  await expect(lista(page)).not.toContainText('Já tenho tudo');
+  // Seis perguntas de tamanho e vãos valem dois assuntos: são 9 no total, não 13.
+  await expect(lista(page)).toContainText('Faltam 9 perguntas');
+  const [, segundo] = pedidos().map(mensagemOpenAI);
+  expect(segundo?.faltam.map((p) => p.pergunta)).toEqual(
+    expect.arrayContaining([
+      pintar,
+      'Quarto 1: qual o tamanho?',
+      'Quarto 2: qual o tamanho?',
+      'Sala: qual o tamanho?',
+    ]),
+  );
+});
+
+test('fechar com o que já tem diz em "Supus" tudo o que assumiu e mexe no preço', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(
+    rede,
+    'anthropic',
+    {
+      texto: 'Anotei os cômodos.',
+      mudancas: [
+        CASA,
+        elementos('paredes-internas', 'tetos'),
+        // Pé-direito alto: o andaime também entra na fila.
+        comodo('quarto', { alturaM: 3.5 }),
+        comodo('banheiro'),
+        equipe({ diariaReais: 200 }),
+        CIDADE,
+      ],
+    },
+    precos('anthropic'),
+  );
+  await abrirSemPerfil(page, 'anthropic');
+  await conta(
+    page,
+    'Casa, paredes e teto de um quarto com pé-direito de 3,50 e de um banheiro, ' +
+      '200 por dia, Cidade de Teste SP',
+    'Anotei os cômodos.',
+  );
+  await botao(page, NOMES.fechar).click();
+  await expect(lista(page)).toContainText(NOMES.pesquisar);
+  const suposto = lista(page).getByText(/^Supus: /).last();
+  for (const assumido of [
+    'tamanho no olho',
+    'porta',
+    'janela',
+    'azulejo',
+    'paredes em bom estado',
+    'teto em bom estado',
+    'cor parecida',
+    'lugar sem móveis',
+    'sem proteção de piso',
+    'acesso normal',
+    'sem andaime',
+    'sem ajudante',
+    'sem gasto com transporte e alimentação',
+    'você compra o material',
+  ]) {
+    await expect(suposto).toContainText(assumido);
+  }
+  await expect.poll(() => pedidos().length).toBe(2);
+});
+
+test('fachada sem medida: nada de "Já tenho tudo" nem pesquisa sozinha', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(rede, 'openai', {
+    texto: 'Anotei a obra.',
+    mudancas: [
+      CASA,
+      elementos('paredes-internas', 'fachada'),
+      QUARTO,
+      ...PAREDES,
+      ...ACESSO,
+      material('profissional'),
+      CIDADE,
+    ],
+  });
+  await abrirComIA(page, 'openai');
+  await conta(
+    page,
+    `${DESCRICAO} Tem a fachada também. Eu compro tudo, Cidade de Teste, SP.`,
+    'Anotei a obra.',
+  );
+  await botao(page, NOMES.fechar).click();
+  const ultima = lista(page).locator(':scope > li').last();
+  await expect(ultima).toContainText(/falta/i);
+  await expect(ultima).toContainText(/fachada/i);
+  await expect(lista(page)).not.toContainText('Já tenho tudo');
+  await expect(botao(barra(page), 'Gerar PDF')).toBeDisabled();
+  expect((await obra(page)).guia.respondidas).not.toContain(PESQUISA_FEITA);
+  expect(pedidos()).toHaveLength(1);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+});
+
+test('orçamento que já estava completo: "quanto deu?" mostra a resposta e não pesquisa', async ({
+  page,
+  rede,
+}) => {
+  const resposta = 'O total está no resumo.';
+  const pedidos = simularIA(rede, 'openai', { texto: resposta });
+  // Feito pelos botões, antes de haver chave.
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, [[/compra o material/, tocar('Eu compro')], ...MEDIDO, ...BASE]);
+  await expect(total(page)).toHaveText('R$ 828,18');
+
+  await guardarChave(page, 'openai');
+  await page.goto('./');
+  await botao(page, NOMES.voltar).click();
+  await conta(page, 'quanto deu?', resposta);
+  // A conversa convida ao toque, mas não anuncia nem começa a pesquisa.
+  await expect(lista(page)).toContainText('Toque em Cotar materiais para eu pesquisar os preços.');
+  await expect(lista(page)).not.toContainText('Vou pesquisar');
+  await expect(cotar(page)).toBeEnabled();
+  await expect(total(page)).toHaveText('R$ 828,18');
+  expect((await obra(page)).guia.respondidas).not.toContain(PESQUISA_FEITA);
+  expect(pedidos().map((p) => mensagemOpenAI(p).faltam)).toEqual([[]]);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+});
+
+test('pergunta do app que um toque não responde só oferece "Não sei"', async ({ page, rede }) => {
+  simularIA(rede, 'openai', {
+    texto: 'Anotei o quarto.',
+    mudancas: [CASA, PAREDES_DE_DENTRO, medido('quarto', 4, 3, { alturaM: 2.5 })],
+  });
+  await abrirComIA(page, 'openai');
+  await conta(page, 'Casa, paredes de um quarto 4x3, altura 2,50', 'Anotei o quarto.');
+  await expect(grupo(page, 'Quarto: quantas portas e janelas?').getByRole('button')).toHaveText([
+    'Não sei',
+  ]);
+});
+
+test('sem internet, fechar com o que já tem não gasta a pesquisa', async ({
+  page,
+  context,
+  rede,
+}) => {
+  const pedidos = simularIA(rede, 'openai', {
+    texto: 'Anotei o quarto.',
+    mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO, CIDADE],
+  });
+  await abrirComIA(page, 'openai');
+  await conta(
+    page,
+    'Casa, paredes de um quarto 4x3, altura 2,50, sem vãos, Cidade de Teste, SP',
+    'Anotei o quarto.',
+  );
+  const fechar = botao(page, NOMES.fechar);
+  await expect(fechar).toBeEnabled();
+  await context.setOffline(true);
+  await expect(formulario(page).getByText(NOMES.semInternet, { exact: true })).toBeVisible();
+  // Desligar o botão ou fechar sem pesquisar valem; marcar a pesquisa como feita, não.
+  if (await fechar.isEnabled()) await fechar.click();
+  expect((await obra(page)).guia.respondidas).not.toContain(PESQUISA_FEITA);
+  expect(pedidos()).toHaveLength(1);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+  await context.setOffline(false);
+});
+
+// --- 13. Segunda revisão --------------------------------------------------------------------
+
+test('perfil com ajudante sem diária: "Não sei" não vira "sem ajudante" e a diária é cobrada', async ({
+  page,
+  rede,
+}) => {
+  const diaria = 'Qual a diária do ajudante?';
+  simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei a obra.', mudancas: OBRA },
+    { texto: 'Deixei em aberto.', puladas: [1] },
+  );
+  await abrirComIA(page, 'openai', 30000);
+  // Configurações aceita um ajudante com a diária dele em branco.
+  await page.evaluate(() => {
+    const config = JSON.parse(localStorage.getItem('orc:v1:config') ?? '') as {
+      perfil: { ajudantes: number };
+    };
+    config.perfil.ajudantes = 1;
+    localStorage.setItem('orc:v1:config', JSON.stringify(config));
+  });
+  await page.reload();
+  await conta(page, OBRA_DITA, 'Anotei a obra.');
+  expect((await obra(page)).equipe).toMatchObject({
+    outros: [{ funcao: 'ajudante', quantidade: 1, diaria: null }],
+  });
+
+  await botao(grupo(page, diaria), 'Não sei').click();
+  await expect(lista(page).locator(':scope > li').last()).toContainText(
+    /falta[^.]*(diária do ajudante|diária de quem trabalha)/i,
+  );
+  await expect(lista(page)).not.toContainText(/sem ajudante/i);
+  await expect(barra(page)).toContainText('Total parcial');
+  await expect(botao(barra(page), 'Gerar PDF')).toBeDisabled();
+});
+
+test('fila fechada pelos botões: ao voltar o app manda tocar em Cotar e nada sai sozinho', async ({
+  page,
+  rede,
+}) => {
+  const materiais = 'Quem compra o material?';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei o quarto.',
+      mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, CIDADE],
+    },
+    precos('openai'),
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, `${DESCRICAO} É em Cidade de Teste, SP.`, 'Anotei o quarto.');
+  await expect(grupo(page, materiais)).toBeVisible();
+
+  await porBotoes(page).click();
+  await conversar(page, [[/compra o material/, tocar('Eu compro')], ...BASE]);
+  await botao(page, NOMES.voltar).click();
+
+  await expect(lista(page)).toContainText(
+    'Já tenho tudo. Toque em Cotar materiais para eu pesquisar os preços.',
+  );
+  await expect(grupo(page, materiais)).toHaveCount(0);
+  await expect(cotar(page)).toBeEnabled();
+  expect((await obra(page)).guia.respondidas).not.toContain(PESQUISA_FEITA);
+  expect(pedidos()).toHaveLength(1);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+
+  await cotar(page).click();
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  expect(pedidos()).toHaveLength(2);
+  expect(pedidos()[1]?.corpo).toContain('web_search');
+});
+
+test('com a cotação aberta, só "Usar estes preços" é botão principal', async ({ page, rede }) => {
+  simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei a obra.',
+      mudancas: [
+        CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, material('profissional'), CIDADE,
+      ],
+    },
+    precos('openai'),
+  );
+  await abrirComIA(page, 'openai');
+  await dizer(page, `${DESCRICAO} Eu compro tudo, Cidade de Teste, SP.`);
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  await expect(page.locator('.principal:visible')).toHaveText([NOMES.usar]);
+});
+
+test('"Supus" diz de qual cômodo é o "bom estado" quando outro tem estado próprio', async ({
+  page,
+  rede,
+}) => {
+  simularIA(rede, 'openai', {
+    texto: 'Anotei os cômodos.',
+    mudancas: [
+      CASA,
+      PAREDES_DE_DENTRO,
+      QUARTO,
+      medido('sala', 5, 4, { alturaM: 2.5 }),
+      estado({ comodo: 'quarto', condicoes: ['descascando'], parte: '25' }),
+      material('cliente'),
+      CIDADE,
+    ],
+  });
+  await abrirComIA(page, 'openai');
+  await conta(
+    page,
+    'Casa, paredes de um quarto 4x3 e de uma sala 5x4, altura 2,50. O quarto está descascando. ' +
+      'O cliente compra o material, Cidade de Teste, SP',
+    'Anotei os cômodos.',
+  );
+  await botao(page, NOMES.fechar).click();
+  await expect(lista(page).getByText(/^Supus: /).last()).toContainText(
+    'Sala: paredes em bom estado',
+  );
+});

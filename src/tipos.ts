@@ -217,6 +217,9 @@ export interface MensagemConversa {
   id: string;
   de: 'pessoa' | 'ia';
   texto: string;
+  pergunta?: string;
+  perguntaId?: string; // id da pergunta da fila de que a fala trata
+  respostas?: string[];
   anotado?: string[];
   supostos?: string[];
   recusados?: string[];

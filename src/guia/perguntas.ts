@@ -158,6 +158,10 @@ export const TINTA_CLIENTE = 'tinta-cliente';
 export const TINTA_PROFISSIONAL = 'tinta-profissional';
 export const LADO_MEDIDO = 'lado-medido:';
 export const ESTADO_PERDIDO = 'estado-perdido:';
+export const PULADA = 'pulada:';
+/** Com `transporte` ou `alimentacao`: o gasto que a conversa ainda não ouviu. */
+export const GASTO_EM_ABERTO = 'gasto-em-aberto:';
+export const PESQUISA_FEITA = 'entrevista:pesquisa-feita';
 // Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
 export const MEDIDA_DITA = 'medida-dita:';
 
@@ -795,11 +799,15 @@ function unirComodoUnico(r: RespostasGuia): RespostasGuia {
   const [c, outro] = r.comodos;
   if (!c?.diagnostico || outro || r.respondidas.includes(TETO_GERAL + c.id)) return r;
   const dele = DO_DIAGNOSTICO.filter((nome) => r.respondidas.includes(`${nome}:${c.id}`));
+  // O que foi pulado no cômodo continua pulado quando passa a ser o geral.
+  const puladas = DO_DIAGNOSTICO.map((nome) => PULADA + nome).filter((x) =>
+    r.respondidas.includes(`${x}:${c.id}`),
+  );
   // Marcado como diferente mas ainda não descrito: vale o geral.
   if (
     !dele.includes('estado') && !dele.includes('teto') &&
     !umida(c.diagnostico) && c.teto !== 'umidade'
-  ) return r;
+  ) return { ...r, respondidas: [...r.respondidas, ...puladas] };
   const { diagnostico, teto, tetoParte, ...comodo } = c;
   const trocadas = new Set(dele.flatMap((nome) => [nome, `${nome}:${c.id}`]));
   return {
@@ -808,7 +816,7 @@ function unirComodoUnico(r: RespostasGuia): RespostasGuia {
     paredes: diagnostico,
     teto: teto ?? r.teto,
     tetoParte: teto ? tetoParte : r.tetoParte,
-    respondidas: [...r.respondidas.filter((id) => !trocadas.has(id)), ...dele],
+    respondidas: [...r.respondidas.filter((id) => !trocadas.has(id)), ...dele, ...puladas],
   };
 }
 
@@ -993,11 +1001,15 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     respondidas: r.respondidas.filter(
       (id) =>
         id.startsWith(GERADO) ||
+        id === PESQUISA_FEITA ||
+        id === PULADA + 'regiao' ||
+        (id.startsWith(PULADA) && validas.has(id.slice(PULADA.length))) ||
         (id.startsWith(ESTADO_PERDIDO) && r.comodos.length > 0) ||
         (id.startsWith(TETO_GERAL) && r.comodos.some((c) => c.teto && id === TETO_GERAL + c.id)) ||
         (id.startsWith(MEDIDA_DITA) &&
           [...r.comodos, ...r.externas].some((x) => id.startsWith(`${MEDIDA_DITA}${x.id}:`))) ||
         id.startsWith(EQUIPE_DITA) ||
+        id.startsWith(GASTO_EM_ABERTO) ||
         id === TINTA_CLIENTE ||
         id === TINTA_PROFISSIONAL ||
         (id.startsWith(LADO_MEDIDO) &&
@@ -1035,6 +1047,8 @@ export function responder(
       ...gravado.respondidas.filter(
         (x) =>
           x !== id &&
+          x !== PULADA + id &&
+          !(id === 'perfil-gastos' && x.startsWith(GASTO_EM_ABERTO)) &&
           !((estadoInterno || id.startsWith('teto')) && x === ESTADO_PERDIDO + superficie) &&
           !(p.id.startsWith('teto:') && x === TETO_GERAL + p.alvo) &&
           !(novaUmidade && x === 'conserto-umidade') &&

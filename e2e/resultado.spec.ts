@@ -5,13 +5,16 @@ import type { Locator, Page } from '@playwright/test';
 import {
   PRECO_POR_LITRO,
   TINTA,
+  adicionarExtra,
   artefato,
   baixarPdf,
   barra,
   botao,
   campo,
+  doResumo,
   expect,
   grupo,
+  novoOrcamento,
   secao,
   semCustosInternos,
   test,
@@ -20,6 +23,7 @@ import {
   BASE,
   MEDIDO,
   comPerfil,
+  continuar,
   conversar,
   mais,
   marcar,
@@ -289,4 +293,84 @@ test('valor final livre: os avisos acompanham e apagar volta ao sugerido', async
   await expect(final).toHaveValue('');
   await expect(total(page)).toHaveText('R$ 457,91');
   await expect(medida(page, 'Lucro')).toContainText('R$ 31,55');
+});
+
+// Só em reais o ponto de milhar entra durante a digitação. Tudo aqui é tecla por tecla.
+test('em reais o número se formata enquanto se digita; em m² não', async ({ page }) => {
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, [
+    [
+      /qual o tamanho/,
+      async (turno) => {
+        await botao(turno, 'Sei os m²').click();
+        const paredes = campo(turno, 'Paredes (m²)');
+        await paredes.pressSequentially('1500');
+        await expect(paredes).toHaveValue('1500');
+        await paredes.fill('35');
+        await continuar(turno);
+      },
+    ],
+    ...BASE,
+  ]);
+
+  const final = campo(secao(page, 'Resultado'), 'Valor final (R$)');
+  await final.pressSequentially('150');
+  await expect(final).toHaveValue('150');
+  await final.pressSequentially('0');
+  await expect(final).toHaveValue('1.500');
+  await expect(total(page)).toHaveText('R$ 1.500,00');
+
+  // A vírgula abre os centavos, e só cabem dois.
+  await final.pressSequentially(',');
+  await expect(final).toHaveValue('1.500,');
+  await final.pressSequentially('999');
+  await expect(final).toHaveValue('1.500,99');
+  await expect(total(page)).toHaveText('R$ 1.500,99');
+
+  // No meio do número: se o cursor pulasse para o fim, o "3" não entraria.
+  for (let i = 0; i < 6; i++) await final.press('ArrowLeft'); // até logo depois do "1."
+  await final.pressSequentially('2');
+  await expect(final).toHaveValue('12.500,99');
+  await final.pressSequentially('3');
+  await expect(final).toHaveValue('123.500,99');
+  await expect(total(page)).toHaveText('R$ 123.500,99');
+
+  // Apagar por cima do ponto: ele fica, o cursor passa para antes, e o próximo apaga o "3".
+  await final.press('ArrowRight');
+  await final.press('Backspace');
+  await expect(final).toHaveValue('123.500,99');
+  await final.press('Backspace');
+  await expect(final).toHaveValue('12.500,99');
+  await expect(total(page)).toHaveText('R$ 12.500,99');
+
+  // Preço: num orçamento sem percentuais, o total é o próprio valor digitado.
+  await novoOrcamento(page);
+  await adicionarExtra(page);
+  await campo(page, 'Despesas (% sobre o custo)').fill('0');
+  await campo(page, 'Lucro (% sobre o custo)').fill('0');
+  const preco = campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)');
+
+  // O ponto digitado fica na tela e vale como decimal; ao sair do campo vira vírgula.
+  await preco.pressSequentially('31.96');
+  await expect(preco).toHaveValue('31.96');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 31,96');
+  await preco.blur();
+  await expect(preco).toHaveValue('31,96');
+
+  await preco.selectText();
+  await preco.pressSequentially('300');
+  await preco.blur();
+  await expect(preco).toHaveValue('300');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 300,00');
+
+  await preco.selectText();
+  await preco.pressSequentially('2350');
+  await expect(preco).toHaveValue('2.350');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 2.350,00');
+
+  // Com o ponto do milhar já posto, o ponto digitado abre os centavos.
+  await preco.pressSequentially('.5');
+  await expect(preco).toHaveValue('2.350,5');
+  await expect(doResumo(page, 'Total')).toHaveText('R$ 2.350,50');
 });

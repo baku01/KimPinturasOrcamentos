@@ -68,17 +68,20 @@ export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void)
   const trabalhadores = navigator.serviceWorker;
   const recarregar = () => location.reload();
   let aceitou = false;
-  let haviaControle = Boolean(trabalhadores.controller);
+  let anterior = trabalhadores.controller;
 
   trabalhadores.addEventListener('controllerchange', () => {
+    const atual = trabalhadores.controller;
     if (aceitou) recarregar();
-    // Trocou por aceite em outra aba: oferece recarregar, sem forçar.
-    else if (haviaControle) aoHaverVersaoNova(recarregar);
-    // A primeira instalação não é uma versão nova.
-    haviaControle = true;
+    // Trocou por aceite em outra aba: oferece recarregar, sem forçar. A primeira instalação não
+    // é uma versão nova, mesmo que o aviso dela chegue duas vezes (visto no WebKit).
+    else if (anterior && atual !== anterior) aoHaverVersaoNova(recarregar);
+    anterior = atual;
   });
 
   const oferecer = (novo: ServiceWorker) => {
+    // Na primeira instalação o `claim` pode chegar antes do aviso de "installed".
+    if (novo === trabalhadores.controller) return;
     aoHaverVersaoNova(() => {
       if (novo.state !== 'installed') {
         recarregar(); // já foi ativada em outra aba

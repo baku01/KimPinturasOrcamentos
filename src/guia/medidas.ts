@@ -61,6 +61,16 @@ export const REFERENCIAS: Referencia[] = [
   referencia('garagem-2', 'Garagem de 2 carros', 'garagem', [5, 5.5], [30, 35], 'hipotese'),
 ];
 
+export const POR_PORTE: Record<TipoComodo, [string, string, string]> = {
+  quarto: ['quarto-p', 'quarto-m', 'quarto-g'],
+  sala: ['sala-p', 'sala-m', 'sala-g'],
+  cozinha: ['cozinha-p', 'cozinha-m', 'cozinha-g'],
+  banheiro: ['banheiro-p', 'banheiro-m', 'banheiro-g'],
+  corredor: ['corredor', 'corredor', 'corredor'],
+  garagem: ['garagem-1', 'garagem-1', 'garagem-2'],
+  outro: ['quarto-p', 'quarto-m', 'quarto-g'],
+};
+
 interface Medida {
   larguraM: number;
   alturaM: number;

@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { lerChave, lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
+import { marcarPesquisa } from '../../guia/entrevista';
 import { MODELOS } from '../../ia';
 import { conversar, limparTextoDaPessoa } from '../../ia/conversa';
 import {
@@ -15,6 +16,7 @@ import {
 import type { Orcamento, PerfilProfissional, Provedor } from '../../tipos';
 import { anunciar, hojeIso, marcarPedidoIa, mensagemDeErro, textoDoTotal } from '../comum';
 import {
+  FECHAR,
   alternarOpcao,
   desfazerPasso,
   fecharTurno,
@@ -122,10 +124,21 @@ export function useIA({
   };
 
   const cotar = async (base: Orcamento) => {
+    // Antes de marcar: sem internet a pesquisa do orçamento não pode ser dada por feita.
+    if (!navigator.onLine) {
+      setAviso('Sem internet: a pesquisa precisa de conexão. Quando voltar, toque em Cotar materiais.');
+      return;
+    }
     const { regiao } = base;
     const inicio = regiao ? comecar() : null;
     if (!acesso || !regiao || !inicio) return;
     const { controle, chave } = inicio;
+    // Mesmo parada ou sem resultado, a pesquisa não se repete sozinha.
+    const marcado = marcarPesquisa(base);
+    if (marcado !== base) {
+      guardar(marcado);
+      setPasso((p) => (p && !mudouAObra(p.depois, base) ? { ...p, depois: marcado } : p));
+    }
     const premissas = premissasDaCotacao(base);
     setCotacao(null);
     setEsperando({ tipo: 'cotacao', etapa: 'lojas' });
@@ -174,18 +187,43 @@ export function useIA({
     else aoPedirCidade();
   };
 
-  const enviar = async () => {
-    const digitado = texto.trim();
+  const concluir = (turno: Turno) => {
+    guardar(turno.orcamento);
+    if (turno.passo?.id !== 'precos') {
+      setCotacao((c) => (c?.estado === 'usados' ? null : c));
+    }
+    setPasso(turno.passo);
+    if (turno.abrir) atual.current.aoAbrir(turno.abrir, turno.orcamento);
+    anunciar(turno.anuncio);
+    if (turno.cotar) pedirCotacao(turno.orcamento);
+  };
+
+  const fechar = () => {
+    if (pedido.current) return;
+    setAviso('');
+    concluir(fecharTurno({
+      o: atual.current.o,
+      mensagem: FECHAR,
+      resposta: null,
+      perfil: atual.current.perfil,
+      passo,
+      ids: [crypto.randomUUID(), crypto.randomUUID()],
+      semRede: !navigator.onLine,
+    }));
+  };
+
+  const enviar = async (pronta?: string) => {
+    const digitado = (pronta ?? texto).trim();
     const inicio = digitado ? comecar() : null;
     if (!acesso || !inicio) return;
     const { controle, chave } = inicio;
     const antes = atual.current.o;
     const limpo = limparTextoDaPessoa(digitado, antes.cliente);
     // A cotação começa depois que este pedido termina: um de cada vez.
-    let paraCotar: Orcamento | null = null;
+    let turno: Turno | null = null;
     // O texto volta se nada for aplicado, sem apagar o que se escreveu enquanto isso.
     const devolver = () => setTexto((t) => (t ? `${digitado}\n${t}` : digitado));
-    setTexto('');
+    if (!pronta) setTexto('');
     setRemovidos(limpo.removidos);
     setEsperando({ tipo: 'conversa', texto: limpo.texto });
     marcarAvisoVisto();
@@ -207,7 +245,7 @@ export function useIA({
         devolver();
         setAviso('O orçamento mudou enquanto a IA respondia, então nada foi aplicado. Envie de novo.');
       } else {
-        const turno = fecharTurno({
+        turno = fecharTurno({
           o: agora.o,
           mensagem: limpo.texto,
           resposta,
@@ -216,14 +254,6 @@ export function useIA({
           aguardandoCidade,
           ids: [crypto.randomUUID(), crypto.randomUUID()],
         });
-        guardar(turno.orcamento);
-        if (turno.passo?.id !== 'precos') {
-          setCotacao((c) => (c?.estado === 'usados' ? null : c));
-        }
-        setPasso(turno.passo);
-        if (turno.abrir) agora.aoAbrir(turno.abrir, turno.orcamento);
-        anunciar(turno.anuncio);
-        if (turno.cotar) paraCotar = turno.orcamento;
       }
     } catch (erro) {
       devolver();
@@ -235,7 +265,7 @@ export function useIA({
     } finally {
       terminar(controle);
     }
-    if (paraCotar) pedirCotacao(paraCotar);
+    if (turno) concluir(turno);
   };
 
   const alternarPreco = (insumoId: string, n: number) => {
@@ -258,7 +288,7 @@ export function useIA({
     const de = textoDoTotal(calcular(antes));
     const para = textoDoTotal(calcular(depois));
     setCotacao({ estado: 'usados', de, para });
-    anunciar(`Preços aplicados. O total foi de ${de} para ${para}.`);
+    anunciar(`Preços aplicados. O total foi de ${de} para ${para}. Pronto. Confira o total e gere o PDF.`);
   };
 
   const podeDesfazer = passo !== null && esperando === null && !mudouAObra(passo.depois, o);
@@ -284,6 +314,7 @@ export function useIA({
     cotacao,
     avisoPendente,
     enviar,
+    fechar,
     parar: () => pedido.current?.abort(),
     desfazer,
     pedirCotacao,

@@ -160,18 +160,18 @@ function navegadorComSw(controlado: boolean, comEspera: boolean) {
   const espera = Object.assign(new EventTarget(), { state: 'installed', postMessage: vi.fn() });
   const registro = Object.assign(new EventTarget(), {
     waiting: comEspera ? espera : null,
-    installing: null,
+    installing: null as EventTarget | null,
     update: vi.fn(() => Promise.resolve()),
   });
   const trabalhadores = Object.assign(new EventTarget(), {
-    controller: controlado ? {} : null,
+    controller: (controlado ? {} : null) as object | null,
     register: vi.fn(() => Promise.resolve(registro)),
   });
   const reload = vi.fn();
   vi.stubGlobal('navigator', { serviceWorker: trabalhadores });
   vi.stubGlobal('location', { reload });
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
-  return { espera, trabalhadores, reload };
+  return { espera, registro, trabalhadores, reload };
 }
 
 describe('registrarPwa', () => {
@@ -201,6 +201,31 @@ describe('registrarPwa', () => {
 
     expect(avisar).not.toHaveBeenCalled();
     expect(navegador.reload).not.toHaveBeenCalled();
+  });
+
+  it('não oferece a primeira instalação com o aviso em dobro ou atrasado', async () => {
+    const { registrarPwa } = await importarPwa();
+    const navegador = navegadorComSw(false, false);
+    const primeiro = Object.assign(new EventTarget(), { state: 'installing' });
+    navegador.registro.installing = primeiro;
+    const avisar = vi.fn<(atualizar: () => void) => void>();
+    registrarPwa(avisar);
+    await passarTurno();
+
+    // O `claim` já deu o controlador quando o "installed" é tratado.
+    navegador.trabalhadores.controller = primeiro;
+    primeiro.state = 'installed';
+    primeiro.dispatchEvent(new Event('statechange'));
+    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+    expect(avisar).not.toHaveBeenCalled();
+
+    // Outro assume o lugar (aceito em outra aba): aí sim é versão nova.
+    navegador.trabalhadores.controller = {};
+    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+    expect(avisar).toHaveBeenCalledOnce();
+    avisar.mock.calls[0]?.[0]();
+    expect(navegador.reload).toHaveBeenCalledOnce();
   });
 });
 
