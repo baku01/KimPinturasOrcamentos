@@ -356,6 +356,19 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     expect(r.materiais[0]?.opcoes).toHaveLength(1);
   });
 
+  it('oferta que não confirma a cor pedida fica à vista, desmarcada e com o motivo', async () => {
+    const o = comCores(['Areia', 'Azul'], 'paredes');
+    const opcao = async (cores?: string[]) =>
+      (await cotar([{ ...item(), ...(cores ? { cores } : {}) }], o)).materiais[0]?.opcoes[0];
+    expect(await opcao(['areia', 'Azul'])).toMatchObject({ marcado: true });
+    expect(await opcao(['Areia'])).toMatchObject({
+      marcado: false, motivoDesmarcado: 'A página não confirma o preço na cor Azul.',
+    });
+    expect(await opcao()).toMatchObject({
+      marcado: false, motivoDesmarcado: 'A página não confirma o preço na cor Areia, Azul.',
+    });
+  });
+
   it('C5: só o teto recebe a cor pedida em vez da branca do catálogo', async () => {
     await cotar([], comCores(['Azul céu'], 'teto'));
     expect(dados(1).materiais).toMatchObject([{ cores: ['Azul céu'] }]);
