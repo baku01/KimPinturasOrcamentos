@@ -12,7 +12,9 @@ import {
   botao,
   campo,
   expect,
+  grupo,
   guardarChave,
+  menu,
   novoOrcamento,
   salvar,
   secao,
@@ -42,6 +44,64 @@ const enderecosNoCache = (page: Page) =>
 const SEM_SIMULACAO =
   'no WebKit, com o service worker no controle, o pedido pode escapar das simulações ' +
   'e, sem host-resolver-rules, chegar à API de verdade';
+
+// --- versão nova ------------------------------------------------------------------------
+
+const CACHE_NOVO = 'orc-pintura:/subcaminho/:versao-de-teste';
+
+/**
+ * Antes de qualquer script do app: conta as cargas da página e anota se a faixa antiga
+ * apareceu em algum momento, mesmo que por um instante. As caixas de diálogo também.
+ */
+async function vigiarAtualizacao(page: Page) {
+  const dialogos: string[] = [];
+  page.on('dialog', (dialogo) => {
+    dialogos.push(dialogo.message());
+    void dialogo.dismiss();
+  });
+  await page.addInitScript(() => {
+    sessionStorage.setItem('cargas', String(Number(sessionStorage.getItem('cargas')) + 1));
+    new MutationObserver(() => {
+      const texto = document.documentElement.textContent ?? '';
+      if (/Atualizar agora|Há uma versão nova/.test(texto)) sessionStorage.setItem('faixa', 'sim');
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  return {
+    cargas: () => page.evaluate(() => Number(sessionStorage.getItem('cargas'))),
+    async semAvisoNemPergunta() {
+      expect(await page.evaluate(() => sessionStorage.getItem('faixa')), 'faixa de versão').toBeNull();
+      expect(dialogos).toEqual([]);
+    },
+  };
+}
+
+type Marcada = Window & { __mesmaPagina?: boolean };
+
+/** A marca em `window` some se a página recarregar. */
+const marcar = (page: Page) =>
+  page.evaluate(() => {
+    (window as Marcada).__mesmaPagina = true;
+  });
+const marcada = (page: Page) =>
+  page.evaluate(() => (window as Marcada).__mesmaPagina === true);
+
+/** Vai ao servidor atrás do sw.js, como o app faz ao voltar do segundo plano. */
+const procurarDeNovo = (page: Page) =>
+  page.evaluate(async () => {
+    await (await navigator.serviceWorker.getRegistration())?.update();
+  });
+
+const haVersaoEsperando = (page: Page) =>
+  page.evaluate(async () =>
+    Boolean((await navigator.serviceWorker.getRegistration())?.waiting),
+  );
+
+/** Publica e espera a versão nova terminar de instalar e ficar parada. */
+async function publicarEEsperar(page: Page, servidor: Servidor): Promise<void> {
+  servidor.publicarVersao('versao-de-teste');
+  await procurarDeNovo(page);
+  await expect.poll(() => haVersaoEsperando(page)).toBe(true);
+}
 
 /** Largura e altura escritas no cabeçalho de um PNG. */
 const tamanhoPng = (png: Buffer) => `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
@@ -194,41 +254,57 @@ test.describe('com servidor próprio', () => {
     expect(guardados.filter((u) => !u.startsWith(servidor.url))).toEqual([]);
   });
 
-  test('versão nova é oferecida, só assume com aceite e mantém o rascunho', async ({ page }) => {
+  test('versão nova espera a tela tocada e entra sozinha na troca de tela', async ({ page }) => {
+    const visto = await vigiarAtualizacao(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
-    const [antigo] = await nomesDosCaches(page);
     await novoOrcamento(page, servidor.url);
-    await campo(page, 'Nome do cliente').fill('Cliente do Rascunho');
-    const atualizar = botao(page, 'Atualizar agora');
-    await expect(atualizar).toHaveCount(0);
+    await campo(page, 'Nome do cliente').click();
+    await page.keyboard.type('Cliente do Rascunho');
+    await marcar(page);
 
-    servidor.publicarVersao('versao-de-teste');
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.getRegistration())?.update();
-    });
-    await expect(page.getByText('Há uma versão nova. O rascunho é mantido.')).toBeVisible();
-
-    // Sem aceitar, recarregar não troca de versão.
-    await page.reload();
-    await expect(atualizar).toBeVisible();
+    await publicarEEsperar(page, servidor);
+    await procurarDeNovo(page);
+    expect(await marcada(page), 'recarregou com a tela tocada').toBe(true);
+    expect(await haVersaoEsperando(page)).toBe(true);
     await expect(campo(page, 'Nome do cliente')).toHaveValue('Cliente do Rascunho');
-    expect(await nomesDosCaches(page)).toContain(antigo);
-    expect(
-      await page.evaluate(async () =>
-        Boolean((await navigator.serviceWorker.getRegistration())?.waiting),
-      ),
-    ).toBe(true);
+    // Nem a primeira instalação recarregou.
+    expect(await visto.cargas()).toBe(1);
 
-    await Promise.all([page.waitForEvent('load'), atualizar.click()]);
-    await expect(campo(page, 'Nome do cliente')).toHaveValue('Cliente do Rascunho');
-    await expect
-      .poll(() => nomesDosCaches(page))
-      .toEqual(['orc-pintura:/subcaminho/:versao-de-teste']);
-    await expect(atualizar).toHaveCount(0);
+    // O toque no menu não conta contra a tela nova.
+    await Promise.all([page.waitForEvent('load'), menu(page, 'Orçamentos')]);
+    await expect(page).toHaveURL(`${servidor.url}#/orcamentos`);
+    await expect(titulo(page, 'Orçamentos')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 3, name: 'Cliente do Rascunho', exact: true }),
+    ).toBeVisible();
+    await expect.poll(() => nomesDosCaches(page)).toEqual([CACHE_NOVO]);
+    expect(await marcada(page)).toBe(false);
+    await procurarDeNovo(page);
+    expect(await visto.cargas(), 'um recarregamento só').toBe(2);
+    await visto.semAvisoNemPergunta();
   });
 
-  test('atualizar com pedido de IA em andamento pede confirmação', async ({
+  test('versão nova que já esperava entra sozinha ao abrir, sem toque', async ({ page }) => {
+    const visto = await vigiarAtualizacao(page);
+    await page.goto(servidor.url);
+    await aguardarControle(page);
+    await page.keyboard.press('Shift'); // com a tela tocada, a versão publicada fica esperando
+    await publicarEEsperar(page, servidor);
+    expect(await visto.cargas()).toBe(1);
+
+    // Segunda carga, a pedida aqui; a terceira é o app sozinho, e pode vir antes do `load`.
+    await page.reload({ waitUntil: 'commit' });
+    await expect.poll(() => visto.cargas()).toBe(3);
+    await expect.poll(() => nomesDosCaches(page)).toEqual([CACHE_NOVO]);
+    await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+    expect(await haVersaoEsperando(page)).toBe(false);
+    await procurarDeNovo(page);
+    expect(await visto.cargas(), 'sem laço').toBe(3);
+    await visto.semAvisoNemPergunta();
+  });
+
+  test('com pedido à IA em andamento a versão nova não recarrega nem pergunta', async ({
     page,
     rede,
     browserName,
@@ -236,41 +312,28 @@ test.describe('com servidor próprio', () => {
     test.skip(browserName === 'webkit', SEM_SIMULACAO);
     // O provedor simulado nunca responde.
     rede.simular(ORIGEM.anthropic, () => new Promise<Resposta>(() => {}));
-    let aceitar = false;
-    const perguntas: string[] = [];
-    page.on('dialog', (dialogo) => {
-      perguntas.push(dialogo.type());
-      void (aceitar ? dialogo.accept() : dialogo.dismiss());
-    });
-
+    const visto = await vigiarAtualizacao(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
     await guardarChave(page, 'anthropic', false, servidor.url);
-    await novoOrcamento(page, servidor.url);
-    await usarCidade(page);
-    await adicionarComodo(page);
-    await campo(page, 'Descrição do serviço para a IA').fill('Pintar as paredes.');
-    await botao(page, 'Pedir sugestão à IA').click();
-    const andamento = botao(page, 'Cancelar pedido');
-    await expect(andamento).toBeVisible();
+    await page.goto(`${servidor.url}#/`);
+    // Aqui o pedido e o toque seguram a troca juntos; o pedido sozinho fica no teste unitário.
+    await botao(grupo(page, 'Qual o tipo de imóvel?'), 'Casa').click();
     await expect
       .poll(() => rede.pedidos.filter((p) => p.origem === ORIGEM.anthropic).length)
       .toBe(1);
+    await marcar(page);
 
-    servidor.publicarVersao('versao-de-teste');
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.getRegistration())?.update();
-    });
-    const atualizar = botao(page, 'Atualizar agora');
-    await atualizar.click();
-    expect(perguntas).toEqual(['confirm']);
-    await expect(andamento).toBeVisible(); // recusou: nada recarregou
+    await publicarEEsperar(page, servidor);
+    await procurarDeNovo(page);
+    expect(await marcada(page), 'recarregou com pedido em andamento').toBe(true);
+    expect(await haVersaoEsperando(page)).toBe(true);
+    await visto.semAvisoNemPergunta();
 
-    aceitar = true;
-    await Promise.all([page.waitForEvent('load'), atualizar.click()]);
-    expect(perguntas).toEqual(['confirm', 'confirm']);
-    await expect
-      .poll(() => nomesDosCaches(page))
-      .toEqual(['orc-pintura:/subcaminho/:versao-de-teste']);
+    // Parado o pedido, a próxima troca de tela aplica a versão.
+    await botao(page, 'Parar').click();
+    await Promise.all([page.waitForEvent('load'), menu(page, 'Orçamentos')]);
+    await expect.poll(() => nomesDosCaches(page)).toEqual([CACHE_NOVO]);
+    await visto.semAvisoNemPergunta();
   });
 });
