@@ -21,6 +21,7 @@ import {
   MEDIDO,
   comPerfil,
   conversar,
+  mais,
   marcar,
   medida,
   mudar,
@@ -107,6 +108,30 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await menu(page, 'Configurações');
   await expect(campo(page, 'Seu nome ou empresa')).toHaveValue('Pintor de Teste');
   await expect(campo(page, 'Seu contato')).toHaveValue('(11) 90000-0000');
+});
+
+test('sem chave, "Sei os m²" mede paredes e piso sem pedir teto', async ({ page }) => {
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, [
+    [/O que vai pintar/, marcar('Paredes de dentro', 'Pisos')],
+    [/Quais cômodos/, mais('Sala')],
+    [
+      /qual o tamanho/,
+      async (turno) => {
+        await botao(turno, 'Sei os m²').click();
+        await campo(turno, 'Paredes (m²)').fill('30');
+        await expect(campo(turno, 'Teto (m²)')).toHaveCount(0);
+        await expect(botao(turno, 'Continuar')).toBeDisabled();
+        await preencher({ 'Piso (m²)': '12' })(turno);
+      },
+    ],
+    ...BASE,
+  ]);
+  await expect(resultado(page)).toBeVisible();
+  await expect(page.getByText(PINTURA, { exact: true })).toBeVisible();
+  await expect(page.getByText('Pintura de piso com tinta acrílica premium e selador')).toBeVisible();
+  await expect(botao(page, 'Gerar PDF')).toBeEnabled();
 });
 
 // Cômodo medido: 35 m² de parede. Com 2 demãos, 457,91; com 3, 580,35; com o teto, 748,08.

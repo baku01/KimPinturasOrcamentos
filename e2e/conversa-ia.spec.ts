@@ -512,25 +512,22 @@ test('"tem mais um quarto" cria outro e não mexe no que já havia', async ({ pa
   await expect(resposta('Quarto 3: qual o tamanho?')).toHaveCount(0);
 });
 
+const portas = {
+  tipo: 'peca', acao: 'incluir', peca: 'portas', estado: 'boa', forma: 'com-batente',
+  larguraM: null, alturaM: null,
+};
+const madeira = { ...portas, quantidade: 4, material: 'madeira', acabamento: 'verniz' };
+const ferro = { ...portas, quantidade: 2, material: 'ferro', acabamento: null };
+
 test('mais duas portas somam às quatro de madeira e preservam os dois acabamentos', async ({
   page,
   rede,
 }) => {
-  const portas = {
-    tipo: 'peca', acao: 'incluir', peca: 'portas', estado: 'boa', forma: 'com-batente',
-    larguraM: null, alturaM: null,
-  };
   simularIA(
     rede,
     'anthropic',
-    {
-      texto: 'Anotei a madeira.',
-      mudancas: [{ ...portas, quantidade: 4, material: 'madeira', acabamento: 'verniz' }],
-    },
-    {
-      texto: 'Acrescentei o ferro.',
-      mudancas: [{ ...portas, quantidade: 2, material: 'ferro', acabamento: null }],
-    },
+    { texto: 'Anotei a madeira.', mudancas: [madeira] },
+    { texto: 'Acrescentei o ferro.', mudancas: [ferro] },
   );
   await abrirComIA(page, 'anthropic');
   await conta(page, 'quatro portas de madeira com verniz', 'Anotei a madeira.');
@@ -541,6 +538,38 @@ test('mais duas portas somam às quatro de madeira e preservam os dois acabament
   const detalhes = secao(page, 'Resultado');
   await expect(detalhes.getByText('Portas 1', { exact: true })).toBeVisible();
   await expect(detalhes.getByText('Portas 2', { exact: true })).toBeVisible();
+});
+
+test('repetir "tira as de ferro" mantém as quatro portas de madeira', async ({ page, rede }) => {
+  const tirar = { ...ferro, acao: 'tirar', quantidade: null, estado: null, forma: null };
+  simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei a sala e as portas.',
+      mudancas: [medido('sala', 5, 4), madeira, ferro, material('cliente')],
+    },
+    { texto: 'Retirei o ferro.', mudancas: [tirar] },
+    { texto: 'Conferi as portas.', mudancas: [tirar] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(
+    page,
+    'sala 5x4, quatro portas de madeira com verniz e duas de ferro, cliente compra tudo',
+    'Anotei a sala e as portas.',
+  );
+  await expect(anotei(page)).toContainText('Portas: 4 de madeira, verniz e 2 de ferro, esmalte');
+  await conta(page, 'tira as de ferro', 'Retirei o ferro.');
+  await expect(
+    anotei(page).last().getByText('Portas: 4 de madeira, verniz', { exact: true }),
+  ).toBeVisible();
+  const semFerro = await obra(page);
+  await conta(page, 'tira as de ferro', 'Não há portas de ferro no orçamento.');
+  expect(await obra(page)).toEqual(semFerro);
+  await verDetalhes(page).click();
+  const detalhes = secao(page, 'Resultado');
+  await expect(detalhes.getByText('Verniz em madeira, interno e externo')).toBeVisible();
+  await expect(detalhes).not.toContainText('Repintura de metal com esmalte sintético');
 });
 
 test('a diária dita na conversa continua quando se segue pelos botões', async ({ page, rede }) => {
@@ -817,6 +846,36 @@ test('total inventado some, a umidade continua bloqueando e nada vira HTML', asy
 const paredesETeto = {
   tipo: 'elementos', comodo: null, nome: null, incluir: ['paredes-internas', 'tetos'], tirar: [],
 };
+
+test('pedido recusado junto com "gera o PDF" exige confirmação antes de gerar', async ({
+  page,
+  rede,
+}) => {
+  simularIA(
+    rede,
+    'anthropic',
+    {
+      texto: 'Anotei os dois cômodos.',
+      mudancas: [medido('sala', 5, 4), medido('quarto', 3, 3), material('cliente')],
+    },
+    {
+      texto: 'Conferi o pedido.',
+      mudancas: [{ ...paredesETeto, comodo: 'sala', incluir: ['tetos'] }],
+      acao: 'gerar-pdf',
+    },
+  );
+  await abrirComIA(page, 'anthropic');
+  await conta(page, 'sala 5x4 e quarto 3x3, cliente compra tudo', 'Anotei os dois cômodos.');
+  const gerar = botao(barra(page), 'Gerar PDF');
+  await expect(gerar).toBeEnabled();
+  await dizer(page, 'inclui teto só na sala e gera o PDF');
+  const aviso =
+    'Não gerei o PDF porque parte do pedido não entrou. Se estiver certo assim, toque em Gerar PDF.';
+  await expect(lista(page).getByText(aviso, { exact: true })).toBeVisible();
+  await expect(gerar).toBeEnabled();
+  await expect(page.getByText('PDF pronto.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Baixar PDF', { exact: true })).toHaveCount(0);
+});
 
 test('sem a medida do teto, o PDF fica bloqueado e diz o que falta nos dois caminhos', async ({
   page,
