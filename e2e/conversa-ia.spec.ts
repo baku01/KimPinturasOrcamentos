@@ -7,7 +7,6 @@ import {
   CHAVE,
   LOJAS,
   ORIGEM,
-  TINTA,
   artefato,
   barra,
   botao,
@@ -38,6 +37,7 @@ import {
   cidade,
   comPerfil,
   conversar,
+  medida,
   perguntaAtiva,
   resultado,
   total,
@@ -72,8 +72,7 @@ const NOMES = {
   exemplos: 'Toque num exemplo para começar:',
   aviso: (provedor: Provedor) =>
     `O que você escrever aqui vai para ${PROVEDOR[provedor]}, com a sua chave. Não escreva dados do cliente.`,
-  tiradosTres:
-    'Tirei do texto antes de enviar: 3 dados pessoais (telefone, documento, CEP ou e-mail).',
+  tiradosTres: 'Tirei do texto antes de enviar: 3 dados pessoais.',
   semInternet: 'Sem internet: a IA precisa de conexão. Os botões continuam funcionando.',
   chaveRecusada: 'O provedor recusou a chave.',
   forDoAr: 'O provedor não respondeu. Tente de novo mais tarde.',
@@ -143,7 +142,9 @@ const equipe = (x: Mudanca): Mudanca => ({
   alimentacaoReais: null,
   ...x,
 });
-const material = (quem: 'profissional' | 'cliente'): Mudanca => ({ tipo: 'material', quem });
+const material = (quem: 'profissional' | 'cliente'): Mudanca => ({
+  tipo: 'material', quem, itens: 'tudo',
+});
 const CIDADE: Mudanca = { tipo: 'cidade', cidade: 'Cidade de Teste', uf: 'SP' };
 
 const TOKENS = { entrada: 100, saida: 50 };
@@ -351,12 +352,13 @@ test('da frase ao PDF, com o mesmo total dos botões e nada da IA na proposta', 
   await expect(page.getByRole('heading', { level: 3, name: 'Proposta', exact: true })).toBeFocused();
   expect(pedidos()).toHaveLength(3);
   await expect(caixaDeDetalhes(page)).not.toBeChecked();
-  const pdf = await gerarEBaixarPdf(
-    page,
-    secao(page, 'Resultado'),
-    artefato(info, 'proposta-da-ia.pdf'),
-  );
-  const texto = textoDoPdf(pdf.bytes);
+  const proposta = secao(page, 'Resultado');
+  await expect(proposta.getByText('PDF pronto.', { exact: true })).toBeVisible();
+  const espera = page.waitForEvent('download');
+  await botao(proposta, 'Baixar PDF').click();
+  const destino = artefato(info, 'proposta-da-ia.pdf');
+  await (await espera).saveAs(destino);
+  const texto = textoDoPdf(await readFile(destino));
   expect(texto).toContain('R$457,91');
   expect(texto).toContain('Materiaisnãoincluídosnovalor');
   semCustosInternos(texto);
@@ -405,7 +407,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
         mudancas: [medido('sala', 5, 4), material('profissional'), CIDADE],
       },
       { texto: 'Anotei mais um quarto.', mudancas: [medido('quarto', 3, 3)] },
-      { texto: 'Combinado, fica assim.' },
+      { texto: 'Fechei o valor.', mudancas: [{ tipo: 'valor-final', reais: 9999 }] },
     );
     await abrirComIA(page, provedor, 31337);
 
@@ -428,12 +430,21 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await campo(page, 'Seu telefone').fill('(31) 97777-6666');
     const primeiro = await total(page).innerText();
 
-    await conta(page, 'Tem mais um quarto, 3 por 3', 'Anotei mais um quarto.');
+    await conta(
+      page,
+      'Tem mais um quarto, 3 por 3. Zap 1198765-4321, CPF 123.456.78909',
+      'Anotei mais um quarto.',
+    );
+    await expect(formulario(page)).toContainText('Tirei do texto antes de enviar: 2 dados pessoais.');
+    await expect(lista(page)).not.toContainText('1198765');
+    await expect(lista(page)).not.toContainText('123.456.78909');
     await expect(total(page)).not.toHaveText(primeiro);
     const segundo = await total(page).innerText();
     await campo(page, 'Valor final (R$)').fill('4321,09');
     await expect(total(page)).toHaveText('R$ 4.321,09');
-    await conta(page, 'pode manter assim', 'Combinado, fica assim.');
+    await conta(page, 'quanto deu?', 'Pode informar o valor de novo?');
+    await expect(total(page)).toHaveText('R$ 4.321,09');
+    await expect(lista(page)).not.toContainText('Valor fechado');
 
     expect(pedidos()).toHaveLength(3);
     const enviado = rede.pedidos.map(legivel).join('\n');
@@ -469,7 +480,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     for (const fora of [
       'Sala 5 por 4',
       'Anotei a sala.',
-      'pode manter assim',
+      'quanto deu?',
       '[removido]',
       '"conversa"',
       CHAVE[provedor],
@@ -499,6 +510,37 @@ test('"tem mais um quarto" cria outro e não mexe no que já havia', async ({ pa
   await expect(resposta('Quarto 1: qual o tamanho?')).toContainText('3 × 4 m');
   await expect(resposta('Quarto 2: qual o tamanho?')).toContainText('3 × 3 m');
   await expect(resposta('Quarto 3: qual o tamanho?')).toHaveCount(0);
+});
+
+test('mais duas portas somam às quatro de madeira e preservam os dois acabamentos', async ({
+  page,
+  rede,
+}) => {
+  const portas = {
+    tipo: 'peca', acao: 'incluir', peca: 'portas', estado: 'boa', forma: 'com-batente',
+    larguraM: null, alturaM: null,
+  };
+  simularIA(
+    rede,
+    'anthropic',
+    {
+      texto: 'Anotei a madeira.',
+      mudancas: [{ ...portas, quantidade: 4, material: 'madeira', acabamento: 'verniz' }],
+    },
+    {
+      texto: 'Acrescentei o ferro.',
+      mudancas: [{ ...portas, quantidade: 2, material: 'ferro', acabamento: null }],
+    },
+  );
+  await abrirComIA(page, 'anthropic');
+  await conta(page, 'quatro portas de madeira com verniz', 'Anotei a madeira.');
+  await expect(anotei(page)).toContainText('Portas: 4 de madeira, verniz');
+  await conta(page, 'tem mais duas portas de ferro', 'Acrescentei o ferro.');
+  await expect(anotei(page).last()).toContainText('Portas: 4 de madeira, verniz e 2 de ferro, esmalte');
+  await verDetalhes(page).click();
+  const detalhes = secao(page, 'Resultado');
+  await expect(detalhes.getByText('Portas 1', { exact: true })).toBeVisible();
+  await expect(detalhes.getByText('Portas 2', { exact: true })).toBeVisible();
 });
 
 test('a diária dita na conversa continua quando se segue pelos botões', async ({ page, rede }) => {
@@ -772,9 +814,83 @@ test('total inventado some, a umidade continua bloqueando e nada vira HTML', asy
   await expect(page.getByRole('button', { name: /^Responder: Banheiro: há umidade/ })).toBeVisible();
 });
 
+const paredesETeto = {
+  tipo: 'elementos', comodo: null, nome: null, incluir: ['paredes-internas', 'tetos'], tirar: [],
+};
+
+test('sem a medida do teto, o PDF fica bloqueado e diz o que falta nos dois caminhos', async ({
+  page,
+  rede,
+}) => {
+  simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei as paredes.',
+      mudancas: [paredesETeto, comodo('sala', { paredesM2: 30 }), material('cliente')],
+    },
+    { texto: 'Vou conferir a proposta.', acao: 'gerar-pdf' },
+    {
+      texto: 'Anotei a medida que faltava.',
+      mudancas: [comodo('sala', { acao: 'mudar', quantidade: null, tetoM2: 12 })],
+    },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, 'paredes e teto da sala, paredes de 30 m², cliente compra tudo', 'Anotei as paredes.');
+  const gerar = botao(barra(page), 'Gerar PDF');
+  const falta = 'teto de Sala: confira as medidas e os vãos';
+  await expect(gerar).toBeDisabled();
+  await expect(barra(page)).toContainText(falta);
+  await conta(page, 'gera o pdf', 'Vou conferir a proposta.');
+  await expect(lista(page)).toContainText(falta);
+  await verDetalhes(page).click();
+  await expect(botao(secao(page, 'Resultado'), 'Gerar PDF')).toBeDisabled();
+  await conta(page, 'o teto da sala tem 12 m²', 'Anotei a medida que faltava.');
+  await expect(gerar).toBeEnabled();
+  await expect(barra(page)).not.toContainText(falta);
+});
+
+test('o teto úmido continua fora ao negar mofo e ao tirar as paredes', async ({ page, rede }) => {
+  simularIA(
+    rede,
+    'anthropic',
+    {
+      texto: 'Anotei a umidade.',
+      mudancas: [
+        paredesETeto, medido('sala', 5, 4), material('cliente'),
+        estado({ condicoes: ['conservada'] }),
+        estado({ onde: 'teto', condicoes: ['umidade'] }),
+        { tipo: 'area-externa', acao: 'incluir', area: 'muro', larguraM: 5, alturaM: 2, areaM2: null },
+      ],
+    },
+    { texto: 'Entendi.', mudancas: [estado({ onde: 'teto', tirar: ['mofo'] })] },
+    {
+      texto: 'Tirei as paredes.',
+      mudancas: [{ ...paredesETeto, incluir: [], tirar: ['paredes-internas'] }],
+    },
+  );
+  await abrirComIA(page, 'anthropic');
+  await conta(
+    page,
+    'sala 5x4, paredes boas e teto com umidade, mais um muro 5x2, cliente compra tudo',
+    'Anotei a umidade.',
+  );
+  const aviso = 'Não inclui a pintura do teto da sala: antes é preciso consertar a umidade.';
+  await expect(barra(page)).toContainText(aviso);
+  await conta(page, 'não tem mofo no teto', 'Entendi.');
+  await expect(barra(page)).toContainText(aviso);
+  await conta(page, 'na sala agora só o teto', 'Tirei as paredes.');
+  await expect(barra(page)).toContainText(aviso);
+  const gravada = await obra(page);
+  expect(gravada.guia.consertoAntes).toBe(false);
+  expect(gravada.servicos.some((s) => s.catalogoId === 'pintura-teto')).toBe(false);
+  expect(gravada.servicos.some((s) => s.catalogoId === 'pintura-parede-interna')).toBe(false);
+});
+
 // --- 9. Cotação ----------------------------------------------------------------------------
 
 // Páginas, telefones e preços fictícios, só das respostas simuladas.
+const TINTA = 'Tinta acrílica premium fosca';
 const PAGINA_LOCAL = 'https://tintas.exemplo.invalid/lata';
 const PAGINA_FORA = 'https://outra.exemplo.invalid/lata';
 const TELEFONE = '(11) 3456-7890';
@@ -803,7 +919,9 @@ const LOJAS_DA_COTACAO = [
 ];
 
 function precos(provedor: Provedor): Resposta {
-  const lata = { insumoId: 'sinapi:7356', tamanho: 3.6 };
+  const lata = {
+    insumoId: 'sinapi:7356', tamanho: 3.6, produto: 'Tinta acrílica 3,6 L', unidade: 'L',
+  };
   const achados = [
     { ...lata, loja: 'Outra Loja', lojaId: null, precoReais: 108, fonteUrl: PAGINA_FORA },
     { ...lata, loja: 'Tintas Fictícias', lojaId: '1', precoReais: 90, fonteUrl: PAGINA_LOCAL },
@@ -821,6 +939,48 @@ function precos(provedor: Provedor): Resposta {
 
 const pedidosDoMapa = (rede: Rede) =>
   rede.pedidos.filter((p) => p.origem === ORIGEM.overpass || p.origem === ORIGEM.overpassReserva);
+
+test('duas cores exigem dois galões na conta e na lista de compras', async ({ page, rede }) => {
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei as cores.',
+      mudancas: [
+        comodo('sala', { paredesM2: 7 }), comodo('quarto', { paredesM2: 7 }),
+        cor({ comodo: 'sala', corNova: 'Areia' }), cor({ comodo: 'quarto', corNova: 'Azul' }),
+        material('profissional'), CIDADE,
+      ],
+    },
+    precos('openai'),
+  );
+  await abrirComIA(page, 'openai');
+  await conta(
+    page,
+    'sala com 7 m² de parede Areia e quarto com 7 m² de parede Azul, eu compro tudo, Cidade de Teste SP',
+    'Anotei as cores.',
+  );
+  await cotar(page).click();
+  const cartao = cotacao(page);
+  await expect(cartao.getByRole('checkbox', { name: /Tintas Fictícias/ })).toBeChecked();
+  const corpo = JSON.parse(pedidos()[1]?.corpo ?? '') as { input: string };
+  const { materiais } = JSON.parse(corpo.input) as { materiais: { cores: string[] }[] };
+  expect(materiais).toMatchObject([{ id: 'sinapi:7356', consumo: 3.199 }]);
+  expect(materiais[0]?.cores.toSorted()).toEqual(['Areia', 'Azul']);
+  await botao(cartao, NOMES.usar).click();
+  await expect(cartao).toContainText('Preços aplicados.');
+  await verDetalhes(page).click();
+  const detalhes = secao(page, 'Resultado');
+  await detalhes.getByText('Composição do preço', { exact: true }).click();
+  await expect(medida(page, 'Materiais')).toHaveText('R$ 180,00');
+  await expect(detalhes).toContainText('Tinta colorida pode custar mais');
+  await detalhes.getByText('Lista de compras', { exact: true }).click();
+  for (const cor of ['Areia', 'Azul']) {
+    await expect(detalhes.getByText(
+      `${TINTA}, parede: ${cor}: 1 galão de 3,6 L (precisa de 1,6 L)`, { exact: true },
+    )).toBeVisible();
+  }
+});
 
 test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá para desfazer', async ({
   page,
@@ -942,10 +1102,15 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   );
   const site = semPreco.first().getByRole('link', { name: 'Site: deposito.exemplo.invalid', exact: true });
   await expect(site).toHaveAttribute('href', 'https://deposito.exemplo.invalid/');
+  const previa = cartao.getByText(/^Com estes preços o total vai de /);
+  await expect(previa).toBeVisible();
+  const previaLocal = await previa.innerText();
   await opcoes.last().check();
   await expect(opcoes.first()).not.toBeChecked();
+  await expect(previa).not.toHaveText(previaLocal);
   await opcoes.first().check();
   await expect(opcoes.last()).not.toBeChecked();
+  await expect(previa).toHaveText(previaLocal);
   await conferir(page, 'cotação');
   await expect(total(page)).toHaveText(antes);
   expect(await rascunho(page)).toBe(gravado);
@@ -953,6 +1118,7 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await botao(cartao, NOMES.usar).click();
   await expect(total(page)).not.toHaveText(antes);
   const depois = await total(page).innerText();
+  expect(previaLocal).toBe(`Com estes preços o total vai de ${antes} para ${depois}.`);
   await expect(cartao).toContainText(`Preços aplicados. O total foi de ${antes} para ${depois}.`);
   expect(await rascunho(page)).toContain(PAGINA_LOCAL);
   expect(await rascunho(page)).not.toContain(PAGINA_FORA);
