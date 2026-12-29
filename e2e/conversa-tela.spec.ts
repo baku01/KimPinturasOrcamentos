@@ -281,8 +281,9 @@ test('só com o teclado, e cada pergunta nova recebe o foco', async ({ page }, i
     [/como a cor vai mudar/, escolher('Parecida')],
     [/tem móveis/, escolher('Está vazio')],
     [/proteger o piso/, escolher('Sim')],
-    [/trabalhar lá/, escolher('Normal')],
+    [/cantos apertados/, escolher('Normal')],
     [/compra o material/, escolher('O cliente compra')],
+    [/empreita ou por diária/, escolher('Empreita')],
   ];
 
   await page.goto('./');

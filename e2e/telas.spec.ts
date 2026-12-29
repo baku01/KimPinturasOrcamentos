@@ -459,6 +459,10 @@ test.describe('primeira pergunta no celular em pé', () => {
 
     await abrir(360, 640);
     await fotografar(page, info, 'primeira-pergunta-360');
+    // Neste tamanho a lista cabe inteira; numa tela mais baixa ela passa por trás do Continuar.
+    for (const nome of ELEMENTOS_DA_OBRA) await inteiroELivre(botao(turno, nome));
+    await inteiroELivre(continuar);
+    await abrir(360, 480);
     await expect.poll(() => acoes.evaluate((faixa) => {
       const { top, bottom } = faixa.getBoundingClientRect();
       return Array.from(faixa.parentElement?.querySelectorAll('.escolha') ?? []).some((opcao) => {
@@ -469,7 +473,7 @@ test.describe('primeira pergunta no celular em pé', () => {
           document.elementFromPoint(caixa.x + caixa.width / 2, (inicio + fim) / 2),
         );
       });
-    }), { message: 'parte da lista passa atrás da faixa de Continuar em 360 × 640' }).toBe(true);
+    }), { message: 'parte da lista passa atrás da faixa de Continuar em 360 × 480' }).toBe(true);
     await ultima.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     await naoEncoberto(page, ultima);

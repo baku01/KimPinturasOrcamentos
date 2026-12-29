@@ -554,25 +554,36 @@ export function menoresQue44(page: Page, seletor: string, abrirDetalhes = true):
     }
     // O botão tocado encolhe e volta: medir no meio do caminho dá menos que o tamanho real.
     // As infinitas não acabam nunca, e uma cancelada rejeita sem que isso importe.
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map((a) => a.finished.catch(() => undefined)),
-    );
-    return [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
-      const toque = elemento.matches('[type=radio], [type=checkbox]')
-        ? (elemento.closest('label') ?? elemento)
-        : elemento;
-      if (!toque.checkVisibility()) return [];
-      const { width, height } = toque.getBoundingClientRect();
-      if (width >= 43.5 && height >= 43.5) return [];
-      const rotulo = (elemento as HTMLInputElement).labels?.[0] ?? elemento;
-      const nome = elemento.getAttribute('aria-label') ?? rotulo.textContent?.trim() ?? '';
-      return [`${elemento.tagName} "${nome.slice(0, 60)}": ${width.toFixed(0)}×${height.toFixed(0)}`];
-    });
+    const assentar = () =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter(
+            (a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity,
+          )
+          .map((a) => a.finished.catch(() => undefined)),
+      );
+    const medir = () =>
+      [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
+        const toque = elemento.matches('[type=radio], [type=checkbox]')
+          ? (elemento.closest('label') ?? elemento)
+          : elemento;
+        if (!toque.checkVisibility()) return [];
+        const { width, height } = toque.getBoundingClientRect();
+        if (width >= 43.5 && height >= 43.5) return [];
+        const rotulo = (elemento as HTMLInputElement).labels?.[0] ?? elemento;
+        const nome = elemento.getAttribute('aria-label') ?? rotulo.textContent?.trim() ?? '';
+        return [`${elemento.tagName} "${nome.slice(0, 60)}": ${width.toFixed(0)}×${height.toFixed(0)}`];
+      });
+    await assentar();
+    // Uma animação pode começar depois da espera; o alvo pequeno de verdade continua pequeno.
+    let pequenos = medir();
+    for (let i = 0; i < 10 && pequenos.length > 0; i++) {
+      await new Promise((pronto) => setTimeout(pronto, 50));
+      await assentar();
+      pequenos = medir();
+    }
+    return pequenos;
   }, { alvos: seletor, abrir: abrirDetalhes });
 }
 

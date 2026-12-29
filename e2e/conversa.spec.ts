@@ -345,6 +345,7 @@ test('descascando corrige só a parte; umidade espera o conserto', async ({ page
 
   // Umidade: nada entra na conta até confirmar o conserto.
   await menu(page, 'Nova conversa');
+  await expect(resultado(page)).toHaveCount(0); // a tela anterior já saiu
   await conversar(page, [
     [ESTADO, marcar('Umidade')],
     [/consertada/, tocar('Não')],

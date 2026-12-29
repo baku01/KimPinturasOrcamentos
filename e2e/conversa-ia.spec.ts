@@ -2704,7 +2704,6 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
   if (await agoraNao.isVisible()) await agoraNao.click();
   const tamanho = page.viewportSize();
   if (!tamanho) throw new Error('viewport sem tamanho');
-  const abertura = titulo(page, TITULO_CONVERSA);
   const pergunta = grupo(page, NOMES.inicio);
   const privacidade = page.locator('main').getByRole('link', {
     name: 'Privacidade e fontes', exact: true,
@@ -2712,9 +2711,9 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
   await expect(notaDaAbertura(page)).toBeVisible();
   await expect(privacidade).toHaveAttribute('href', '#/privacidade');
   const medirFolgas = async () => {
-    // "Conversa | Por botões" fica no alto; o último item da abertura é o campo de escrever.
-    const cabecalho = await porBotoes(page).boundingBox();
-    const inicio = await abertura.boundingBox();
+    // O bloco vai de "Conversa | Por botões" ao campo de escrever, entre o topo e a nota.
+    const cabecalho = await page.locator('header.topo').boundingBox();
+    const inicio = await porBotoes(page).boundingBox();
     const fim = await formulario(page).boundingBox();
     const nota = await privacidade.boundingBox();
     if (!cabecalho || !inicio || !fim || !nota) return Infinity;
