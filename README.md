@@ -156,7 +156,19 @@ Antes de abrir a conversa, selecione a modalidade (empreita ou diária), informe
 
 O app escolhe o modelo pela etapa, sem chamada extra de IA. A cotação pode continuar enquanto você navega em outras telas do app ou troca de aba. Mantenha a aba aberta. A pesquisa compara a estimativa de prazo e consumo com o cálculo local, sem substituir quantidades automaticamente. O botão de notificação depende do suporte e da permissão do navegador.
 
-#### Enquanto a IA trabalha
+| Provedor | Modelo | Esforço |
+| --- | --- | --- |
+| Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
+| OpenAI (conversa) | GPT-5.4 mini (`gpt-5.4-mini`) | baixo |
+| OpenAI (cotação e sugestão) | GPT-6.2 Sol (`gpt-6.2-sol`) | médio |
+
+- Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
+- **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
+- **Risco:** os provedores desaconselham usar chave no navegador, e outros sites publicados em `https://baku01.github.io` conseguem ler a chave e os orçamentos. Crie uma chave só para este app, com limite de gasto e validade. Na Anthropic, ela precisa estar ligada a um único workspace.
+
+**A conversa e a cotação só foram testadas com respostas simuladas, nunca com uma chave real.** Confira os preços lidos na internet antes de usá-los, inclusive os marcados **sem fonte verificada**.
+
+### Enquanto a IA trabalha
 
 | Se você | O que acontece |
 | --- | --- |
@@ -171,18 +183,6 @@ O app escolhe o modelo pela etapa, sem chamada extra de IA. A cotação pode con
 Nenhum pedido fica aberto para sempre: ele acaba com 5 minutos sem receber nada do provedor ou 20 minutos no total. O app nunca repete sozinho um pedido que falhou, com uma exceção: se o provedor recusar o formato da resposta, tenta mais uma vez em formato simples. Onde o navegador permite, a tela do celular não apaga enquanto a IA trabalha.
 
 O que o provedor já tinha gerado até a parada pode ser cobrado.
-
-| Provedor | Modelo | Esforço |
-| --- | --- | --- |
-| Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
-| OpenAI (conversa) | GPT-5.4 mini (`gpt-5.4-mini`) | baixo |
-| OpenAI (cotação e sugestão) | GPT-6.2 Sol (`gpt-6.2-sol`) | médio |
-
-- Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
-- **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
-- **Risco:** os provedores desaconselham usar chave no navegador, e outros sites publicados em `https://baku01.github.io` conseguem ler a chave e os orçamentos. Crie uma chave só para este app, com limite de gasto e validade. Na Anthropic, ela precisa estar ligada a um único workspace.
-
-**A conversa e a cotação só foram testadas com respostas simuladas, nunca com uma chave real.** Confira os preços lidos na internet antes de usá-los, inclusive os marcados **sem fonte verificada**.
 
 ## O que é oficial e o que é estimativa
 
