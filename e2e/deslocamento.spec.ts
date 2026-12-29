@@ -30,6 +30,7 @@ import {
   confirmacao,
   doResumo,
   expect,
+  exportar,
   foto,
   grupo,
   guardarChave,
@@ -237,9 +238,7 @@ test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA'
   }
 
   await menu(page, 'Configurações');
-  const espera = page.waitForEvent('download');
-  await botao(page, 'Exportar orçamentos').click();
-  const exportado = await readFile(await (await espera).path(), 'utf8');
+  const exportado = await readFile(await (await exportar(page)).path(), 'utf8');
   for (const trecho of [
     'Base Secreta',
     '23.604',

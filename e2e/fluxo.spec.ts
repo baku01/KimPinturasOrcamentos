@@ -40,6 +40,7 @@ import {
   confirmacao,
   doResumo,
   expect,
+  exportar,
   foto,
   grupo,
   menu,
@@ -441,9 +442,7 @@ interface Copia {
 test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async ({ page }) => {
   await salvarSimples(page, 'Cliente Exportado');
   await menu(page, 'Configurações');
-  const espera = page.waitForEvent('download');
-  await botao(page, 'Exportar orçamentos').click();
-  const baixado = await espera;
+  const baixado = await exportar(page);
   expect(baixado.suggestedFilename()).toMatch(/^orcamentos-\d{4}-\d{2}-\d{2}\.json$/);
   const bytes = await readFile(await baixado.path());
   const copia = JSON.parse(bytes.toString('utf8')) as Copia;

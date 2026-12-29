@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test as base } from '@playwright/test';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Download, Locator, Page, TestInfo } from '@playwright/test';
 
 export { expect };
 
@@ -244,6 +244,18 @@ export const test = base.extend<{ rede: Rede }>({
     { auto: true },
   ],
 });
+
+/**
+ * Exporta e espera o aviso. Ele sai 100 ms depois e empurra a página: um clique dado nesse
+ * instante se perde no WebKit (visto no CI, no botão do menu).
+ */
+export async function exportar(page: Page): Promise<Download> {
+  const espera = page.waitForEvent('download');
+  await botao(page, 'Exportar orçamentos').click();
+  const baixado = await espera;
+  await expect(page.getByText('Cópia exportada. Ela não contém chaves.')).toBeVisible();
+  return baixado;
+}
 
 // --- localizadores -------------------------------------------------------------------
 

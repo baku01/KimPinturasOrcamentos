@@ -17,6 +17,7 @@ import {
   botao,
   campo,
   expect,
+  exportar,
   foto,
   grupo,
   guardarChave,
@@ -246,9 +247,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     expect(rede.violacoesCsp, 'CSP ao usar a IA e gerar o PDF').toEqual([]);
     const enderecoAtual = page.url();
     await menu(page, 'Configurações');
-    const espera = page.waitForEvent('download');
-    await botao(page, 'Exportar orçamentos').click();
-    const exportado = await readFile(await (await espera).path(), 'utf8');
+    const exportado = await readFile(await (await exportar(page)).path(), 'utf8');
     const fixo = await armazenado(page, 'localStorage');
 
     for (const chave of Object.values(CHAVE)) {
