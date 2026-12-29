@@ -93,6 +93,7 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
       .filter({ has: botao(aba, `Mudar: ${pergunta}`) })
       .getByText(nome, { exact: true });
 
+  await comPerfil(page);
   await page.goto('./');
   await expect(inicio(page)).toBeVisible();
   await outra.goto('./');

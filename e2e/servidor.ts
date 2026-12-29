@@ -85,7 +85,7 @@ export async function iniciarServidor(porta = 0): Promise<Servidor> {
       const sw = await readFile(join(DIST, 'sw.js'), 'utf8');
       const anterior = sw.match(/"(assets\/pdfmake-[^"/]+\.js)"/)?.[1];
       if (!anterior) throw new Error('Módulo pdfmake ausente no precache do build');
-      pdfNovo = { anterior, atual: anterior.replace(/\.js$/, '-publicado.js') };
+      pdfNovo = { anterior, atual: anterior.replace(/\.js$/, `-${versao}.js`) };
       versaoNova = versao;
       return pdfNovo;
     },

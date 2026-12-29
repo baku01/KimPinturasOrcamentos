@@ -62,9 +62,12 @@ export function ehIosNaoInstalado(): boolean {
 
 // --- Atualização: automática, no primeiro momento em que recarregar não perde nada ---------
 
-const TEMPO_ESCONDIDA = 30 * 60 * 1000;
+const CAMPO_DE_DIGITAR =
+  'textarea, input:is(:not([type]), [type="text"], [type="search"], [type="url"], ' +
+  '[type="tel"], [type="email"], [type="password"], [type="number"])';
 let telaTocada = false;
-let versaoNova: (() => void) | null = null; // o que fazer quando chegar a hora
+let registro: ServiceWorkerRegistration | null = null;
+let recargaPendente = false;
 let recarregou = false;
 
 // Ao carregar o módulo, para não perder o primeiro toque. `click` cobre o leitor de tela, que
@@ -78,10 +81,14 @@ if (typeof window !== 'undefined') {
   }
 }
 
-function recarregar(): void {
-  if (recarregou) return;
-  recarregou = true;
-  location.reload();
+function focoEmOutroCampo(): boolean {
+  const campo = document.activeElement;
+  return !!campo && campo.id !== 'campo-conversa' &&
+    (campo.matches(CAMPO_DE_DIGITAR) || (campo as HTMLElement).isContentEditable);
+}
+
+function haEdicaoEmCurso(): boolean {
+  return haPendenciaDeAtualizacao() || focoEmOutroCampo();
 }
 
 /** A troca de tela foi aceita: o que se tocou antes não conta contra a tela nova. */
@@ -91,10 +98,21 @@ export function abrirTela(): void {
 
 /** A mesma decisão vale antes de ativar e antes de recarregar. */
 export function atualizarSePuder(): void {
-  if (recarregou || telaTocada || haPendenciaDeAtualizacao()) return;
-  const aplicar = versaoNova;
-  versaoNova = null;
-  aplicar?.();
+  if (recarregou || telaTocada || haEdicaoEmCurso()) return;
+  if (recargaPendente) {
+    recarregou = true;
+    location.reload();
+    return;
+  }
+  const espera = registro?.waiting;
+  if (!espera || espera.state !== 'installed') return;
+  const controlador = navigator.serviceWorker.controller;
+  if (!controlador || espera === controlador) return;
+  try {
+    espera.postMessage({ tipo: 'ATIVAR' });
+  } catch {
+    // Se ainda estiver em espera, a próxima retomada ou troca de tela tenta de novo.
+  }
 }
 
 /** Registra o service worker e aplica sozinho as versões novas. */
@@ -103,57 +121,37 @@ export function registrarPwa(): void {
   const trabalhadores = navigator.serviceWorker;
   let anterior = trabalhadores.controller;
 
-  const esperarAHora = (aplicar: () => void) => {
-    versaoNova = aplicar;
-    atualizarSePuder();
-  };
-
   trabalhadores.addEventListener('controllerchange', () => {
     const atual = trabalhadores.controller;
     if (!atual) return;
     // A primeira instalação não é versão nova, mesmo que o aviso dela chegue em dobro (WebKit).
     const trocou = anterior !== null && atual !== anterior;
     anterior = atual;
-    if (trocou) esperarAHora(recarregar);
-  });
-
-  const preparar = (novo: ServiceWorker) => {
-    // Na primeira instalação o `claim` pode chegar antes do aviso de "installed".
-    if (novo === trabalhadores.controller || versaoNova === recarregar) return;
-    esperarAHora(() => {
-      if (novo.state === 'installed') novo.postMessage({ tipo: 'ATIVAR' });
-    });
-  };
-
-  const acompanhar = (novo: ServiceWorker | null) => {
-    novo?.addEventListener('statechange', () => {
-      // Sem controlador, é a primeira instalação.
-      if (novo.state === 'installed' && trabalhadores.controller) preparar(novo);
-    });
-  };
-
-  const registro = trabalhadores.register('./sw.js');
-  let escondidaDesde = document.visibilityState === 'hidden' ? Date.now() : null;
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      escondidaDesde ??= Date.now();
-    } else if (document.visibilityState === 'visible') {
-      const passouOIntervalo = escondidaDesde !== null && Date.now() - escondidaDesde >= TEMPO_ESCONDIDA;
-      escondidaDesde = null;
-      if (passouOIntervalo && !haPendenciaDeAtualizacao()) {
-        abrirTela();
-        atualizarSePuder();
-      }
-      // App instalado volta do segundo plano sem navegar: procura versão nova.
-      registro.then((r) => r.update()).catch(() => {});
+    if (trocou) {
+      recargaPendente = true;
+      atualizarSePuder();
     }
   });
 
-  registro
-    .then((registro) => {
-      if (registro.waiting && trabalhadores.controller) preparar(registro.waiting);
-      acompanhar(registro.installing);
-      registro.addEventListener('updatefound', () => acompanhar(registro.installing));
+  const acompanhar = (novo: ServiceWorker | null) => {
+    novo?.addEventListener('statechange', () => {
+      if (novo.state === 'installed') atualizarSePuder();
+    });
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    atualizarSePuder();
+    // App instalado volta do segundo plano sem navegar: procura versão nova.
+    registro?.update().catch(() => {});
+  });
+
+  trabalhadores.register('./sw.js')
+    .then((novoRegistro) => {
+      registro = novoRegistro;
+      acompanhar(novoRegistro.installing);
+      novoRegistro.addEventListener('updatefound', () => acompanhar(novoRegistro.installing));
+      atualizarSePuder();
     })
     .catch(() => {
       // Sem service worker o aplicativo funciona normalmente, só não abre offline.

@@ -371,12 +371,16 @@ Blocos do orçamento:
 Rascunho em `localStorage` (`decisoes.md`, 14), para recarregar sem perder. Carregamento, cancelamento e
 erros visíveis (`aria-live`); controles HTML nativos; a partir de 360 px, itens empilhados.
 
-**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app procura
-atualizações ao abrir e ao voltar do segundo plano. Ao encontrar uma versão pronta ou aceitar
-uma troca de tela, `atualizarSePuder` só prossegue se a tela estiver intocada e nenhum destes
-estados existir apenas na memória: pedido à IA em andamento, rascunho sem gravar, texto não
-enviado no campo da conversa, chave digitada e não guardada ou cotação pronta, ainda sem aplicar
-nem descartar.
+**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app tenta
+atualizar ao abrir, ao trocar de tela e ao voltar do segundo plano. `atualizarSePuder` adia a
+atualização se já houve interação com a tela, se o foco está em um campo de digitação que não
+seja o campo da conversa ou se há pedido à IA em andamento, rascunho sem gravar, texto não
+enviado na conversa, chave digitada e não guardada ou cotação pronta ainda sem aplicar nem descartar.
+Essas proteções funcionam sem novas perguntas nem novos gatilhos de `beforeunload`.
+
+Ao voltar do segundo plano, o app chama `registration.update()` para procurar uma versão nova.
+A cada volta e troca de tela, se houver um service worker em `registration.waiting` e nenhuma
+ação de atualização armada, o app prepara uma nova tentativa de `ATIVAR`.
 
 `pointerdown`, `click`, `keydown` e `input` marcam a tela como tocada. O toque no menu que abriu
 a tela não conta. Em `controllerchange`, a mesma função decide se pode recarregar, tanto na aba
@@ -384,20 +388,29 @@ que pediu `ATIVAR` quanto nas outras. Interações entre `ATIVAR` e `controllerc
 a recarga até o próximo momento seguro. Há no máximo uma recarga por página. A primeira
 instalação nunca recarrega.
 
-Ao voltar a `visible` por `visibilitychange` após pelo menos 30 minutos oculta, a tela deixa de
-contar como tocada se nenhum daqueles estados estiver presente. Isso permite que a atualização
-prossiga na mesma tela. Com menos de 30 minutos, a marca de toque permanece. Texto, chave e
-cotação adiam a atualização automática sem acionar `beforeunload` nem abrir novas perguntas.
+Voltar do segundo plano conserva a marca de toque. Se você ficar dias na mesma tela em que já
+interagiu, a versão nova só pode entrar quando você trocar de tela ou reabrir o app.
 
-**Cache entre versões.** Ao ativar, `sw.js` mantém o cache da versão imediatamente anterior e
-apaga os mais velhos deste app. Para arquivos, procura primeiro no cache atual, depois nos outros
-caches com o mesmo `PREFIXO` e por fim na rede. Assim, uma aba na versão imediatamente anterior
-pode carregar offline arquivos que ainda não pediu, como PDF e SDK. A navegação para o início usa
-apenas o `index.html` atual. Se a instalação falhar, o service worker apaga o cache que criou.
+**Cache entre versões.** Ao ativar, `sw.js` grava a data e a hora da ativação no próprio cache.
+Mantém o cache atual e o outro cache do app com a marca de ativação mais recente. Se nenhum
+outro cache tiver marca, como na migração de versões publicadas antes desta, mantém o último
+criado antes do atual. A sequência de ativações A → B → A → C mantém C e A. A limpeza apaga os
+demais caches do app, preservando também os de versões em instalação ou em espera naquele
+momento. Se a instalação falhar, só apaga o cache da tentativa se ele ainda não existia quando
+ela começou.
+
+Para carregar arquivos, `sw.js` procura no cache atual, depois nos demais caches com o mesmo
+`PREFIXO` e por fim na rede. A marca interna de ativação nunca é servida como arquivo do site.
+A navegação para o início usa apenas o `index.html` atual. Uma aba na versão anteriormente
+ativa pode carregar offline arquivos que ainda não pediu, como PDF e SDK. Com mais de uma
+versão de atraso, esses arquivos podem já ter sido removidos.
 
 **Conversa por aba.** Cada aba grava a conversa aberta em `sessionStorage`, inclusive quando
-está vazia. O app usa `localStorage` como reserva ao abrir sem registro da aba. A recarga mantém
-o endereço, o rascunho e a seleção da própria aba, mesmo que outra aba tenha aberto outra conversa.
+está vazia. A recarga mantém o endereço e, quando o registro está disponível, relê o rascunho da
+conversa escolhida nessa aba. Ao abrir sem registro, o app usa `localStorage` como reserva.
+Se o navegador bloquear `sessionStorage`, a reserva é compartilhada e a recarga pode reabrir a
+conversa escolhida em outra aba. Duas abas com o mesmo orçamento compartilham o rascunho. A última
+gravação pode sobrescrever a anterior.
 
 Quem ainda usa a versão publicada antes desta vê o aviso antigo uma última vez.
 

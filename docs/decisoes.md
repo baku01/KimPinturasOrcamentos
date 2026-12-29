@@ -98,12 +98,9 @@ O resto daqueles documentos continua valendo.
     todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
 
 24. **Atualização automática (29/12/2026, a pedido do usuário).** A versão entra sem perguntar.
-    A mesma regra vale para todas as abas, inclusive entre o pedido de ativação e a troca do
-    controlador. A recarga espera até que a tela esteja intocada e não haja trabalho só na memória.
-    Voltar após pelo menos 30 minutos com o app oculto pode liberar a recarga na mesma tela.
-    O cache da versão anterior fica disponível e cada aba conserva sua conversa ao recarregar
-    (`arquitetura.md`, seção 5).
-    Quem ainda usa a versão publicada antes desta vê o aviso antigo uma última vez.
+    A recarga segue a mesma regra em todas as abas. Se houve interação com a tela, a atualização
+    espera a troca de tela ou a reabertura do app. O cache prioriza a última versão que esteve ativa.
+    As regras e os limites estão na seção 5 de `arquitetura.md`.
 
 ## Tipos (`src/tipos.ts`)
 
