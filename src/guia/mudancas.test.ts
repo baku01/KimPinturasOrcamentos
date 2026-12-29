@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { calcular } from '../calculo';
 import { INSTRUCOES_CONVERSA } from '../ia/conversa';
 import { aplicarRegiao, novoOrcamento } from '../padroes';
+import { gerarPdf, gerarPdfLista } from '../pdf';
 import type { Orcamento, PerfilProfissional, Servico } from '../tipos';
+import { pinturaDoComodo } from './diagnostico';
 import { montar } from './montar';
 import { aplicarMudancas, lerMudancas, mudanca, obraParaIA, type Mudanca } from './mudancas';
 import { novasRespostas, perguntas, proxima, responder } from './perguntas';
@@ -94,8 +96,9 @@ const equipe = (extra: Partial<De<'equipe'>>): Mudanca => ({
   ...extra,
 });
 
-const portas: Mudanca = {
+const portas: De<'peca'> = {
   tipo: 'peca',
+  acao: 'incluir',
   peca: 'portas',
   quantidade: 4,
   material: 'madeira',
@@ -106,7 +109,7 @@ const portas: Mudanca = {
   alturaM: null,
 };
 
-const muro: Mudanca = {
+const muro: De<'area-externa'> = {
   tipo: 'area-externa',
   acao: 'incluir',
   area: 'muro',
@@ -115,7 +118,14 @@ const muro: Mudanca = {
   areaM2: null,
 };
 
-const cliente: Mudanca = { tipo: 'material', quem: 'cliente' };
+const cliente: De<'material'> = { tipo: 'material', quem: 'cliente', itens: 'tudo' };
+const ambos: De<'elementos'> = {
+  tipo: 'elementos',
+  incluir: ['paredes-internas', 'tetos'],
+  tirar: [],
+  nome: null,
+  comodo: null,
+};
 const fechado: Mudanca = { tipo: 'valor-final', reais: 2500 };
 
 // --- Ajudas -------------------------------------------------------------------------------
@@ -178,7 +188,7 @@ const FRASES: Frase[] = [
     frase: 'quarto 3x3 e sala 5x4, descascando num canto',
     antes: [],
     mudancas: [...QUARTO_E_SALA, estado(['descascando'], { parte: 'pontos' })],
-    feitas: ['Quarto: 3 × 3 m', 'Sala: 5 × 4 m', 'Paredes: descascando (só alguns pontos)'],
+    feitas: ['Quarto: 3 × 3 m', 'Sala: 5 × 4 m', 'Paredes: descascando em alguns pontos'],
     conferir: (o) => {
       expect(o.ambientes.map((a) => a.nome)).toEqual(['Quarto', 'Sala']);
       expect(doLugar(o, 'quarto-1', 'raspagem')?.parteArea).toBe(0.05);
@@ -232,10 +242,10 @@ const FRASES: Frase[] = [
     },
   },
   {
-    frase: 'o cliente compra a tinta',
+    frase: 'o cliente compra todo o material',
     antes: QUARTO_E_SALA,
     mudancas: [cliente],
-    feitas: ['Material: o cliente compra'],
+    feitas: ['O cliente compra todo o material.'],
     conferir: (o) => {
       expect(o.materiaisPor).toBe('cliente');
       expect(o.insumos.every((i) => i.fornecedor === 'cliente')).toBe(true);
@@ -293,7 +303,7 @@ describe('frases do pintor', () => {
     conferir(volta.orcamento);
 
     // Aplicar de novo não muda nada, menos com "incluir", que sempre cria (testado adiante).
-    if (!mudancas.some((m) => m.tipo === 'comodo' && m.acao === 'incluir')) {
+    if (!mudancas.some((m) => 'acao' in m && m.acao === 'incluir')) {
       expect(aplicar(mudancas, volta.orcamento).orcamento).toEqual(volta.orcamento);
     }
     // A ordem em que a IA listou não importa.
@@ -392,7 +402,9 @@ describe('sem medida, o app supõe e avisa', () => {
     const semMedida = { ...muro, larguraM: null, alturaM: null } as Mudanca;
     const volta = aplicar([semMedida]);
     expect(volta.feitas).toContain('Muro: falta o tamanho');
-    expect(volta.orcamento.ambientes).toEqual([]);
+    expect(calcular(volta.orcamento).pendencias).toContainEqual(
+      expect.objectContaining({ motivo: 'dado', descricao: expect.stringContaining('Muro') }),
+    );
   });
 });
 
@@ -549,7 +561,8 @@ describe('incluir sempre cria um cômodo novo', () => {
       semTamanho,
     );
     expect(volta.recusadas).toEqual([]);
-    expect(medidas(volta.orcamento)).toEqual([['Quarto 2', 3, 3]]);
+    expect(medidas(volta.orcamento)).toEqual([['Quarto 1'], ['Quarto 2', 3, 3]]);
+    expect(calcular(volta.orcamento).total).toBeNull();
   });
 
   it('os ajustes à mão do primeiro ficam', () => {
@@ -698,6 +711,203 @@ describe('o que a mensagem não pediu fica como está', () => {
   });
 });
 
+describe('correções na mesma obra', () => {
+  it('B1: nem tirar mofo nem trocar o que pintar libera a umidade do teto', () => {
+    const sala = medido('sala', 4, 3);
+    const molhada = aplicar([ambos, sala, estado(['umidade'], { onde: 'teto' })]).orcamento;
+    const tirarMofo = estado([], { onde: 'teto', tirar: ['mofo'] });
+    const depois = aplicar([tirarMofo], molhada).orcamento;
+    expect(depois.guia?.teto).toBe('umidade');
+    const apenasTeto = aplicar([{ ...ambos, tirar: ['paredes-internas'] }], depois).orcamento;
+    const g = apenasTeto.guia ?? novasRespostas();
+    expect(g.paredes?.condicoes).toContainEqual({ condicao: 'umidade', parte: 100 });
+    expect(doLugar(apenasTeto, 'sala-1', 'pintura-teto')).toBeUndefined();
+    const tirar = aplicar([estado([], { onde: 'teto', tirar: ['umidade'] })], apenasTeto);
+    expect(tirar.recusadas[0]).toMatch(/conserto.*botão/i);
+    expect(tirar.orcamento).toBe(apenasTeto);
+    const dois = responder(g, 'elementos', ambos.incluir);
+    expect(dois.teto).toBe('umidade');
+    const confirmou = montar(apenasTeto, responder(g, 'conserto-umidade', 'sim'), perfil);
+    expect(doLugar(confirmou, 'sala-1', 'pintura-teto')).toBeDefined();
+    const paredes = aplicar([sala, estado(['umidade'])]).orcamento;
+    expect(aplicar([estado([], { tirar: ['umidade'] })], paredes).orcamento).toBe(paredes);
+
+    const local = guiado([
+      ['elementos', ambos.incluir],
+      ['comodos', { sala: 1, quarto: 1 }],
+      ['tamanho:sala-1', { modo: 'olho', referencia: 'sala-m' }],
+      ['tamanho:quarto-1', { modo: 'olho', referencia: 'quarto-m' }],
+      ['diferente', ['sala-1']],
+      ['teto:sala-1', 'umidade'],
+      ['elementos', ['tetos']],
+    ]);
+    expect(doLugar(local, 'sala-1', 'pintura-teto')).toBeUndefined();
+    expect(doLugar(local, 'quarto-1', 'pintura-teto')).toBeDefined();
+  });
+
+  it('B3: teto e piso sem área e muro só com largura impedem as duas propostas e a lista', async () => {
+    const o = aplicar([
+      { ...ambos, incluir: [...ambos.incluir, 'pisos'] },
+      comodo('sala', { paredesM2: 30 }),
+      { ...muro, alturaM: null },
+      cliente,
+    ]).orcamento;
+    const r = calcular(o);
+    expect(r.total).toBeNull();
+    const faltas = r.pendencias.filter((x) => x.motivo === 'dado').map((x) => x.descricao);
+    for (const lugar of ['teto de Sala', 'piso de Sala', 'Muro']) {
+      expect(faltas.some((x) => x.includes(lugar) && x.includes('medidas'))).toBe(true);
+    }
+    expect(o.guia?.respondidas).not.toContain('area:muro');
+    expect(o.guia?.respondidas).not.toContain('tamanho:sala-1');
+    for (const detalhado of [false, true]) {
+      await expect(gerarPdf(o, '2000-01-01', { detalhado })).rejects.toThrow(/pendentes/);
+    }
+    await expect(gerarPdfLista(o, '2000-01-01')).rejects.toThrow(/medidas/);
+    const completo = aplicar([
+      comodo('sala', { acao: 'mudar', tetoM2: 10 }),
+      { ...muro, acao: 'mudar', larguraM: null },
+    ], o).orcamento;
+    expect(calcular(completo).total).not.toBeNull();
+    const semLote = aplicar([{ ...ambos, incluir: ['portas'] }], completo).orcamento;
+    expect(calcular(semLote).pendencias.some((x) => x.descricao.includes('Portas'))).toBe(true);
+    expect(calcular(aplicar([portas], semLote).orcamento).total).not.toBeNull();
+  });
+
+  it('B4: mais portas e mais muro somam, mudar e tirar respeitam cada lote', () => {
+    const ferro: De<'peca'> = { ...portas, quantidade: 2, material: 'ferro', acabamento: null };
+    const antes = aplicar([portas, muro]).orcamento;
+    const { orcamento: o, feitas } = aplicar([ferro, { ...muro, larguraM: 5 }], antes);
+    expect(o.guia?.pecas).toMatchObject([
+      { quantidade: 4, material: 'madeira', acabamento: 'verniz' },
+      { quantidade: 2, material: 'ferro', acabamento: 'esmalte' },
+    ]);
+    expect(o.ambientes.find((a) => a.id === 'muro')?.medidas).toMatchObject({ areaM2: 34 });
+    expect(feitas).toContain('Muro: 34 m²');
+    const parcial = aplicar([{ ...muro, larguraM: 5, alturaM: null }], antes).orcamento;
+    expect(calcular(parcial).pendencias.some((x) => x.descricao.includes('Muro 2'))).toBe(true);
+    const completo = aplicar([{ ...muro, acao: 'mudar', larguraM: null }], parcial);
+    expect(completo.feitas).toContain('Muro: 34 m²');
+    const duvida = aplicar([{ ...ferro, acao: 'mudar', material: null }], o);
+    expect(duvida.recusadas[0]).toContain('Qual lote');
+    expect(duvida.orcamento).toBe(o);
+    const novo = aplicar([
+      { ...ferro, acao: 'mudar', quantidade: 3 },
+      { ...portas, acao: 'tirar', quantidade: null },
+      { ...muro, acao: 'mudar', areaM2: 25 },
+    ], o).orcamento;
+    expect(novo.guia?.pecas).toMatchObject([{ quantidade: 3, material: 'ferro' }]);
+    expect(novo.guia?.externas[0]?.areaM2).toBe(25);
+    expect(doLugar(novo, 'portas-1', 'repintura-metal')?.id).toBe(
+      doLugar(o, 'portas-2', 'repintura-metal')?.id,
+    );
+  });
+
+  it('C1: só tinta, verniz e esmalte passam ao cliente, mesmo ao remontar', () => {
+    const tinta: Mudanca = { ...cliente, itens: 'tinta' };
+    const volta = aplicar([tinta], casa(estado(['descascando']), portas));
+    expect(volta.feitas).toContain('O cliente compra as tintas, os vernizes e os esmaltes.');
+    const novo = aplicar([{ ...portas, acabamento: 'esmalte', estado: 'nova' }], volta.orcamento);
+    const materiais = calcular(novo.orcamento).materiais;
+    const de = (id: number) => materiais.find((x) => x.insumoId === `sinapi:${id}`)?.fornecedor;
+    for (const id of [7356, 10481, 7311]) expect(de(id)).toBe('cliente');
+    for (const id of [12815, 3767, 38122, 43626]) expect(de(id)).toBe('profissional');
+  });
+
+  it('C2: tirar a janela preserva o comprimento ajustado à mão no mesmo quarto', () => {
+    const o = aplicar([medido('quarto', 3, 3)]).orcamento;
+    const medidas = { tipo: 'comodo' as const, comprimentoM: 3.2, larguraM: 3, peDireitoM: 2.6 };
+    const ajustado = { ...o, ambientes: o.ambientes.map((a) => ({ ...a, medidas })) };
+    const novo = aplicar([comodo('quarto', { acao: 'mudar', janelas: 0 })], ajustado).orcamento;
+    const id = doLugar(novo, 'quarto-1', 'pintura-parede-interna')?.id;
+    expect(novo.ambientes[0]?.medidas).toEqual(medidas);
+    expect(calcular(novo).areas.find((a) => a.servicoId === id)?.areaM2).toBe(30.56);
+  });
+
+  it('C3: o quarto 2 recebe as demãos mesmo ao sair o quarto 1 na mesma fala', () => {
+    const o = aplicar([comodo('quarto', { quantidade: 3 })]).orcamento;
+    const volta = aplicar([
+      comodo('quarto', { acao: 'tirar', nome: 'quarto 1' }),
+      demaos(3, { nome: 'quarto 2' }),
+      cor({ nome: 'quarto 2', corNova: 'areia' }),
+    ], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(doLugar(volta.orcamento, 'quarto-1', 'pintura-parede-interna')).toMatchObject({
+      id: doLugar(o, 'quarto-2', 'pintura-parede-interna')?.id,
+      demaos: 3,
+    });
+    expect(pinturaDoComodo(volta.orcamento, 'quarto-1').paredes).toBe('Areia');
+    expect(doLugar(volta.orcamento, 'quarto-2', 'pintura-parede-interna')?.demaos).toBe(2);
+  });
+
+  it('C4: o mofo fica na sala, somado aos preparos que já valiam para ela', () => {
+    const mofo = estado(['mofo'], { comodo: 'sala', parte: 'pontos' });
+    const sala = aplicar([medido('sala', 5, 4), mofo]).orcamento;
+    const novo = aplicar([medido('quarto', 3, 3)], sala).orcamento;
+    expect(doLugar(novo, 'quarto-1', 'tratamento-mofo')).toBeUndefined();
+    expect(doLugar(novo, 'sala-1', 'tratamento-mofo')?.parteArea).toBe(0.05);
+    const dois = casa(estado(['descascando'], { parte: '25' }));
+    const depois = aplicar([mofo], dois).orcamento;
+    expect(doLugar(depois, 'sala-1', 'raspagem')?.parteArea).toBe(0.25);
+    expect(doLugar(depois, 'sala-1', 'tratamento-mofo')?.parteArea).toBe(0.05);
+  });
+
+  it('C5: só o teto recebe a cor e pedidos de superfícies por cômodo são recusados', () => {
+    const teto: De<'elementos'> = { ...ambos, incluir: ['tetos'], comodo: 'sala' };
+    const o = aplicar([teto, medido('sala', 4, 3), cor({ corNova: 'azul céu' })]).orcamento;
+    expect(pinturaDoComodo(o, 'sala-1')).toEqual({ paredes: null, teto: 'Azul céu' });
+    const dois = casa();
+    const volta = aplicar([
+      { ...teto, comodo: 'sala' },
+      { ...ambos, comodo: 'quarto', incluir: ['paredes-internas'] },
+    ], dois);
+    expect(volta.orcamento).toBe(dois);
+    expect(volta.recusadas[0]).toContain('todos os cômodos');
+  });
+
+  it('C7: a mudança de cidade retira os preços cotados e avisa', () => {
+    const o = casa();
+    const origem = { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' } as const;
+    const cotado = {
+      ...o,
+      insumos: o.insumos.map((i) => ({
+        ...i,
+        embalagens: i.embalagens.map((e) => ({ ...e, preco: { ...e.preco, origem } })),
+      })),
+    };
+    const volta = aplicar([{ tipo: 'cidade', cidade: 'Outra cidade', uf: 'SP' }], cotado);
+    expect(volta.feitas).toContain('Os preços cotados saíram: cote de novo.');
+    expect(volta.orcamento.insumos.some((i) =>
+      i.embalagens.some((e) => e.preco.origem?.tipo === 'ia'),
+    )).toBe(false);
+  });
+
+  it('C12: mantém a folga e aponta o lado estimado até a outra medida chegar', () => {
+    const o = aplicar([comodo('quarto', { porte: 'medio' })]).orcamento;
+    const volta = aplicar([comodo('quarto', { acao: 'mudar', comprimentoM: 4 })], o);
+    expect(volta.supostas).toContain('largura de 2,8 m (Quarto)');
+    expect(volta.orcamento.guia?.comodos[0]?.tamanho).toMatchObject({
+      modo: 'olho', ajuste: { comprimentoM: 4, larguraM: 2.8 },
+    });
+    expect(calcular(volta.orcamento).incertezaPct).toBeGreaterThan(0);
+    const exato = aplicar([comodo('quarto', { acao: 'mudar', larguraM: 3 })], volta.orcamento);
+    expect(calcular(exato.orcamento).incertezaPct).toBe(0);
+  });
+
+  it.each<[NonNullable<De<'estado'>['parte']>, string]>([
+    ['pontos', 'em alguns pontos'],
+    ['25', 'em um quarto da área'],
+    ['50', 'em metade da área'],
+    ['75', 'em três quartos da área'],
+  ])('parte %s em palavras, sem parênteses', (parte, texto) => {
+    const volta = aplicar([
+      medido('quarto', 3, 3),
+      estado(['descascando'], { comodo: 'quarto', parte }),
+    ]);
+    expect(volta.feitas).toContain(`Quarto: descascando ${texto}`);
+  });
+});
+
 describe('o que vai e o que volta da IA', () => {
   it('os exemplos das instruções passam com os campos omitidos', () => {
     const itens = [...INSTRUCOES_CONVERSA.matchAll(/^-> (\[\{.*?\}\])/gm)].flatMap(
@@ -713,7 +923,7 @@ describe('o que vai e o que volta da IA', () => {
       { tipo: 'estado', onde: 'paredes', comodo: 'quarto', condicoes: ['descascando'] },
       { tipo: 'cor', comodo: 'quarto', corNova: 'branco' },
       { tipo: 'equipe', diariaReais: 300 },
-      { tipo: 'material', quem: 'cliente', observacao: 'sem chave no formato' },
+      { tipo: 'material', quem: 'cliente', itens: 'tudo', observacao: 'sem chave no formato' },
     ];
     expect(lerMudancas(omitidos)).toEqual({
       mudancas: [

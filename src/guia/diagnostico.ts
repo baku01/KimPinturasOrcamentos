@@ -1,5 +1,6 @@
 // Estado da superfície -> serviços. Regras: docs/orcamento-guiado.md, seção 6, sobre a
 // tabela da seção 8 de docs/pesquisa/diagnostico-superficies.md.
+import type { Orcamento } from '../tipos';
 import type { Comodo, Condicao, Cor, Diagnostico, Parte, RespostasGuia, Teto } from './tipos';
 
 export type Onde = 'parede' | 'teto' | 'externa';
@@ -43,6 +44,21 @@ export function tetoDoComodo(r: RespostasGuia, c: Comodo): Diagnostico {
 /** A cor escolhida só para o cômodo passa na frente da do diagnóstico; '' = definir depois. */
 export function corDoComodo(r: RespostasGuia, c: Comodo): string | undefined {
   return c.corNova ?? (c.diagnostico ?? r.paredes)?.corNova;
+}
+
+/** null = sem pintura, '' = cor a definir. Só o teto pintado recebe a cor do cômodo. */
+export function pinturaDoComodo(
+  o: Orcamento,
+  ambienteId: string,
+): { paredes: string | null; teto: string | null } {
+  const g = o.guia;
+  const c = g?.comodos.find((x) => x.id === ambienteId);
+  const cor = (g && c && corDoComodo(g, c)?.trim()) ?? '';
+  const pinta = (catalogoId: string): boolean =>
+    o.servicos.some((s) => s.ambienteId === ambienteId && s.catalogoId === catalogoId);
+  const paredes = pinta('pintura-parede-interna') ? cor : null;
+  const teto = pinta('pintura-teto') ? (paredes === null ? cor : 'branca') : null;
+  return { paredes, teto };
 }
 
 /** Condições em que se pergunta quanto da superfície está afetado. */

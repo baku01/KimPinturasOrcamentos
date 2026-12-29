@@ -1,7 +1,7 @@
 // (orçamento, respostas) -> orçamento. Repetível: recria só o que tem `guia`, mantém o que a
 // pessoa incluiu e o que ela editou num item do guia. As respostas anteriores vêm de `o.guia`,
 // então só `montar` grava esse campo com um orçamento já montado.
-import { areaLiquida } from '../calculo';
+import { areaLiquida, tintaDeParedeOuTeto } from '../calculo';
 import { diariaDoPerfil } from '../equipe';
 import {
   NOMES_INSUMO,
@@ -38,7 +38,7 @@ import {
   rolosDeFita,
   tudoAzulejado,
 } from './medidas';
-import { EQUIPE_DITA, GERADO } from './perguntas';
+import { EQUIPE_DITA, GERADO, TINTA_CLIENTE } from './perguntas';
 import type { Diagnostico, Peca, RespostasGuia } from './tipos';
 
 const FITA = 'sinapi:12815';
@@ -143,6 +143,7 @@ interface ExtraDoGuia {
 interface Plano {
   ambientes: Ambiente[];
   itens: Item[];
+  semMedida: Servico[];
   horas: HorasDoGuia[];
   extras: ExtraDoGuia[];
 }
@@ -168,8 +169,7 @@ const inteiro = (catalogoId: string, motivo: string): ServicoPlanejado => ({
   motivo,
 });
 
-// `atuais` segura o ambiente cujo tamanho vai ser informado de novo, com o que há nele.
-function planejar(r: RespostasGuia, atuais: readonly Ambiente[]): Plano {
+function planejar(r: RespostasGuia): Plano {
   const ambientes: Ambiente[] = [];
   const itens: Item[] = [];
   const dificuldade = FATOR_DA_EXECUCAO[r.execucao ?? 'normal'];
@@ -192,13 +192,44 @@ function planejar(r: RespostasGuia, atuais: readonly Ambiente[]): Plano {
   const pintarPiso = r.elementos.includes('pisos');
   const limpezaFinal = inteiro('limpeza-final', 'Entregar o lugar limpo.');
 
+  // Sem o cômodo ou o lote ainda não dá para escolher um serviço do catálogo.
+  const semMedida: Servico[] = [];
+  const falta = (id: string, nome: string): void => {
+    const ambienteId = `medir:${id}`;
+    ambientes.push(ambientePorArea(ambienteId, nome, NaN));
+    semMedida.push({
+      id: ambienteId,
+      guia: ambienteId,
+      ambienteId,
+      nome: 'Pintura a definir',
+      catalogoId: null,
+      superficie: 'area',
+      demaos: NaN,
+      demaosPadrao: NaN,
+      consumos: [],
+      horas: [],
+      maoDeObra: { modo: 'hora' },
+    });
+  };
+  if (!r.comodos.length && !r.respondidas.includes('comodos')) {
+    if (r.elementos.includes('paredes-internas')) falta('paredes', 'Paredes internas');
+    if (r.elementos.includes('tetos')) falta('tetos', 'Tetos');
+  }
+  for (const e of ['portas', 'janelas', 'grades', 'portoes'] as const) {
+    if (r.elementos.includes(e) && !r.pecas.some((x) => x.elemento === e)) falta(e, NOME_DA_PECA[e]);
+  }
+
   for (const c of r.comodos) {
-    const ambiente = ambienteDoComodo(c) ?? atuais.find((a) => a.id === c.id);
-    if (!ambiente) continue;
+    const ambiente: Ambiente = ambienteDoComodo(c) ?? {
+      id: c.id,
+      nome: c.nome,
+      medidas: { tipo: 'direto', paredesM2: null, tetoM2: null },
+      vaos: [],
+    };
     ambientes.push(ambiente);
     const servicos = doAmbiente(c.id);
     const temPiso = areaDoPiso(ambiente) !== null;
-    if (temPiso && pintarPiso) {
+    if (pintarPiso) {
       servicos.push(['piso', inteiro('pintura-piso', 'Pintura do piso.')]);
     }
     // Cômodo sem serviço (azulejo até o teto, umidade) não ganha nem proteção nem limpeza.
@@ -212,17 +243,12 @@ function planejar(r: RespostasGuia, atuais: readonly Ambiente[]): Plano {
   }
 
   for (const a of r.externas) {
-    const area = areaExterna(a);
-    const ambiente =
-      area > 0 ? ambientePorArea(a.id, a.nome, area) : atuais.find((x) => x.id === a.id);
-    if (!ambiente) continue;
-    ambientes.push(ambiente);
+    ambientes.push(ambientePorArea(a.id, a.nome, areaExterna(a)));
     for (const [superficie, s] of doAmbiente(a.id)) incluir(a.id, superficie, s);
   }
 
   for (const p of r.pecas) {
     const area = areaDaPeca(p);
-    if (!(area > 0)) continue;
     const iguais = r.pecas.filter((x) => x.elemento === p.elemento);
     const numero = iguais.length > 1 ? ` ${String(iguais.indexOf(p) + 1)}` : '';
     ambientes.push(ambientePorArea(p.id, `${NOME_DA_PECA[p.elemento]}${numero}`, area));
@@ -234,11 +260,11 @@ function planejar(r: RespostasGuia, atuais: readonly Ambiente[]): Plano {
     }
   }
 
-  const piso = r.pisoM2 ?? 0;
-  if (pintarPiso && r.comodos.length === 0 && piso > 0) {
+  const piso = r.pisoM2 ?? NaN;
+  if (pintarPiso && r.comodos.length === 0) {
     ambientes.push(ambientePorArea('piso', 'Piso', piso));
     incluir('piso', 'area', inteiro('pintura-piso', 'Pintura do piso.'));
-    incluir('piso', 'area', limpezaFinal);
+    if (piso > 0) incluir('piso', 'area', limpezaFinal);
   }
 
   const horas: HorasDoGuia[] = [];
@@ -263,7 +289,7 @@ function planejar(r: RespostasGuia, atuais: readonly Ambiente[]): Plano {
     horaFixa('horas:buracos', 'Fechar buracos', r.horasBuracos, 'Fechar antes de passar a massa.');
   }
 
-  return { ambientes, itens, horas, extras: andaimes(r) };
+  return { ambientes, itens, semMedida, horas, extras: andaimes(r) };
 }
 
 /** Fachada usa andaime de fachada (m²); o resto, torre (metros de altura). */
@@ -381,9 +407,63 @@ const idsDoGuia = (r: RespostasGuia): string[] => [
   'piso',
 ];
 
+/** Só os campos que mudaram no guia substituem os da edição avançada. */
+function mesclarAmbiente(atual: Ambiente, antes: Ambiente, novo: Ambiente): Ambiente {
+  const a = antes.medidas;
+  const m = atual.medidas;
+  const n = novo.medidas;
+  const pronto = { ...novo, nome: antes.nome === novo.nome ? atual.nome : novo.nome };
+  if (a.tipo === n.tipo && m.tipo === n.tipo) {
+    pronto.vaos = atual.vaos.flatMap((v) => {
+      const antigo = antes.vaos.find((x) => x.id === v.id);
+      if (!antigo) return [v];
+      const vao = novo.vaos.find((x) => x.id === v.id);
+      if (!vao) return [];
+      return [
+        {
+          id: v.id,
+          larguraM: antigo.larguraM === vao.larguraM ? v.larguraM : vao.larguraM,
+          alturaM: antigo.alturaM === vao.alturaM ? v.alturaM : vao.alturaM,
+          quantidade: antigo.quantidade === vao.quantidade ? v.quantidade : vao.quantidade,
+        },
+      ];
+    });
+    pronto.vaos.push(...novo.vaos.filter((v) => !antes.vaos.some((x) => x.id === v.id)));
+  }
+  if (a.tipo === 'comodo' && m.tipo === 'comodo' && n.tipo === 'comodo') {
+    pronto.medidas = {
+      tipo: 'comodo',
+      comprimentoM: a.comprimentoM === n.comprimentoM ? m.comprimentoM : n.comprimentoM,
+      larguraM: a.larguraM === n.larguraM ? m.larguraM : n.larguraM,
+      peDireitoM: a.peDireitoM === n.peDireitoM ? m.peDireitoM : n.peDireitoM,
+    };
+  } else if (a.tipo === 'direto' && m.tipo === 'direto' && n.tipo === 'direto') {
+    pronto.medidas = {
+      tipo: 'direto',
+      paredesM2: a.paredesM2 === n.paredesM2 ? m.paredesM2 : n.paredesM2,
+      tetoM2: a.tetoM2 === n.tetoM2 ? m.tetoM2 : n.tetoM2,
+    };
+  } else if (JSON.stringify(a) === JSON.stringify(n)) pronto.medidas = m;
+  return pronto;
+}
+
+/** No direto, null costuma excluir a superfície. Se foi pedida, ainda falta medi-la. */
+function incluirServico(o: Orcamento, item: Item): Orcamento {
+  const { ambienteId, superficie, catalogoId } = item;
+  const ambientes = o.ambientes.map((a): Ambiente => {
+    if (a.id !== ambienteId || a.medidas.tipo !== 'direto') return a;
+    const campo = superficie === 'paredes' ? 'paredesM2' : 'tetoM2';
+    if (a.medidas[campo] !== null) return a;
+    return { ...a, medidas: { ...a.medidas, [campo]: NaN } };
+  });
+  const base = { ...o, ambientes };
+  const com = adicionarServico(base, catalogoId, ambienteId, superficie);
+  return com === base ? o : { ...com, ambientes: o.ambientes };
+}
+
 export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissional): Orcamento {
-  const plano = planejar(r, o.ambientes);
-  const antes = o.guia ? planejar(o.guia, o.ambientes) : null;
+  const plano = planejar(r);
+  const antes = o.guia ? planejar(o.guia) : null;
 
   // O que o guia criou da última vez e já não está no orçamento, a pessoa removeu.
   const presentes = new Set(chaves(o));
@@ -395,15 +475,14 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
   const itens = plano.itens.filter((i) => !descartados.has(i.guia));
 
   const doGuia = new Set([...idsDoGuia(r), ...(o.guia ? idsDoGuia(o.guia) : [])]);
+  for (const s of antes?.semMedida ?? []) doGuia.add(s.ambienteId);
   const novos = new Map(plano.ambientes.map((a) => [a.id, a]));
   const mantidos = o.ambientes.flatMap((a) => {
     const novo = novos.get(a.id);
     novos.delete(a.id);
     if (!novo) return doGuia.has(a.id) ? [] : [a];
-    // Resposta que não mudou o ambiente: vale o do orçamento, talvez ajustado à mão. As duas
-    // versões saem do mesmo código, então a ordem das chaves é a mesma.
     const antigo = antes?.ambientes.find((x) => x.id === a.id);
-    return [JSON.stringify(antigo) === JSON.stringify(novo) ? a : novo];
+    return [antigo ? mesclarAmbiente(a, antigo, novo) : novo];
   });
   let atual: Orcamento = { ...o, ambientes: [...mantidos, ...novos.values()] };
   // Antes de incluir serviços: os insumos novos já nascem com o fornecedor certo.
@@ -417,7 +496,7 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
       const { catalogoId, ambienteId, superficie } = item;
       // A pessoa já incluiu este serviço à mão: não duplicar.
       if (jaTemServico(atual, catalogoId, ambienteId, superficie)) continue;
-      const com = adicionarServico(atual, catalogoId, ambienteId, superficie);
+      const com = incluirServico(atual, item);
       if (com === atual) continue;
       atual = com;
       servico = com.servicos[com.servicos.length - 1];
@@ -476,11 +555,15 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
   const anterior = o.materiaisPor ?? 'profissional';
   const escolha = r.materiais ?? 'profissional';
   const antigos = new Set(o.insumos.map((i) => i.id));
-  const insumos = atual.insumos.map((i) =>
-    antigos.has(i.id) && (i.fornecedor ?? 'profissional') !== anterior
-      ? i
-      : fornecedorDe(i, escolha),
-  );
+  const insumos = atual.insumos.map((i) => {
+    const tinta =
+      tintaDeParedeOuTeto(i.id) || ['sinapi:7348', 'sinapi:7311', 'sinapi:10481'].includes(i.id);
+    const eraDoCliente = tinta && o.guia?.respondidas.includes(TINTA_CLIENTE);
+    const doCliente = tinta && r.respondidas.includes(TINTA_CLIENTE);
+    const antes = eraDoCliente ? 'cliente' : anterior;
+    if (antigos.has(i.id) && (i.fornecedor ?? 'profissional') !== antes) return i;
+    return fornecedorDe(i, doCliente ? 'cliente' : escolha);
+  });
 
   // O perfil vale para o orçamento que começa; depois, quem manda é o que está nele.
   const comecando = !o.equipe || o.servicos.length === 0;
@@ -489,6 +572,7 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
   const pronto: Orcamento = {
     ...atual,
     versao: 2,
+    servicos: [...atual.servicos, ...plano.semMedida],
     insumos,
     extras,
     equipe: dita ?? (comecando ? equipeDoPerfil(perfil) : o.equipe),

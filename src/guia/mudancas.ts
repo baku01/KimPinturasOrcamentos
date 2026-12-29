@@ -3,12 +3,13 @@
 import { z } from 'zod';
 import { aplicarRegiao } from '../padroes';
 import type { Equipe, Orcamento, PerfilProfissional } from '../tipos';
-import { CONDICOES_COM_PARTE, SEM_DIAGNOSTICO } from './diagnostico';
+import { CONDICOES_COM_PARTE, SEM_DIAGNOSTICO, tetoDoComodo } from './diagnostico';
 import {
   AZULEJO_ATE_O_TETO,
   PECAS_PADRAO,
   PE_DIREITO_M,
   REFERENCIAS,
+  areaExterna,
   dimensoes,
 } from './medidas';
 import { equipeDoPerfil, montar } from './montar';
@@ -16,7 +17,8 @@ import {
   COMODOS,
   CONDICOES,
   EQUIPE_DITA,
-  PARTES,
+  LADO_MEDIDO,
+  TINTA_CLIENTE,
   marcadasDoEstado,
   novasRespostas,
   responder,
@@ -100,9 +102,10 @@ export const mudanca = z.union([
   }),
   z.strictObject({
     tipo: z.literal('elementos'),
+    ...qualComodo,
     incluir: z.array(elemento),
     tirar: z.array(elemento),
-  }),
+  }).describe('Vale para todos. Se a pessoa restringiu a um cômodo, informe comodo e nome.'),
   z.strictObject({
     tipo: z.literal('comodo'),
     acao: z
@@ -151,7 +154,9 @@ export const mudanca = z.union([
   }),
   z.strictObject({
     tipo: z.literal('area-externa'),
-    acao: z.enum(['incluir', 'tirar']),
+    acao: z.enum(['incluir', 'mudar', 'tirar']).describe(
+      'incluir soma outra área. mudar corrige a medida existente. tirar remove a área toda.',
+    ),
     area: areaDeFora,
     larguraM: metros.describe('Largura ou comprimento.'),
     alturaM: metros,
@@ -159,8 +164,13 @@ export const mudanca = z.union([
   }),
   z.strictObject({
     tipo: z.literal('peca'),
+    acao: z.enum(['incluir', 'mudar', 'tirar']).describe(
+      'incluir acrescenta um lote. mudar e tirar afetam um lote, identificado pelo material.',
+    ),
     peca: z.enum(['portas', 'janelas', 'grades', 'portoes']).describe('Peças a pintar.'),
-    quantidade: inteiro(0, 100).describe('0 tira do orçamento.'),
+    quantidade: inteiro(1, 100).nullable().describe(
+      'Quantidade do lote. Obrigatória para incluir, null se não mudou ou para tirar.',
+    ),
     material: z.enum(['madeira', 'ferro']).nullable(),
     acabamento: z.enum(['esmalte', 'verniz']).nullable(),
     estado: z.enum(['nova', 'boa', 'ruim', 'ferrugem']).nullable(),
@@ -191,6 +201,9 @@ export const mudanca = z.union([
   z.strictObject({
     tipo: z.literal('material'),
     quem: z.enum(['profissional', 'cliente']).describe('Quem compra o material.'),
+    itens: z.enum(['tudo', 'tinta']).describe(
+      'tinta inclui apenas tintas, vernizes e esmaltes. tudo inclui também os preparos e acessórios.',
+    ),
   }),
   z.strictObject({
     tipo: z.literal('cidade'),
@@ -266,6 +279,7 @@ export interface ObraParaIA {
   execucao: RespostasGuia['execucao'];
   andaime: RespostasGuia['andaime'];
   materiais: RespostasGuia['materiais'];
+  tintasDoCliente: boolean;
 }
 
 export function obraParaIA(r: RespostasGuia): ObraParaIA {
@@ -318,6 +332,7 @@ export function obraParaIA(r: RespostasGuia): ObraParaIA {
     execucao: r.execucao,
     andaime: r.andaime,
     materiais: r.materiais,
+    tintasDoCliente: r.materiais === 'cliente' || r.respondidas.includes(TINTA_CLIENTE),
   };
 }
 
@@ -397,13 +412,20 @@ function medidaDoComodo(c: Comodo): string {
     : nome;
 }
 
+const EXTENSAO: Record<Parte, string> = {
+  pontos: ' em alguns pontos',
+  25: ' em um quarto da área',
+  50: ' em metade da área',
+  75: ' em três quartos da área',
+  100: '',
+};
+
 function estadoEmTexto(d: Diagnostico | null | undefined): string {
   const marcas = (d?.condicoes ?? []).map((x) => {
     const nome = CONDICOES.find((o) => o.valor === x.condicao)?.rotulo.toLowerCase() ?? x.condicao;
     if (x.condicao === 'umidade') return `${nome} (sem o conserto não entra pintura)`;
     if (!CONDICOES_COM_PARTE.includes(x.condicao) || x.parte === 100) return nome;
-    const parte = PARTES.find((o) => o.valor === String(x.parte))?.rotulo.toLowerCase() ?? '';
-    return `${nome} (${parte})`;
+    return nome + EXTENSAO[x.parte];
   });
   if (d?.brilho) marcas.push('com brilho');
   if (d?.liso) marcas.push('quero bem lisa');
@@ -472,7 +494,7 @@ interface Passo {
   feitas: string[];
   recusadas: string[];
   supostas: string[];
-  saidas: number; // quantos cômodos já saíram nesta mensagem
+  saidas: number; // quantos cômodos e lotes já saíram nesta mensagem
 }
 
 const semOrdem = (r: RespostasGuia): string =>
@@ -512,7 +534,7 @@ function mudarElementos(p: Passo, m: De<'elementos'>): void {
   for (const e of m.tirar) p.feitas.push(`Sem ${ELEMENTO[e]}`);
 }
 
-// Um cômodo que sai ou muda de número leva junto o que há nele: serviços, chaves e ajustes.
+// Serviços, chaves e ajustes acompanham o cômodo ou lote que muda de número.
 function renomear(p: Passo, ids: ReadonlyMap<string, string>): void {
   const trocar = (chave: string): string =>
     chave.replace(
@@ -522,6 +544,7 @@ function renomear(p: Passo, ids: ReadonlyMap<string, string>): void {
   const nasRespostas = (r: RespostasGuia): RespostasGuia => ({
     ...r,
     comodos: r.comodos.map((c) => ({ ...c, id: trocar(c.id) })),
+    pecas: r.pecas.map((x) => ({ ...x, id: trocar(x.id) })),
     respondidas: r.respondidas.map(trocar),
     descartados: r.descartados.map(trocar),
   });
@@ -542,7 +565,7 @@ function renomear(p: Passo, ids: ReadonlyMap<string, string>): void {
   };
 }
 
-function tirarComodos(p: Passo, saem: ReadonlySet<string>): void {
+function tirarComodos(p: Passo, saem: ReadonlySet<string>): Map<string, string> {
   const ficam = p.r.comodos.filter((c) => !saem.has(c.id));
   // Quem sai ganha um id que nenhum cômodo usa: `montar` apaga, sem perder preço de insumo.
   const ids = new Map(
@@ -561,6 +584,7 @@ function tirarComodos(p: Passo, saem: ReadonlySet<string>): void {
   };
   renomear(p, ids);
   p.r = responder(p.r, 'comodos', contar(p.r.comodos));
+  return ids;
 }
 
 /** O nome que mudou de "Quarto" para "Quarto 1" não conta como resposta nova de tamanho. */
@@ -641,6 +665,24 @@ function tamanhoPedido(p: Passo, c: Comodo, m: De<'comodo'>): Tamanho | null {
         }
       : null;
   }
+  if ((!t || t.modo === 'olho') && (m.comprimentoM === null || m.larguraM === null)) {
+    const referencia = t?.referencia ?? doPorte;
+    const base = d ?? dimensoes({ ...c, tamanho: { modo: 'olho', referencia } });
+    const falta = m.comprimentoM === null ? 'comprimentoM' : 'larguraM';
+    if (base && !p.r.respondidas.includes(`${LADO_MEDIDO}${c.id}:${falta}`)) {
+      const lado = falta === 'comprimentoM' ? 'comprimento' : 'largura';
+      p.supostas.push(`${lado} de ${decimal(base[falta])} m (${c.nome})`);
+      return {
+        modo: 'olho',
+        referencia,
+        ajuste: {
+          comprimentoM: m.comprimentoM ?? base.comprimentoM,
+          larguraM: m.larguraM ?? base.larguraM,
+          alturaM,
+        },
+      };
+    }
+  }
   return {
     modo: 'medidas',
     comprimentoM: m.comprimentoM ?? conhecido(d?.comprimentoM),
@@ -654,8 +696,15 @@ function medirComodo(p: Passo, id: string, m: De<'comodo'>): void {
   let c = lido();
   if (!c) return;
   const tamanho = tamanhoPedido(p, c, m);
-  if (tamanho && JSON.stringify(tamanho) !== JSON.stringify(c.tamanho)) {
+  const lado = m.comprimentoM !== null ? 'comprimentoM' : m.larguraM !== null ? 'larguraM' : null;
+  const prefixo = `${LADO_MEDIDO}${id}:`;
+  const medido = p.r.respondidas.find((x) => x.startsWith(prefixo));
+  if (tamanho && (lado || JSON.stringify(tamanho) !== JSON.stringify(c.tamanho))) {
     p.r = responder(p.r, `tamanho:${id}`, tamanho);
+    const marca = lado ? prefixo + lado : m.porte === null ? medido : undefined;
+    if (tamanho.modo === 'olho' && marca) {
+      p.r = { ...p.r, respondidas: [...p.r.respondidas, marca] };
+    }
   }
   const paredes =
     p.r.elementos.includes('paredes-internas') && lido()?.tamanho?.modo !== 'direto';
@@ -677,7 +726,7 @@ function medirComodo(p: Passo, id: string, m: De<'comodo'>): void {
 
   c = lido();
   if (!c) return;
-  p.feitas.push(`${c.nome}: ${medidaDoComodo(c)}`);
+  if (tamanho) p.feitas.push(`${c.nome}: ${medidaDoComodo(c)}`);
   if (comVaos && paredes) {
     const portas = String(c.portas.quantidade);
     p.feitas.push(`${c.nome}: portas ${portas}, janelas ${String(c.janelas.quantidade)}`);
@@ -788,7 +837,7 @@ function mudarComodo(p: Passo, m: De<'comodo'>): void {
 }
 
 /** Todos de uma vez: cada nome vale como era antes de qualquer um sair. */
-function tirarPedidos(p: Passo, pedidos: De<'comodo'>[]): void {
+function tirarPedidos(p: Passo, pedidos: De<'comodo'>[]): Map<string, string> {
   const saem = new Map<string, string>();
   for (const m of pedidos) {
     const achado = acharComodos(p.r, m.comodo, m.nome);
@@ -797,10 +846,11 @@ function tirarPedidos(p: Passo, pedidos: De<'comodo'>[]): void {
       p.recusadas.push(`Não há ${rotuloDoComodo(m.comodo)} no orçamento.`);
     } else for (const c of achado.comodos) saem.set(c.id, c.nome);
   }
-  if (saem.size === 0) return;
-  tirarComodos(p, new Set(saem.keys()));
+  if (saem.size === 0) return new Map();
+  const ids = tirarComodos(p, new Set(saem.keys()));
   acertarNomes(p);
   for (const nome of saem.values()) p.feitas.push(`${nome} saiu`);
+  return ids;
 }
 
 function mudarAreaExterna(p: Passo, m: De<'area-externa'>): void {
@@ -817,61 +867,108 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>): void {
     p.feitas.push(`Sem ${ELEMENTO[m.area]}`);
     return;
   }
+  if (m.acao === 'mudar' && !p.r.elementos.includes(m.area)) {
+    p.recusadas.push(`Não há ${ELEMENTO[m.area]} no orçamento. Quer incluir?`);
+    return;
+  }
   if (!garantir(p, m.area)) return;
-  const atual = p.r.externas.find((a) => a.id === m.area);
+  const [atual, outra] = p.r.externas.filter((a) => a.elemento === m.area);
   if (!atual) return;
+  let alvo = outra ?? atual;
+  if (m.acao === 'incluir' && areaExterna(atual) > 0) {
+    if (outra) {
+      p.recusadas.push(`${outra.nome}: complete a medida antes de incluir outra área.`);
+      return;
+    }
+    alvo = {
+      ...atual,
+      id: `${m.area}-2`,
+      nome: `${atual.nome} 2`,
+      larguraM: null,
+      alturaM: null,
+      areaM2: null,
+      diagnostico: null,
+    };
+    p.r = { ...p.r, externas: [...p.r.externas, alvo] };
+  }
   if (m.areaM2 !== null) {
-    gravar(p, `area:${m.area}`, { larguraM: null, alturaM: null, areaM2: m.areaM2 });
+    gravar(p, `area:${alvo.id}`, { larguraM: null, alturaM: null, areaM2: m.areaM2 });
   } else if (m.larguraM !== null || m.alturaM !== null) {
-    gravar(p, `area:${m.area}`, {
-      larguraM: m.larguraM ?? atual.larguraM,
-      alturaM: m.alturaM ?? atual.alturaM,
+    gravar(p, `area:${alvo.id}`, {
+      larguraM: m.larguraM ?? alvo.larguraM,
+      alturaM: m.alturaM ?? alvo.alturaM,
       areaM2: null,
     });
   }
-  const a = p.r.externas.find((x) => x.id === m.area);
-  if (a) p.feitas.push(`${a.nome}: ${medidaDeFora(a) ?? 'falta o tamanho'}`);
+  const a = p.r.externas.find((x) => x.id === alvo.id) ?? p.r.externas.find((x) => x.id === m.area);
+  if (a) {
+    p.feitas = p.feitas.filter((s) => !s.startsWith(`${a.nome}: `));
+    p.feitas.push(`${a.nome}: ${medidaDeFora(a) ?? 'falta o tamanho'}`);
+  }
 }
 
-/** As mudanças de um mesmo elemento viram a lista dele: "2 de madeira e 1 de ferro". */
-function mudarPecas(p: Passo, elemento: Peca['elemento'], mudancas: De<'peca'>[]): void {
+function mudarPeca(p: Passo, m: De<'peca'>): void {
+  const elemento = m.peca;
   const nome = maiuscula(ELEMENTO[elemento]);
-  const pedidas = mudancas.filter((m) => m.quantidade > 0);
-  if (pedidas.length === 0) {
-    if (!p.r.elementos.includes(elemento)) {
-      p.recusadas.push(`Não há ${ELEMENTO[elemento]} no orçamento.`);
-      return;
-    }
-    gravar(
-      p,
-      'elementos',
-      p.r.elementos.filter((e) => e !== elemento),
-    );
+  const antigas = p.r.pecas.filter((x) => x.elemento === elemento);
+  const candidatas = antigas.length > 1 && m.material
+    ? antigas.filter((x) => x.material === m.material)
+    : antigas;
+  const base = m.acao === 'incluir' ? undefined : candidatas[0];
+  if (m.acao !== 'incluir' && antigas.length > 1 && candidatas.length !== 1) {
+    p.recusadas.push(`Qual lote de ${ELEMENTO[elemento]} você quer ${m.acao}? Informe o material.`);
+    return;
+  }
+  if (m.acao === 'tirar' && !p.r.elementos.includes(elemento)) {
+    p.recusadas.push(`Não há ${ELEMENTO[elemento]} no orçamento.`);
+    return;
+  }
+  if (m.acao === 'tirar' && antigas.length <= 1) {
+    gravar(p, 'elementos', p.r.elementos.filter((e) => e !== elemento));
     p.feitas.push(`Sem ${ELEMENTO[elemento]}`);
     return;
   }
-  if (!garantir(p, elemento)) return;
-  const antigas = p.r.pecas.filter((x) => x.elemento === elemento);
-  const padrao = PECAS_PADRAO[elemento];
-  const novas = pedidas.map((m, i) => {
-    const base = antigas.find((x) => x.material === m.material) ?? antigas[i] ?? antigas[0];
+  if (m.acao === 'mudar' && !base && !p.r.elementos.includes(elemento)) {
+    p.recusadas.push(`Não há ${ELEMENTO[elemento]} no orçamento. Quer incluir?`);
+    return;
+  }
+  let novas = antigas.filter((x) => x !== base);
+  if (m.acao === 'tirar') {
+    // A edição manual acompanha o lote que fica, mesmo se ele mudar de número.
+    const ids = new Map(novas.map((x, i) => [x.id, `${elemento}-${String(i + 1)}`]));
+    if (base) ids.set(base.id, `${elemento}~${String((p.saidas += 1))}`);
+    renomear(p, ids);
+  } else {
+    const quantidade = m.quantidade ?? base?.quantidade;
+    if (!quantidade) {
+      p.recusadas.push(`Quantas ${ELEMENTO[elemento]} são?`);
+      return;
+    }
+    if (!garantir(p, elemento)) return;
+    const padrao = PECAS_PADRAO[elemento];
+    const larguraM = m.larguraM ?? base?.larguraM ?? padrao.larguraM;
+    const alturaM = m.alturaM ?? base?.alturaM ?? padrao.alturaM;
     if (!base && (m.larguraM === null || m.alturaM === null)) {
-      const medida = `${decimal(padrao.larguraM)} × ${decimal(padrao.alturaM)} m`;
-      p.supostas.push(`${nome}: medida comum de ${medida}`);
+      p.supostas.push(`${nome}: medida comum de ${decimal(larguraM)} × ${decimal(alturaM)} m`);
     }
     if (!base && m.estado === null) p.supostas.push(`${nome}: em bom estado`);
-    return {
-      quantidade: m.quantidade,
-      larguraM: m.larguraM ?? base?.larguraM ?? padrao.larguraM,
-      alturaM: m.alturaM ?? base?.alturaM ?? padrao.alturaM,
-      material: m.material ?? base?.material ?? padrao.material,
+    const material = m.material ?? base?.material ?? padrao.material;
+    const lote: Peca = {
+      id: base?.id ?? `${elemento}-${String(antigas.length + 1)}`,
+      elemento,
+      quantidade,
+      larguraM,
+      alturaM,
+      material,
       forma: m.forma ?? base?.forma ?? padrao.forma,
       estado: m.estado ?? base?.estado ?? 'boa',
-      acabamento: m.acabamento ?? base?.acabamento ?? 'esmalte',
+      acabamento: material === 'ferro' ? 'esmalte' : m.acabamento ?? base?.acabamento ?? 'esmalte',
     };
-  });
+    novas = base ? antigas.map((x) => (x === base ? lote : x)) : [...antigas, lote];
+  }
   gravar(p, `peca:${elemento}`, novas);
   const texto = novas.map((x) => `${String(x.quantidade)} de ${x.material}, ${x.acabamento}`);
+  p.feitas = p.feitas.filter((s) => !s.startsWith(`${nome}: `));
   p.feitas.push(`${nome}: ${texto.join(' e ')}`);
 }
 
@@ -905,26 +1002,33 @@ const diagnosticoDe = (r: RespostasGuia, alvo: string | undefined): Diagnostico 
 
 const sufixo = (alvo: string | undefined): string => (alvo === undefined ? '' : `:${alvo}`);
 
-/** Dá ao cômodo diagnóstico próprio, sem perder a cor já escolhida para todos. */
-function separar(p: Passo, id: string): boolean {
-  if (p.r.comodos.find((c) => c.id === id)?.diagnostico) return false;
-  const diferentes = p.r.comodos.filter((c) => c.diagnostico).map((c) => c.id);
-  gravar(p, 'diferente', [...diferentes, id]);
-  const cor = p.r.paredes?.corNova;
-  if (cor !== undefined) gravar(p, `cor-nova:${id}`, cor);
-  return true;
+/** Mesmo sozinho, o cômodo nomeado guarda o seu estado para quando vier outro. */
+function separar(p: Passo, id: string): void {
+  if (p.r.comodos.find((c) => c.id === id)?.diagnostico) return;
+  const diagnostico = p.r.paredes ?? SEM_DIAGNOSTICO;
+  const proprias = ['estado', 'parte', 'cor', 'cor-nova']
+    .filter((nome) => p.r.respondidas.includes(nome))
+    .map((nome) => `${nome}:${id}`);
+  p.r = {
+    ...p.r,
+    comodos: p.r.comodos.map((c) => (c.id === id ? { ...c, diagnostico } : c)),
+    respondidas: [...p.r.respondidas, ...proprias],
+  };
+  if (p.r.comodos.length > 1) {
+    gravar(p, 'diferente', p.r.comodos.filter((c) => c.diagnostico).map((c) => c.id));
+  }
 }
 
-/**
- * De quem a mudança fala: `undefined` é o geral (nenhum nomeado, ou só há um cômodo).
- * Lista vazia: já foi recusada.
- */
+/** Sem nome nem tipo, vale para todos. Lista vazia: já foi recusada. */
 function alvosDoComodo(
   p: Passo,
   tipo: TipoComodo | null,
   nome: string | null,
 ): (string | undefined)[] {
-  if (tipo === null && (nome === null || simples(nome) === 'todos')) return [undefined];
+  if (tipo === null && (nome === null || simples(nome) === 'todos')) {
+    const unico = p.r.comodos.length === 1 ? p.r.comodos[0] : undefined;
+    return [unico?.diagnostico ? unico.id : undefined];
+  }
   const achado = acharComodos(p.r, tipo, nome);
   if ('pergunta' in achado) {
     p.recusadas.push(achado.pergunta);
@@ -935,7 +1039,7 @@ function alvosDoComodo(
     p.recusadas.push(`Não há ${quem} no orçamento. Quer incluir?`);
     return [];
   }
-  return p.r.comodos.length === 1 ? [undefined] : achado.comodos.map((c) => c.id);
+  return achado.comodos.map((c) => c.id);
 }
 
 function alvoDeFora(p: Passo, area: AreaExterna['elemento'] | null): string | null {
@@ -996,15 +1100,17 @@ function marcarTeto(p: Passo, alvo: string | undefined, m: De<'estado'>): void {
     p.recusadas.push('No teto o app anota mofo, descascando ou umidade.');
     return;
   }
-  if (alvo !== undefined) {
-    const marcas = marcadasDoEstado(p.r.paredes);
-    const partes = p.r.paredes?.condicoes ?? [];
-    // O cômodo vira diferente só pelo teto: as paredes dele continuam como as outras.
-    if (separar(p, alvo)) {
-      gravar(p, `estado:${alvo}`, marcas);
-      gravar(p, `parte:${alvo}`, Object.fromEntries(partes.map((x) => [x.condicao, x.parte])));
-    }
+  const c = p.r.comodos.find((x) => x.id === alvo);
+  const molhado = (x: Comodo): boolean =>
+    tetoDoComodo(p.r, x).condicoes.some((y) => y.condicao === 'umidade');
+  const temUmidade = c
+    ? molhado(c)
+    : p.r.teto === 'umidade' || p.r.comodos.some((x) => !x.teto && molhado(x));
+  if (temUmidade && teto !== 'umidade') {
+    p.recusadas.push(CONFIRMAR_UMIDADE);
+    return;
   }
+  if (alvo !== undefined) separar(p, alvo);
   const lido = (): { teto: Teto | null | undefined; parte: Parte | undefined } => {
     const c = p.r.comodos.find((x) => x.id === alvo);
     return alvo === undefined
@@ -1022,15 +1128,19 @@ function marcarTeto(p: Passo, alvo: string | undefined, m: De<'estado'>): void {
     }
   }
   const { parte } = lido();
-  const quanto =
-    parte === undefined || parte === 100
-      ? ''
-      : ` (${PARTES.find((o) => o.valor === String(parte))?.rotulo.toLowerCase() ?? ''})`;
+  const quanto = EXTENSAO[parte ?? 100];
   const rotulo = teto === 'umidade' ? 'umidade (sem o conserto não entra pintura)' : teto;
   p.feitas.push(`${nome}: ${rotulo}${quanto}`);
 }
 
+const CONFIRMAR_UMIDADE =
+  'Confirme o conserto no botão da umidade ou corrija o estado em “Responder por botões”.';
+
 function mudarEstado(p: Passo, m: De<'estado'>): void {
+  if (m.tirar.includes('umidade')) {
+    p.recusadas.push(CONFIRMAR_UMIDADE);
+    return;
+  }
   if (m.onde === 'fora') {
     const alvo = alvoDeFora(p, m.area);
     if (alvo !== null) marcar(p, alvo, m, 'Fora');
@@ -1127,20 +1237,11 @@ function mudarCor(p: Passo, m: De<'cor'>): void {
     return;
   }
   for (const alvo of alvosDoComodo(p, m.comodo, m.nome)) {
-    // `undefined`: só há um cômodo, e a cor é dele, sem mexer na área de fora.
-    const id = alvo ?? p.r.comodos[0]?.id;
-    const c = p.r.comodos.find((x) => x.id === id);
+    const c = p.r.comodos.find((x) => x.id === alvo);
     if (!c) continue;
     const mudou = m.transicao !== null && (c.diagnostico ?? p.r.paredes)?.cor !== m.transicao;
-    if (mudou && alvo === undefined) gravar(p, 'cor', m.transicao);
-    else if (mudou) {
-      const marcas = marcadasDoEstado(p.r.paredes);
-      const partes = p.r.paredes?.condicoes ?? [];
-      // Só a cor é diferente: o estado continua o das outras paredes.
-      if (separar(p, c.id)) {
-        gravar(p, `estado:${c.id}`, marcas);
-        gravar(p, `parte:${c.id}`, Object.fromEntries(partes.map((x) => [x.condicao, x.parte])));
-      }
+    if (mudou) {
+      separar(p, c.id);
       gravar(p, `cor:${c.id}`, m.transicao);
     }
     if (nome) corNoComodo(p, c.id, nome);
@@ -1181,24 +1282,30 @@ const PINTURA: Record<De<'demaos'>['superficie'], string[]> = {
   piso: ['pintura-piso'],
 };
 
-/** Depois de `montar`: o número escrito no serviço é dele e as próximas montagens respeitam. */
-function mudarDemaos(p: Passo, m: De<'demaos'>): void {
-  const { superficie, demaos } = m;
-  const r = p.o.guia ?? p.r;
-  const deComodo = superficie === 'paredes' || superficie === 'teto' || superficie === 'piso';
-  let lugares: string[] | null = null; // null: todos
-  let onde = '';
-  if (deComodo && (m.comodo !== null || m.nome !== null)) {
-    const achado = acharComodos(r, m.comodo, m.nome);
-    if ('pergunta' in achado) {
-      p.recusadas.push(achado.pergunta);
-      return;
-    }
-    lugares = achado.comodos.map((c) => c.id);
-    onde = `${achado.comodos.map((c) => c.nome).join(', ')}: `;
-  } else if (!deComodo && superficie !== 'fora') {
-    lugares = r.pecas.filter((x) => x.elemento === superficie).map((x) => x.id);
+/** Os nomes valem antes das remoções, mas as demãos só entram depois da montagem. */
+function alvoDasDemaos(p: Passo, m: De<'demaos'>): string[] | null {
+  const { superficie } = m;
+  if (superficie === 'fora') return null;
+  if (superficie !== 'paredes' && superficie !== 'teto' && superficie !== 'piso') {
+    const lotes = p.r.pecas.filter((x) => x.elemento === superficie);
+    if (!lotes.length) p.recusadas.push(`Não há pintura de ${ELEMENTO[superficie]} para mudar as demãos.`);
+    return lotes.map((x) => x.id);
   }
+  if (m.comodo === null && m.nome === null) return null;
+  const achado = acharComodos(p.r, m.comodo, m.nome);
+  if ('pergunta' in achado) {
+    p.recusadas.push(achado.pergunta);
+    return [];
+  }
+  if (!achado.comodos.length) p.recusadas.push('Não achei esse cômodo para mudar as demãos.');
+  return achado.comodos.map((c) => c.id);
+}
+
+function mudarDemaos(p: Passo, m: De<'demaos'>, lugares: string[] | null): void {
+  if (lugares?.length === 0) return;
+  const { superficie, demaos } = m;
+  const nomes = p.r.comodos.filter((c) => lugares?.includes(c.id)).map((c) => c.nome);
+  const onde = nomes.length ? `${nomes.join(', ')}: ` : '';
   const vale = (s: Orcamento['servicos'][number]): boolean =>
     PINTURA[superficie].includes(s.catalogoId ?? '') &&
     (lugares === null || lugares.includes(s.ambienteId));
@@ -1276,7 +1383,13 @@ function mudarCidade(p: Passo, m: De<'cidade'>): void {
   if (!cidade) return;
   const atual = p.o.regiao;
   if (!atual || simples(atual.cidade) !== simples(cidade) || atual.uf !== uf) {
+    const cotados =
+      p.o.insumos.some((i) => i.embalagens.some((e) => e.preco.origem?.tipo === 'ia')) ||
+      p.o.extras.some((e) => e.preco.origem?.tipo === 'ia') ||
+      p.o.funcoes.some((f) => f.precoHora.origem?.tipo === 'ia') ||
+      p.o.servicos.some((s) => s.maoDeObra.modo === 'm2' && s.maoDeObra.preco.origem?.tipo === 'ia');
     p.o = aplicarRegiao(p.o, { cidade, uf, coords: null });
+    if (cotados) p.feitas.push('Os preços cotados saíram: cote de novo.');
   }
   p.feitas.push(`Cidade: ${p.o.regiao?.cidade ?? cidade} - ${uf}`);
 }
@@ -1296,6 +1409,7 @@ export function aplicarMudancas(
   const inicial = o.guia ?? novasRespostas();
   const p: Passo = { o, r: inicial, feitas: [], recusadas: [], supostas: [], saidas: 0 };
 
+  const comodos = de('comodo');
   for (const m of de('cidade')) mudarCidade(p, m);
   for (const m of de('imovel')) {
     const antes = p.r.elementos;
@@ -1305,9 +1419,18 @@ export function aplicarMudancas(
       if (!p.r.elementos.includes(e)) p.feitas.push(`Sem ${ELEMENTO[e]} em apartamento`);
     }
   }
-  for (const m of de('elementos')) mudarElementos(p, m);
+  const elementos = de('elementos');
+  // Uma troca em dois itens não pode apagar o cômodo entre tirar as paredes e incluir o teto.
+  if (elementos.length > 0) {
+    mudarElementos(p, {
+      tipo: 'elementos',
+      comodo: null,
+      nome: null,
+      incluir: elementos.flatMap((m) => m.incluir),
+      tirar: elementos.flatMap((m) => m.tirar),
+    });
+  }
 
-  const comodos = de('comodo');
   // Primeiro o que muda o que já está na obra; depois o que entra, com número antes dos sem.
   const vez = (m: De<'comodo'>): number => {
     if (m.acao === 'incluir') return numeroNoNome(m.nome) ? 1 : 2;
@@ -1322,11 +1445,17 @@ export function aplicarMudancas(
     if (m.acao === 'incluir') incluirComodo(p, m);
     else mudarComodo(p, m);
   }
-  for (const m of de('area-externa')) mudarAreaExterna(p, m);
-  for (const elemento of ['portas', 'janelas', 'grades', 'portoes'] as const) {
-    const dele = de('peca').filter((m) => m.peca === elemento);
-    if (dele.length > 0) mudarPecas(p, elemento, dele);
+  for (const m of elementos) {
+    if (m.comodo === null && (m.nome === null || simples(m.nome) === 'todos')) continue;
+    const alvo = acharComodos(p.r, m.comodo, m.nome);
+    if (p.r.comodos.length === 1 && 'comodos' in alvo && alvo.comodos.length === 1) continue;
+    const aviso =
+      'O guia usa a mesma escolha de paredes e tetos para todos os cômodos. ' +
+      'Para pintar partes diferentes, use a edição avançada.';
+    return { orcamento: o, feitas: [], recusadas: [aviso], supostas: [] };
   }
+  for (const m of de('area-externa')) mudarAreaExterna(p, m);
+  for (const m of de('peca')) mudarPeca(p, m);
   for (const m of de('piso')) mudarPiso(p, m);
 
   // Paredes antes do teto: um cômodo que vira diferente pelo teto copia as paredes.
@@ -1335,7 +1464,8 @@ export function aplicarMudancas(
   for (const m of estados) if (m.onde === 'teto') mudarEstado(p, m);
   for (const m of de('cor')) mudarCor(p, m);
   // Por último: tirar renumera os cômodos, e o resto da mensagem usa os nomes de antes.
-  tirarPedidos(
+  const demaos = de('demaos').map((m) => ({ m, alvos: alvoDasDemaos(p, m) }));
+  const ids = tirarPedidos(
     p,
     comodos.filter((m) => m.acao === 'tirar'),
   );
@@ -1355,17 +1485,27 @@ export function aplicarMudancas(
     p.feitas.push(`Trabalho: ${nomes[m.execucao]}`);
   }
   for (const m of de('material')) {
-    gravar(p, 'materiais', m.quem);
-    p.feitas.push(`Material: ${m.quem === 'cliente' ? 'o cliente compra' : 'você compra'}`);
+    const quem = m.quem === 'cliente' ? 'O cliente' : 'Você';
+    if (m.itens === 'tinta') {
+      p.r = responder(p.r, 'materiais', 'profissional');
+      if (m.quem === 'cliente') {
+        p.r = { ...p.r, respondidas: [...p.r.respondidas, TINTA_CLIENTE] };
+      }
+      p.feitas.push(`${quem} compra as tintas, os vernizes e os esmaltes.`);
+    } else {
+      p.r = responder(p.r, 'materiais', m.quem);
+      p.feitas.push(`${quem} compra todo o material.`);
+    }
   }
   for (const m of de('andaime')) mudarAndaime(p, m);
 
   if (p.r !== inicial) p.o = montar(p.o, p.r, perfil);
 
-  const demaos = de('demaos');
   if (demaos.length > 0) {
     const antes = p.o;
-    for (const m of demaos) mudarDemaos(p, m);
+    for (const { m, alvos } of demaos) {
+      mudarDemaos(p, m, alvos?.map((id) => ids.get(id) ?? id) ?? null);
+    }
     // A fita é dividida pelas demãos: montar de novo acerta.
     if (p.o !== antes && p.o.guia) p.o = montar(p.o, p.o.guia, perfil);
   }
