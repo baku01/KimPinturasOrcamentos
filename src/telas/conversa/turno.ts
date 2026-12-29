@@ -372,6 +372,9 @@ export const premissasDaCotacao = (o: Orcamento): string =>
 export const temPrecoCotado = (r: Resultado): boolean =>
   r.materiais.some((m) => m.embalagens.some((e) => e.origem.tipo === 'ia'));
 
+const TUDO = 'Já tenho tudo.';
+const UMIDADE = 'Há umidade: o conserto se confirma em “Responder por botões”.';
+
 /** Com material, cidade e a pesquisa por fazer: o que se diz antes dela. Null se não cabe. */
 function antesDaPesquisa(o: Orcamento, r: Resultado): string | null {
   // Serviço sem área: falta uma medida, e a cotação sairia incompleta.
@@ -382,7 +385,7 @@ function antesDaPesquisa(o: Orcamento, r: Resultado): string | null {
     (x) => x.motivo !== 'preco' || !o.insumos.some((i) => i.id === x.itemId),
   );
   const semMaterial = { ...r, pendencias: resto, total: resto.length ? null : r.parcial };
-  return pendenciasDoPdf(semMaterial) ?? 'Já tenho tudo.';
+  return pendenciasDoPdf(semMaterial) ?? TUDO;
 }
 
 // Orçamento só da edição avançada não tem entrevista, mesmo que uma mensagem crie um guia.
@@ -396,7 +399,17 @@ export function conviteParaCotar(o: Orcamento): string | null {
     return null;
   }
   const pronta = antesDaPesquisa(o, calcular(o));
-  return pronta && `${pronta} Toque em Cotar materiais para eu pesquisar os preços.`;
+  if (!pronta) return null;
+  const umidade = exclusoesPorUmidade(o).length > 0;
+  // Depois de uma recusa ou com umidade sem conserto, não se diz que está tudo certo.
+  const ressalva = umidade || !!o.conversa?.at(-1)?.recusados?.length;
+  return [
+    ressalva && pronta === TUDO ? '' : pronta,
+    'Toque em Cotar materiais para eu pesquisar os preços.',
+    umidade ? UMIDADE : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** A opção marcada vem primeiro; as outras seguem como vieram, da mais barata à mais cara. */
@@ -653,7 +666,7 @@ export function fecharTurno(a: {
       else if (!haMaterialParaCotar(r)) texto = 'Já tenho tudo. Confira e gere o PDF.';
     }
     if (umidade) {
-      notas.push('Há umidade: o conserto se confirma em “Responder por botões”.');
+      notas.push(UMIDADE);
     }
   }
 

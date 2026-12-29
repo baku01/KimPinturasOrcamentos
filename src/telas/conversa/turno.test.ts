@@ -31,6 +31,7 @@ import {
   FECHAR,
   alternarOpcao,
   andamentoDaEntrevista,
+  conviteParaCotar,
   desenhoDaMensagem,
   desfazerPasso,
   enviaComEnter,
@@ -628,6 +629,27 @@ describe('a IA conduz sem se perder', () => {
     const depois = turno(o, resposta({ texto: 'Está no resumo.' }));
     expect(depois.cotar).toBe(false);
     expect(depois.orcamento.conversa?.some((m) => m.texto.includes(cotar))).toBe(false);
+  });
+
+  it('P2: depois de recusa ou com umidade, o convite não diz "Já tenho tudo"', () => {
+    const cotar = 'Toque em Cotar materiais para eu pesquisar os preços.';
+    const pronto = fechar(comQuarto().orcamento).orcamento;
+    const recusado: Orcamento = {
+      ...pronto,
+      conversa: [{ id: 'i0', de: 'ia', texto: '', recusados: ['Informe o valor de novo.'] }],
+    };
+    expect(conviteParaCotar(recusado)).toBe(cotar);
+    const salaUmida: Mudanca = {
+      tipo: 'estado', onde: 'paredes', comodo: 'sala', nome: null, area: null,
+      condicoes: ['umidade'], tirar: [], parte: null, brilho: null, liso: null,
+    };
+    const comSala = turno(
+      comQuarto().orcamento, resposta({ mudancas: [comodo('sala', 5, 4), salaUmida] }),
+    );
+    const umido = aposPergunta(fechar(comSala.orcamento).orcamento, 'cor', 'Vai trocar a cor?');
+    expect(conviteParaCotar(umido)).toBe(
+      `${cotar} Há umidade: o conserto se confirma em “Responder por botões”.`,
+    );
   });
 
   it('N5: "Supus" usa o nome novo do cômodo que recebeu o pulo', () => {
