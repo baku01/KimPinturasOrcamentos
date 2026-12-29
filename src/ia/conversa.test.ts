@@ -87,6 +87,7 @@ const pedido: PedidoConversa = {
   ],
   obra,
   faltam: [{ n: 1, pergunta: 'Qual a cor nova?' }],
+  ultima: null,
   opcoes: { referencias: [{ id: 'quarto-p', nome: 'Quarto pequeno' }], cores: ['branco'] },
 };
 
@@ -284,9 +285,10 @@ describe('pedido enviado', () => {
 
   it('o esquema não usa o que os provedores recusam', () => {
     expect(ESQUEMA_CONVERSA).toMatchObject({
-      required: expect.arrayContaining(['pergunta', 'respostas', 'puladas']),
+      required: expect.arrayContaining(['pergunta', 'sobre', 'respostas', 'puladas']),
       properties: {
         pergunta: { type: 'string' },
+        sobre: { type: 'number' },
         respostas: { type: 'array', items: { type: 'string' } },
         puladas: { type: 'array', items: { type: 'number' } },
       },
@@ -681,6 +683,7 @@ describe('resposta', () => {
           mudancas: [imovel],
           suposicoes: ['altura de 2,60 m', 'uns 3 dias'],
           pergunta: 'Como estão as paredes?',
+          sobre: 1,
           respostas: ['Estão boas', 'Está descascando um pouco'],
           puladas: [],
           acao: 'gerar-pdf',
@@ -694,6 +697,8 @@ describe('resposta', () => {
       removidos: 1,
       suposicoes: ['altura de 2,60 m'],
       pergunta: 'Como estão as paredes?',
+      sobre: 1,
+      valorRecusado: false,
       respostas: ['Estão boas', 'Está descascando um pouco'],
       puladas: [],
       acao: 'gerar-pdf',
@@ -793,6 +798,131 @@ describe('resposta', () => {
     controle.abort();
     await falha(falar('anthropic', pedido, controle.signal), 'cancelado');
     expect(fetchFalso).not.toHaveBeenCalled();
+  });
+});
+
+describe('a última pergunta feita', () => {
+  const TRANSPORTE = { id: 'perfil-gastos', texto: 'Quanto gasta por dia com transporte?' };
+  const PORTAS = { id: 'vaos:quarto-1', texto: 'Quantas portas e janelas tem o quarto?' };
+
+  const responder = (fala: string, ultima: PedidoConversa['ultima'], mudancas: object[]) => {
+    fetchFalso.mockResolvedValueOnce(responde('openai', daIA({ mudancas })));
+    return falar('openai', {
+      ...pedido,
+      ultima,
+      historico: [
+        { de: 'pessoa', texto: 'quarto 3x4' },
+        { de: 'ia', texto: `Anotei.\n${ultima?.texto ?? ''}` },
+        { de: 'pessoa', texto: fala },
+      ],
+    });
+  };
+  const equipe = (campo: string, valor: number) => ({ tipo: 'equipe', [campo]: valor });
+
+  it.each(PROVEDORES)('%s: D6 manda o texto da pergunta, sem o id', async (provedor) => {
+    fetchFalso.mockResolvedValueOnce(responde(provedor, daIA()));
+    await falar(provedor, {
+      ...pedido,
+      ultima: { id: 'id-so-do-app', texto: 'Qual o tipo de imóvel?' },
+      historico: [{ de: 'ia', texto: 'Qual o tipo de imóvel?' }, { de: 'pessoa', texto: 'Outro' }],
+    });
+    const corpo = JSON.parse(corpoEnviado());
+    const falas = corpo.messages ?? corpo.input.slice(1);
+    expect(JSON.parse(falas[0].content)).toMatchObject({
+      pergunta: 'Qual o tipo de imóvel?', mensagem: 'Outro',
+    });
+    expect(corpoEnviado()).not.toContain('id-so-do-app');
+  });
+
+  it.each([
+    ['50', 50], ['50 reais', 50], ['cinquenta', 50], ['nada', 0], ['Zero.', 0],
+    ['não gasto', 0], ['Não gasto nada', 0], ['nenhum', 0], ['0', 0],
+    ['não', 0], ['Não, nada.', 0], ['nenhum gasto', 0],
+  ])('B1: “%s” responde o transporte e só ele', async (fala, valor) => {
+    const certa = equipe('transporteReais', valor);
+    const r = await responder(fala, TRANSPORTE, [
+      certa, equipe('alimentacaoReais', valor), equipe('diariaReais', valor),
+      equipe('diariaAjudanteReais', valor), { tipo: 'valor-final', reais: valor },
+    ]);
+    expect(r.mudancas).toMatchObject([certa]);
+    expect(r).toMatchObject({ ignoradas: 4, valorRecusado: true });
+  });
+
+  it.each(['nada', 'zero', '0', 'não', 'não, nada', 'nenhum gasto'])('B1: “%s” não zera a diária nem o valor final', async (fala) => {
+    for (const [ultima, mudanca] of [
+      [{ id: 'perfil-diaria', texto: 'Quanto você quer ganhar por dia?' }, equipe('diariaReais', 0)],
+      [{ id: 'perfil-ajudante', texto: 'Qual a diária do ajudante?' }, equipe('diariaAjudanteReais', 0)],
+      [{ id: 'valor', texto: 'Quer fechar em quanto?' }, { tipo: 'valor-final', reais: 0 }],
+    ] as const) {
+      const r = await responder(fala, ultima, [mudanca]);
+      expect(r).toMatchObject({ mudancas: [], valorRecusado: true, texto: 'Informe o valor de novo.' });
+    }
+  });
+
+  it.each([
+    ['perfil-diaria', 'Quanto vale o seu dia?', 'diariaReais'],
+    ['perfil-ajudante', 'Quanto você paga a ele?', 'diariaAjudanteReais'],
+    ['perfil-gastos', 'E a alimentação, no total da equipe?', 'alimentacaoReais'],
+  ])('B1: o id %s identifica o campo de “%s”', async (id, texto, campo) => {
+    const certa = equipe(campo, 300);
+    const r = await responder('300', { id, texto }, [certa, { tipo: 'valor-final', reais: 300 }]);
+    expect(r.mudancas).toMatchObject([certa]);
+    expect(r.ignoradas).toBe(1);
+  });
+
+  it.each([
+    ['transporteReais', ['condução', 'passagem', 'gasolina', 'combustível']],
+    ['alimentacaoReais', ['comida', 'almoço', 'marmita', 'refeição', 'lanche']],
+  ])('B1: reconhece %s dito com outras palavras', async (campo, palavras) => {
+    for (const palavra of palavras) {
+      const certa = equipe(campo, 50);
+      const outra = equipe(campo === 'transporteReais' ? 'alimentacaoReais' : 'transporteReais', 50);
+      for (const ultima of [
+        { id: 'perfil-gastos', texto: `E de ${palavra}?` },
+        { id: 'outra', texto: `Quanto gasta de ${palavra}?` },
+      ]) {
+        const r = await responder('50', ultima, [certa, outra]);
+        expect(r.mudancas).toMatchObject([certa]);
+        expect(r.ignoradas).toBe(1);
+      }
+    }
+  });
+
+  it.each(['50', 'não'])('B1: “%s” sobre a refeição fora de pergunta de gasto não vira dinheiro', async (fala) => {
+    const ultima = { id: 'moveis', texto: 'Os móveis ficam onde a equipe faz a refeição?' };
+    const valor = fala === '50' ? 50 : 0;
+    await expect(responder(fala, ultima, [equipe('alimentacaoReais', valor)]))
+      .resolves.toMatchObject({ mudancas: [], valorRecusado: true });
+  });
+
+  it('B1: recusa “50” depois das portas e aceita na segunda tentativa', async () => {
+    const transporte = equipe('transporteReais', 50);
+    await expect(responder('50', PORTAS, [transporte])).resolves.toMatchObject({
+      mudancas: [], valorRecusado: true, texto: 'Informe o valor de novo.',
+    });
+    const r = await responder('50', TRANSPORTE, [transporte]);
+    expect(r.mudancas).toMatchObject([transporte]);
+    expect(r.valorRecusado).toBe(false);
+  });
+
+  it('B1: o “sim” continua exigindo o valor na pergunta', async () => {
+    const diaria = equipe('diariaReais', 300);
+    const sem = { id: 'perfil-diaria', texto: 'Quanto vale o seu dia?' };
+    await expect(responder('sim', sem, [diaria])).resolves.toMatchObject({ mudancas: [] });
+    const com = { id: 'perfil-diaria', texto: 'O seu dia vale 300?' };
+    expect((await responder('sim', com, [diaria])).mudancas).toMatchObject([diaria]);
+  });
+
+  it.each([
+    [1, 'Qual a cor nova?', 1],
+    [2, 'Qual a cor nova?', 0],
+    [1.5, 'Qual a cor nova?', 0],
+    ['1', 'Qual a cor nova?', 0],
+    [undefined, 'Qual a cor nova?', 0],
+    [1, '', 0],
+  ])('sobre %s com a pergunta “%s” vira %s', async (sobre, pergunta, esperado) => {
+    fetchFalso.mockResolvedValueOnce(responde('openai', daIA({ sobre, pergunta })));
+    await expect(falar('openai')).resolves.toMatchObject({ sobre: esperado });
   });
 });
 

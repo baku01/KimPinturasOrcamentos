@@ -774,6 +774,17 @@ describe('conversa guardada', () => {
     }
   });
 
+  it('guarda o id da pergunta e descarta só o id longo demais ou ilegível', () => {
+    const fala: MensagemConversa = { id: 'm1', de: 'ia', texto: 'Qual a cor?', perguntaId: 'cor:quarto-1' };
+    salvar({ ...exemplo(), conversa: [fala] });
+    expect(obter('teste-1')?.conversa).toEqual([fala]);
+
+    const ruins = [{ ...fala, perguntaId: 'a'.repeat(101) }, { ...fala, perguntaId: 7 }];
+    local.setItem('orc:v1:orcamento:teste-1', JSON.stringify({ ...exemplo(), conversa: ruins }));
+    const semId = { id: 'm1', de: 'ia', texto: 'Qual a cor?' };
+    expect(obter('teste-1')?.conversa).toEqual([semId, semId]);
+  });
+
   it.each<[string, unknown]>([
     ['bem formada', conversa],
     ['malformada', 'isto não é uma conversa'],

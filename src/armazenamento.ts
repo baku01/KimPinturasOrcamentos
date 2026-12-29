@@ -250,6 +250,8 @@ const mensagem = z.object({
   de: z.enum(['pessoa', 'ia']),
   texto,
   pergunta: texto.transform((s) => s.slice(0, 200)).optional().catch(undefined),
+  // Um id cortado apontaria para outra pergunta: longo demais, sai.
+  perguntaId: z.string().max(100).optional().catch(undefined),
   respostas: z.array(texto).transform((lista) => lista.slice(0, 4).map((s) => s.slice(0, 40)))
     .optional().catch(undefined),
   anotado: z.array(texto).optional(),
