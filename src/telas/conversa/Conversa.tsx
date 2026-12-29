@@ -45,7 +45,7 @@ import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
-import { linhaDoQueFalta, regiaoRecebida, temConta, type Turno } from './turno';
+import { linhaDoQueFalta, regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
 import { acessoIa, useIA } from './useIA';
 
 const EXEMPLOS = [
@@ -386,7 +386,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
                   {p.ajuda ? <p className="nota">{p.ajuda}</p> : null}
                   <Resposta
                     p={p}
-                    g={g}
+                    g={respostasDoFormulario(o, p)}
                     regiao={o.regiao}
                     perfil={perfilDoOrcamento(perfil ?? PERFIL_INICIAL, o.equipe)}
                     respondida={feita}

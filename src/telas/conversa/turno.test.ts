@@ -3,8 +3,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { lerConfig } from '../../armazenamento';
-import { calcular } from '../../calculo';
+import { areaLiquida, calcular } from '../../calculo';
 import { SEM_DIAGNOSTICO } from '../../guia/diagnostico';
+import { montar } from '../../guia/montar';
 import type { Mudanca } from '../../guia/mudancas';
 import { novasRespostas, responder, type Pergunta } from '../../guia/perguntas';
 import type { Peca, RespostasGuia } from '../../guia/tipos';
@@ -37,6 +38,7 @@ import {
   pedidoDaConversa,
   premissasDaCotacao,
   regiaoRecebida,
+  respostasDoFormulario,
   rotuloDaPergunta,
   temConta,
   temPrecoCotado,
@@ -118,6 +120,27 @@ describe('respostas por botões', () => {
       p, g, perfil, regiao: null, respondida: true,
       aoResponder: () => {}, aoPerfil: () => {}, aoRegiao: () => {},
     }));
+
+  it('N14: mudar só a largura mantém o comprimento ajustado na edição avançada', () => {
+    const p = pergunta('tamanho:quarto-1', { tipo: 'tamanho', alvo: 'quarto-1' });
+    const elementos = responder(novasRespostas(), 'elementos', ['paredes-internas', 'tetos']);
+    const g = responder(responder(elementos, 'comodos', { quarto: 1 }), p.id, {
+      modo: 'medidas', comprimentoM: 3, larguraM: 3, alturaM: 2.6,
+    });
+    const o = montar(vazio(), g, perfil);
+    const quarto = o.ambientes[0];
+    if (quarto?.medidas.tipo !== 'comodo' || !o.guia) throw new Error('Faltou o quarto');
+    const ajustado = { ...quarto, medidas: { ...quarto.medidas, comprimentoM: 3.2 } };
+    const base = { ...o, ambientes: [ajustado] };
+    const formulario = respostasDoFormulario(base, p);
+    expect(campos(p, formulario)).toContain('value="3,2"');
+    expect(o.guia.comodos[0]?.tamanho).toMatchObject({ comprimentoM: 3 });
+    const resposta = { ...formulario.comodos[0]?.tamanho, larguraM: 4 };
+    const novo = montar(base, responder(o.guia, p.id, resposta), perfil);
+    const ambiente = novo.ambientes[0];
+    if (!ambiente) throw new Error('Faltou o quarto alterado');
+    expect(areaLiquida(ambiente, 'teto')).toBe(12.8);
+  });
 
   it('N2: exige paredes e a medida compartilhada pelo teto e pelo piso', () => {
     const quarto = comQuarto().orcamento.guia?.comodos[0];

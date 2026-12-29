@@ -2,10 +2,10 @@
 import { calcular, materiaisPorCor } from '../../calculo';
 import { avisosDaProposta } from '../../guia/consistencia';
 import { pinturaDoComodo } from '../../guia/diagnostico';
-import { REFERENCIAS } from '../../guia/medidas';
+import { areaExterna, dimensoes, REFERENCIAS } from '../../guia/medidas';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
 import { novasRespostas, perguntas, type Pergunta } from '../../guia/perguntas';
-import type { RespostasGuia } from '../../guia/tipos';
+import type { RespostasGuia, Tamanho } from '../../guia/tipos';
 import type { PedidoConversa, RespostaConversa } from '../../ia/conversa';
 import type { Cotacao, ItemDePreco } from '../../ia/cotacao';
 import { aplicarRegiao } from '../../padroes';
@@ -22,6 +22,45 @@ import { NOMES_DAS_TINTAS } from './cores';
 
 const MAX_HISTORICO = 12;
 const PINTURAS = ['pintura-parede-interna', 'pintura-teto', 'pintura-parede-externa'];
+
+/** O formulário reenvia todos os campos, inclusive os ajustados na edição avançada. */
+export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia {
+  const g = o.guia ?? novasRespostas();
+  if (p.tipo !== 'tamanho' && p.tipo !== 'area') return g;
+  const m = o.ambientes.find((a) => a.id === p.alvo)?.medidas;
+  if (p.tipo === 'area') {
+    if (m?.tipo !== 'area' || !Number.isFinite(m.areaM2)) return g;
+    const atual = g.externas.find((a) => a.id === p.alvo);
+    if (!atual || areaExterna(atual) === m.areaM2) return g;
+    const externas = g.externas.map((a) =>
+      a === atual ? { ...a, larguraM: null, alturaM: null, areaM2: m.areaM2 } : a,
+    );
+    return { ...g, externas };
+  }
+
+  const c = g.comodos.find((x) => x.id === p.alvo);
+  if (!c?.tamanho) return g;
+  const t = c.tamanho;
+  let tamanho: Tamanho;
+  if (t.modo === 'direto') {
+    if (m?.tipo !== 'direto' || (m.paredesM2 === t.paredesM2 && m.tetoM2 === t.tetoM2)) return g;
+    tamanho = { modo: 'direto', paredesM2: m.paredesM2, tetoM2: m.tetoM2 };
+  } else {
+    const d = dimensoes(c);
+    if (!d || m?.tipo !== 'comodo') return g;
+    const { comprimentoM, larguraM } = m;
+    // Com azulejo, a altura do ambiente já desconta a parte revestida.
+    const alturaM = c.azulejoAteM ? d.alturaM : m.peDireitoM;
+    if (
+      Object.is(comprimentoM, d.comprimentoM) &&
+      Object.is(larguraM, d.larguraM) &&
+      Object.is(alturaM, d.alturaM)
+    ) return g;
+    const ajuste = { comprimentoM, larguraM, alturaM };
+    tamanho = t.modo === 'olho' ? { ...t, ajuste } : { modo: 'medidas', ...ajuste };
+  }
+  return { ...g, comodos: g.comodos.map((x) => (x === c ? { ...x, tamanho } : x)) };
+}
 
 /** O que vai à IA; a mensagem nova, já sem dados pessoais, é a última do histórico. */
 export function pedidoDaConversa(
