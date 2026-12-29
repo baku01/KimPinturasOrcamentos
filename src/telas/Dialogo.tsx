@@ -57,54 +57,50 @@ export function limparDialogos(): void {
   notificar();
 }
 
+/** O diálogo já fechou: sai da fila antes de responder, porque a resposta pode abrir outro. */
+function concluir(item: ItemDaFila, aceitou: boolean): void {
+  if (fila[0] !== item) return;
+  fila.shift();
+  notificar();
+  item.resolver(aceitou);
+}
+
 export function Dialogos() {
   const atual = useSyncExternalStore(assinar, atualDaFila, semDialogo);
+  // A chave dá um elemento novo a cada pedido: o anterior termina a animação de saída invisível.
+  return atual ? <Dialogo key={atual.id} item={atual} /> : null;
+}
+
+function Dialogo({ item }: { item: ItemDaFila }) {
   const dialogoRef = useRef<HTMLDialogElement>(null);
   const botaoCancelarRef = useRef<HTMLButtonElement>(null);
   const botaoAcaoRef = useRef<HTMLButtonElement>(null);
   const origemRef = useRef<HTMLElement | null>(null);
-  const saindoRef = useRef(false);
+  const respondidoRef = useRef(false);
   const idTitulo = useId();
   const idTexto = useId();
 
   useEffect(() => {
     const el = dialogoRef.current;
-    if (!el || !atual) return;
-    saindoRef.current = false;
-    delete el.dataset.saindo;
+    if (!el || el.open) return;
     origemRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (!el.open && typeof el.showModal === 'function') {
-      el.showModal();
-    }
-    const alvo = atual.perigo ? botaoCancelarRef.current : botaoAcaoRef.current;
+    el.showModal();
+    const alvo = item.perigo ? botaoCancelarRef.current : botaoAcaoRef.current;
     alvo?.focus({ preventScroll: true });
-  }, [atual]);
+  }, [item]);
 
-  if (!atual) return null;
-
-  const responder = (aceitou: boolean) => {
-    if (saindoRef.current) return;
-    saindoRef.current = true;
-    const item = fila.shift();
-    const origem = origemRef.current;
+  const responder = async (aceitou: boolean) => {
+    if (respondidoRef.current) return;
+    respondidoRef.current = true;
     const el = dialogoRef.current;
-
-    // Devolve o foco ao elemento de origem antes de resolver, para que a tela possa
-    // redirecionar o foco logo depois caso o item tenha sido removido.
-    if (origem?.isConnected) origem.focus({ preventScroll: true });
-    item?.resolver(aceitou);
-
-    const finalizar = () => {
-      if (el?.open && typeof el.close === 'function') el.close();
-      saindoRef.current = false;
-      notificar();
-    };
-
-    if (el) {
-      void animarSaida(el).then(finalizar);
-    } else {
-      finalizar();
+    if (el?.open) {
+      await animarSaida(el);
+      el.close();
     }
+    // O foco volta antes da resposta, para a tela poder levá-lo a outro lugar em seguida.
+    const origem = origemRef.current;
+    if (origem?.isConnected) origem.focus({ preventScroll: true });
+    concluir(item, aceitou);
   };
 
   return (
@@ -114,33 +110,35 @@ export function Dialogos() {
       role="alertdialog"
       aria-modal="true"
       aria-labelledby={idTitulo}
-      aria-describedby={atual.texto ? idTexto : undefined}
+      aria-describedby={item.texto ? idTexto : undefined}
       onCancel={(e) => {
         e.preventDefault();
-        responder(false);
+        void responder(false);
       }}
+      // O navegador pode fechar sem passar pelo `cancel` (Esc duas vezes no Chrome).
+      onClose={() => void responder(false)}
       onClick={(e) => {
-        if (e.target === dialogoRef.current) responder(false);
+        if (e.target === dialogoRef.current) void responder(false);
       }}
     >
       <div className="dialogo-corpo">
-        <h2 id={idTitulo}>{atual.titulo}</h2>
-        {atual.texto ? <p id={idTexto}>{atual.texto}</p> : null}
+        <h2 id={idTitulo}>{item.titulo}</h2>
+        {item.texto ? <p id={idTexto}>{item.texto}</p> : null}
         <div className="dialogo-acoes">
           <button
             ref={botaoCancelarRef}
             type="button"
-            onClick={() => responder(false)}
+            onClick={() => void responder(false)}
           >
-            {atual.cancelar ?? 'Cancelar'}
+            {item.cancelar ?? 'Cancelar'}
           </button>
           <button
             ref={botaoAcaoRef}
             type="button"
-            className={atual.perigo ? 'perigo-solido' : 'principal'}
-            onClick={() => responder(true)}
+            className={item.perigo ? 'perigo-solido' : 'principal'}
+            onClick={() => void responder(true)}
           >
-            {atual.acao}
+            {item.acao}
           </button>
         </div>
       </div>

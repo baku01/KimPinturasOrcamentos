@@ -3343,6 +3343,7 @@ dialog.dialogo[data-saindo]::backdrop {
 
 .dialogo-corpo p {
   margin: 0 0 var(--esp-4);
+  white-space: pre-line; /* a lista do que muda vem com um item por linha */
   color: var(--suave);
   font-size: var(--fs-sm);
 }

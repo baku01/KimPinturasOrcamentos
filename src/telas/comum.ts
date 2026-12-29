@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import type { Fornecedor, Origem, Provedor, Resultado, Superficie } from '../tipos';
 import { confirmar } from './Dialogo';
+import { manterTelaAcesa } from './telaAcesa';
 
 export const NOME_PROVEDOR: Record<Provedor, string> = {
   anthropic: 'Anthropic',
@@ -270,6 +271,7 @@ export function haPendenciaDeAtualizacao(): boolean {
 }
 
 function vigiarFechamento(): void {
+  manterTelaAcesa(pedidoIa || pesquisaAtiva);
   if (haOQuePerder()) window.addEventListener('beforeunload', segurarSaida);
   else window.removeEventListener('beforeunload', segurarSaida);
 }
@@ -284,6 +286,7 @@ export function marcarSemRascunho(ativo: boolean): void {
   vigiarFechamento();
 }
 
+/** Só pergunta: a tela pode ter outra confirmação depois, e o pedido segue se ela for recusada. */
 export function podeInterromperIa(): boolean | Promise<boolean> {
   if (!pedidoIa) return true;
   return confirmar({
@@ -291,9 +294,6 @@ export function podeInterromperIa(): boolean | Promise<boolean> {
     texto: 'Se sair agora, a resposta é perdida e o provedor pode cobrar mesmo assim.',
     acao: 'Sair mesmo assim',
     perigo: true,
-  }).then((sair) => {
-    if (sair) marcarPedidoIa(false);
-    return sair;
   });
 }
 
@@ -311,6 +311,7 @@ export function podeSair(): boolean | Promise<boolean> {
       if (!sair) return false;
     }
     if (!(await podeInterromperIa())) return false;
+    marcarPedidoIa(false);
     marcarSemRascunho(false);
     return true;
   })();

@@ -99,5 +99,7 @@ self.addEventListener('notificationclick', (evento) => {
     const aba = abas.find((item) => item.url === pagina) ??
       abas.find((item) => item.url.startsWith(ESCOPO.href));
     if (aba) await aba.focus();
+    // Sem aba aberta, o toque abre o app na tela do aviso.
+    else if (pagina?.startsWith(ESCOPO.href)) await self.clients.openWindow(pagina);
   })());
 });
