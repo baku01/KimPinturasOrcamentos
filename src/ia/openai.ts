@@ -57,7 +57,12 @@ const LIMITE_DE_USO = /^rate_limit_(exceeded|error)$/;
 
 // Os três trazem em `response` o mesmo objeto de um pedido sem streaming.
 const FINAIS = ['response.completed', 'response.incomplete', 'response.failed'];
-const formatoEvento = z.object({ type: z.string(), code: z.unknown(), response: z.unknown() });
+// Sem `.optional()`, o zod 4.6 recusa o evento em que a chave falta, e cada um traz só a sua.
+const formatoEvento = z.object({
+  type: z.string(),
+  code: z.unknown().optional(),
+  response: z.unknown().optional(),
+});
 
 function lerJson(texto: string): unknown {
   try {
