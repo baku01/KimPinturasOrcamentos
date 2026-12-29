@@ -135,6 +135,25 @@ const marcar = (page: Page) =>
 const marcada = (page: Page) =>
   page.evaluate(() => (window as Marcada).__mesmaPagina === true);
 
+/**
+ * Exercita a notificação repetida do mesmo controlador depois da recarga.
+ * O aviso é local e não precisa de uma nova consulta ao service worker.
+ */
+async function repetirAvisoDoControlador(page: Page) {
+  await page.waitForLoadState('load');
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  await marcar(page);
+  await page.evaluate(async () => {
+    const quadro = () => new Promise<void>((pronto) => requestAnimationFrame(() => pronto()));
+    await quadro();
+    navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    // Deixa a navegação pedida pelo evento (se houver) chegar ao navegador.
+    await quadro();
+    await quadro();
+  });
+  expect(await marcada(page), 'o aviso repetido manteve a mesma página').toBe(true);
+}
+
 /** Observa a entrega do controllerchange à página, inclusive quando ela fica aberta. */
 async function vigiarTrocaDeControlador(page: Page) {
   await page.evaluate(() => {
@@ -406,7 +425,7 @@ test.describe('com servidor próprio', () => {
       () => marcada(page),
       (marca) => expect(marca).toBe(false),
     );
-    await verificarAposRecarga(() => procurarDeNovo(page));
+    await repetirAvisoDoControlador(page);
     await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
 
@@ -428,7 +447,7 @@ test.describe('com servidor próprio', () => {
       () => haVersaoEsperando(page),
       (esperando) => expect(esperando).toBe(false),
     );
-    await verificarAposRecarga(() => procurarDeNovo(page));
+    await repetirAvisoDoControlador(page);
     await visto.semAvisoNemPergunta(3, 'sem laço');
   });
 
@@ -497,7 +516,7 @@ test.describe('com servidor próprio', () => {
     await menu(page, 'Orçamentos');
     await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
     await expect(titulo(page, 'Orçamentos')).toBeVisible();
-    await verificarAposRecarga(() => procurarDeNovo(page));
+    await repetirAvisoDoControlador(page);
     await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
 
@@ -571,6 +590,7 @@ test.describe('com servidor próprio', () => {
       }],
       suposicoes: [],
       pergunta: '',
+      sobre: 0,
       respostas: [],
       puladas: [],
       acao: 'nenhuma',
@@ -578,7 +598,7 @@ test.describe('com servidor próprio', () => {
     rede.simular(ORIGEM.openai, () =>
       fluxoOpenAI({
         status: 'completed',
-        output: [{ type: 'output_text', text: JSON.stringify(ajuste) }],
+        output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(ajuste) }] }],
         usage: { input_tokens: 100, output_tokens: 50 },
       }),
     );
@@ -589,22 +609,28 @@ test.describe('com servidor próprio', () => {
     await conversar(page, [...MEDIDO, ...BASE]);
     const totalOriginal = await total(page).innerText();
     await botao(page, 'Voltar à conversa').click();
-    await campo(page, 'Conte a obra do seu jeito').fill('A altura do quarto é 2,80 m.');
-    await botao(page, 'Enviar').click();
-    const historico = page.getByRole('list', { name: 'Conversa', exact: true });
-    const desfazer = botao(historico, 'Desfazer');
-    const medidaAjustada = grupo(page, 'Anotei').getByText('Quarto: 4 × 3 m, altura 2,8 m');
-    await expect(historico).toContainText(ajuste.texto);
+    const compositor = page.getByRole('form', { name: 'Conversar com a IA', exact: true });
+    await campo(compositor, 'Conte a obra do seu jeito').fill('A altura do quarto é 2,80 m.');
+    await botao(compositor, 'Enviar').click();
+    const falas = page.getByRole('list', { name: 'Conversa', exact: true });
+    const desfazer = botao(falas, 'Desfazer');
+    const medidaAjustada = falas.getByRole('group', { name: 'Anotei', exact: true })
+      .getByText('Quarto: 4 × 3 m, altura 2,8 m');
+    await expect(falas).toContainText(ajuste.texto);
     await expect(medidaAjustada).toBeVisible();
     await expect(desfazer).toBeEnabled();
+    await expect(total(page)).toBeVisible();
+    const totalAjustado = await total(page).innerText();
     await publicarEEsperar(page, servidor);
 
     await voltarDepoisDe(AUSENCIA_PROLONGADA);
     await verificarVersaoEmEspera(page);
     await visto.semAvisoNemPergunta(1);
     await expect(desfazer).toBeEnabled();
+    await expect(medidaAjustada).toBeVisible();
+    await expect(total(page)).toHaveText(totalAjustado);
     await desfazer.click();
-    await expect(historico).toContainText('Desfiz: a obra voltou ao que era antes daquela mensagem.');
+    await expect(falas).toContainText('Desfiz: a obra voltou ao que era antes daquela mensagem.');
     await expect(total(page)).toHaveText(totalOriginal);
     await expect(desfazer).toHaveCount(0);
     expect(rede.pedidos.filter((pedido) => pedido.origem === ORIGEM.openai)).toHaveLength(1);
