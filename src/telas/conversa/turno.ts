@@ -372,6 +372,33 @@ export const premissasDaCotacao = (o: Orcamento): string =>
 export const temPrecoCotado = (r: Resultado): boolean =>
   r.materiais.some((m) => m.embalagens.some((e) => e.origem.tipo === 'ia'));
 
+/** Com material, cidade e a pesquisa por fazer: o que se diz antes dela. Null se não cabe. */
+function antesDaPesquisa(o: Orcamento, r: Resultado): string | null {
+  // Serviço sem área: falta uma medida, e a cotação sairia incompleta.
+  if (r.areas.length < o.servicos.length || !o.regiao?.cidade.trim()) return null;
+  if (!haMaterialParaCotar(r) || pesquisaFeita(o) || temPrecoCotado(r)) return null;
+  // O preço do material é o que a pesquisa traz. O resto que trava o PDF é dito.
+  const resto = r.pendencias.filter(
+    (x) => x.motivo !== 'preco' || !o.insumos.some((i) => i.id === x.itemId),
+  );
+  const semMaterial = { ...r, pendencias: resto, total: resto.length ? null : r.parcial };
+  return pendenciasDoPdf(semMaterial) ?? 'Já tenho tudo.';
+}
+
+// Orçamento só da edição avançada não tem entrevista, mesmo que uma mensagem crie um guia.
+const temObra = (g: RespostasGuia): boolean =>
+  g.elementos.length + g.comodos.length + g.externas.length > 0;
+
+/** A fila fechou sem pesquisar (pelos botões, ou com recusa): a conversa diz que falta o toque. */
+export function conviteParaCotar(o: Orcamento): string | null {
+  // Sem internet, a última fala já disse isso.
+  if (!o.guia || !temObra(o.guia) || o.conversa?.at(-1)?.texto.includes('Cotar materiais')) {
+    return null;
+  }
+  const pronta = antesDaPesquisa(o, calcular(o));
+  return pronta && `${pronta} Toque em Cotar materiais para eu pesquisar os preços.`;
+}
+
 /** A opção marcada vem primeiro; as outras seguem como vieram, da mais barata à mais cara. */
 export const ordemDasOpcoes = <T extends Pick<ItemDePreco, 'marcado'>>(opcoes: readonly T[]): T[] => [
   ...opcoes.filter((x) => x.marcado),
@@ -510,19 +537,35 @@ export function fecharTurno(a: {
     feitas = r.feitas;
     notas.push(...r.recusadas);
     pedidoIncompleto ||= r.recusadas.length > 0;
+    // A mensagem pode renumerar ou separar cômodos, e a marca do pulo vai junto: o id por
+    // cômodo que vale é o que o pulo pôs a mais em relação à mesma mensagem sem ele.
+    const semPulo = guia === antes ? r : aplicarMudancas(o, resposta.mudancas, doPerfil);
+    const jaPuladas = semPulo.orcamento.guia?.respondidas ?? meio.respondidas;
+    const nome = (id: string) => id.split(':')[0];
+    const nomesPulados = new Set(cedo.map(nome));
+    const renumeradas = meio.respondidas
+      .filter((x) => x.startsWith(PULADA) && !jaPuladas.includes(x))
+      .map((x) => x.slice(PULADA.length))
+      .filter((id) => id.includes(':') && nomesPulados.has(nome(id)));
+    const gerais = cedo.filter(
+      (id) => !id.includes(':') && guia.respondidas.includes(PULADA + id),
+    );
     // Só o que ficou mesmo pulado: a própria mensagem pode ter respondido.
-    const assumidas = cedo.filter(
+    const assumidas = [...gerais, ...renumeradas].filter(
       (id) =>
-        guia.respondidas.includes(PULADA + id) &&
         !novo.guia?.respondidas.includes(id) &&
         !(id === 'regiao' && novo.regiao?.cidade.trim()),
+    );
+    // As frases saem da obra de agora, com os nomes de agora, como se o pulo ainda não fosse feito.
+    const semAsMarcas = meio.respondidas.filter(
+      (x) => !assumidas.some((id) => x === PULADA + id),
     );
     supostas = [
       ...new Set([
         ...r.supostas,
         ...resposta.suposicoes,
-        ...supostasDoPulo(antes, assumidas),
-        ...supostasDoPulo(meio, tarde),
+        ...supostasDoPulo({ ...meio, respondidas: semAsMarcas }, assumidas, novo.equipe),
+        ...supostasDoPulo(meio, tarde, novo.equipe),
       ]),
     ];
     if (assumidas.includes('regiao')) notas.push('Falta informar a cidade da obra.');
@@ -580,8 +623,7 @@ export function fecharTurno(a: {
       cotar = true;
     }
   } else if (
-    // Orçamento só da edição avançada não tem entrevista, mesmo que a mensagem crie um guia.
-    g.elementos.length + g.comodos.length + g.externas.length > 0 &&
+    temObra(g) &&
     !primeira &&
     !pedidoIncompleto &&
     resposta.acao === 'nenhuma' &&
@@ -592,28 +634,15 @@ export function fecharTurno(a: {
     const lista = perguntas(g, { perfil, temRegiao: novo.regiao !== null }).filter(
       (p) => !g.respondidas.includes(PULADA + p.id),
     );
-    // Serviço sem área: falta uma medida, e a cotação sairia incompleta.
     const semMedida = r.areas.length < novo.servicos.length;
-    const cidade = novo.regiao?.cidade.trim();
     const umidade = exclusoesPorUmidade(novo).length > 0;
-    if (
-      !semMedida &&
-      cidade &&
-      haMaterialParaCotar(r) &&
-      !pesquisaFeita(novo) &&
-      !temPrecoCotado(r)
-    ) {
-      // O preço do material é o que a pesquisa traz. O resto que trava o PDF é dito.
-      const resto = r.pendencias.filter(
-        (x) => x.motivo !== 'preco' || !novo.insumos.some((i) => i.id === x.itemId),
-      );
-      const semMaterial = { ...r, pendencias: resto, total: resto.length ? null : r.parcial };
-      const falta = faltaParaOPdf(g, lista, semMaterial, temConta(novo));
+    const pronta = antesDaPesquisa(novo, r);
+    if (pronta) {
       cotar = !a.semRede;
       const pesquisa = cotar
-        ? `Vou pesquisar os preços em ${cidade}.`
+        ? `Vou pesquisar os preços em ${novo.regiao?.cidade.trim()}.`
         : 'Para pesquisar os preços preciso de internet: quando voltar, toque em Cotar materiais.';
-      texto = `${falta ?? 'Já tenho tudo.'} ${pesquisa}`;
+      texto = `${pronta} ${pesquisa}`;
     } else if (fila.length || semMedida) {
       // Só umidade: não há o que somar, e o que falta é confirmar o conserto.
       const falta =

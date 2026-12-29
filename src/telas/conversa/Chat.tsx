@@ -22,6 +22,7 @@ import { Desenho } from './Desenho';
 import {
   FECHAR,
   andamentoDaEntrevista,
+  conviteParaCotar,
   desenhoDaMensagem,
   enviaComEnter,
   falasDaEntrevista,
@@ -142,6 +143,12 @@ export function Falas({ o, ia, fila, editando }: {
   // Na abertura não há contagem nem "Fechar": vêm depois da primeira resposta.
   const comecou = o.guia !== undefined || (o.conversa?.length ?? 0) > 0;
   const ultimaAnotada = conversa.findLast((m) => m.anotado?.length)?.id;
+  // Fila fechada: a última pergunta já não espera resposta, e o convite não é gravado.
+  const encerrada = !editando && fila.length === 0;
+  const convite = encerrada && !ia.esperando ? conviteParaCotar(o) : null;
+  const exibidas: MensagemConversa[] = convite
+    ? [...conversa, { id: 'convite', de: 'ia', texto: convite }]
+    : conversa;
 
   const anotei = (m: MensagemConversa, frases: string[]) => {
     const desenho = m.id === ultimaAnotada ? desenhoDaMensagem(o, frases) : null;
@@ -165,7 +172,7 @@ export function Falas({ o, ia, fila, editando }: {
 
   return (
     <ol className="falas" aria-label="Conversa">
-      {conversa.map((m) =>
+      {exibidas.map((m) =>
         m.de === 'pessoa' ? (
           <li key={m.id} className="msg minha">
             <p>{m.texto}</p>
@@ -175,7 +182,7 @@ export function Falas({ o, ia, fila, editando }: {
           <li
             key={m.id}
             className="msg"
-            tabIndex={!atual && m === conversa.at(-1) ? -1 : undefined}
+            tabIndex={!atual && m === exibidas.at(-1) ? -1 : undefined}
           >
             {m.texto ? <p>{m.texto}</p> : null}
             {m.anotado?.length ? anotei(m, m.anotado) : null}
@@ -193,11 +200,13 @@ export function Falas({ o, ia, fila, editando }: {
                 </button>
               </div>
             ) : null}
-            {m.pergunta ? (
+            {!m.pergunta ? null : encerrada && m === conversa.at(-1) ? (
+              <p>{m.pergunta}</p>
+            ) : (
               <p className="pergunta-ia" tabIndex={m === atual ? -1 : undefined}>
                 <strong>{m.pergunta}</strong>
               </p>
-            ) : null}
+            )}
             {m === atual ? (
               <>
                 <div className="atalhos" role="group" aria-label={m.pergunta}>
@@ -264,7 +273,7 @@ export function Espera({ ia }: { ia: IA }) {
 export function Conta({ o, r, ia, pdf, entrevistando }: {
   o: Orcamento;
   r: Resultado;
-  ia: Pick<IA, 'esperando' | 'pedirCotacao'>;
+  ia: Pick<IA, 'esperando' | 'pedirCotacao' | 'cotacao'>;
   pdf: EstadoPdf;
   entrevistando: boolean;
 }) {
@@ -272,6 +281,8 @@ export function Conta({ o, r, ia, pdf, entrevistando }: {
   const temMaterial = haMaterialParaCotar(r);
   const cotado = temPrecoCotado(r);
   const valor = textoDoTotal(r);
+  // Com a cotação aberta, a ação principal é "Usar estes preços".
+  const escolhendo = ia.cotacao?.estado === 'resultado';
 
   return (
     <div id="conta" tabIndex={-1} className="cartao conta" role="region" aria-label="Total do orçamento">
@@ -285,7 +296,9 @@ export function Conta({ o, r, ia, pdf, entrevistando }: {
         <>
           <button
             type="button"
-            className={entrevistando || cotado ? 'largo com-icone' : 'principal largo com-icone'}
+            className={
+              entrevistando || cotado || escolhendo ? 'largo com-icone' : 'principal largo com-icone'
+            }
             disabled={!online || ia.esperando !== null}
             onClick={() => ia.pedirCotacao()}
           >
@@ -295,7 +308,12 @@ export function Conta({ o, r, ia, pdf, entrevistando }: {
           <p className="nota">Usa a internet e a sua chave.</p>
         </>
       ) : null}
-      <Pdf o={o} r={r} pdf={pdf} curto={{ destaque: !entrevistando && (cotado || !temMaterial) }} />
+      <Pdf
+        o={o}
+        r={r}
+        pdf={pdf}
+        curto={{ destaque: !entrevistando && !escolhendo && (cotado || !temMaterial) }}
+      />
       {r.total === null ? <p className="nota">{pendenciasDoPdf(r)}</p> : null}
     </div>
   );
