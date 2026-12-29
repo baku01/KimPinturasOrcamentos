@@ -174,12 +174,12 @@ export const servico = (page: Page, nome: string, superficie: 'paredes' | 'teto'
   grupo(page, `${nome}: Quarto, ${superficie}`);
 
 /** Perfil já respondido (diária 200, condução 12, comida 25, sem ajudante), como o app grava. */
-const CONFIG = JSON.stringify({
+const config = (diaria: number) => JSON.stringify({
   provedor: null,
   modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
   prestador: { nome: '', documento: '', contato: '' },
   perfil: {
-    diaria: 20000,
+    diaria,
     rendaMensal: null,
     diasMes: 20,
     transporteDia: 1200,
@@ -196,10 +196,10 @@ const CONFIG = JSON.stringify({
 });
 
 /** Para não repetir as perguntas do perfil. Chamar antes de abrir a página. */
-export async function comPerfil(page: Page): Promise<void> {
-  await page.addInitScript((config) => {
+export async function comPerfil(page: Page, diaria = 20000): Promise<void> {
+  await page.addInitScript((texto) => {
     if (localStorage.getItem('orc:v1:config') === null) {
-      localStorage.setItem('orc:v1:config', config);
+      localStorage.setItem('orc:v1:config', texto);
     }
-  }, CONFIG);
+  }, config(diaria));
 }

@@ -442,9 +442,11 @@ export async function semRolagemLateral(
 }
 
 /** Elementos visíveis do seletor menores que 44 × 44 px. Rádio e caixa valem pelo rótulo. */
-export function menoresQue44(page: Page, seletor: string): Promise<string[]> {
-  return page.evaluate((alvos) => {
-    for (const detalhe of document.querySelectorAll('details')) detalhe.open = true;
+export function menoresQue44(page: Page, seletor: string, abrirDetalhes = true): Promise<string[]> {
+  return page.evaluate(({ alvos, abrir }) => {
+    if (abrir) {
+      for (const detalhe of document.querySelectorAll('details')) detalhe.open = true;
+    }
     return [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
       const toque = elemento.matches('[type=radio], [type=checkbox]')
         ? (elemento.closest('label') ?? elemento)
@@ -456,7 +458,7 @@ export function menoresQue44(page: Page, seletor: string): Promise<string[]> {
       const nome = elemento.getAttribute('aria-label') ?? rotulo.textContent?.trim() ?? '';
       return [`${elemento.tagName} "${nome.slice(0, 60)}": ${width.toFixed(0)}×${height.toFixed(0)}`];
     });
-  }, seletor);
+  }, { alvos: seletor, abrir: abrirDetalhes });
 }
 
 export async function tabAte(page: Page, alvo: Locator): Promise<void> {
@@ -545,10 +547,19 @@ export async function baixarPdf(
   { detalhado = false } = {},
 ): Promise<{ bytes: Buffer; nome: string }> {
   await caixaDeDetalhes(page).setChecked(detalhado);
-  await botao(page, 'Gerar PDF').click();
-  await expect(page.getByText('PDF pronto.')).toBeVisible();
+  return gerarEBaixarPdf(page, page, destino);
+}
+
+/** Na conversa dá para gerar pelo total ou pela proposta aberta. */
+export async function gerarEBaixarPdf(
+  page: Page,
+  escopo: Page | Locator,
+  destino: string,
+): Promise<{ bytes: Buffer; nome: string }> {
+  await botao(escopo, 'Gerar PDF').click();
+  await expect(escopo.getByText('PDF pronto.')).toBeVisible();
   const espera = page.waitForEvent('download');
-  await botao(page, 'Baixar PDF').click();
+  await botao(escopo, 'Baixar PDF').click();
   const baixado = await espera;
   await baixado.saveAs(destino);
   return { bytes: await readFile(destino), nome: baixado.suggestedFilename() };
