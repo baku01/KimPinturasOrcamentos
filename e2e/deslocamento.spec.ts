@@ -31,10 +31,10 @@ import {
   doResumo,
   expect,
   exportar,
+  fluxoOpenAI,
   foto,
   grupo,
   guardarChave,
-  json,
   legivel,
   mapaSimulado,
   menu,
@@ -155,7 +155,7 @@ test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA'
   rede,
 }, info) => {
   rede.simular(ORIGEM.openai, () =>
-    json({
+    fluxoOpenAI({
       status: 'completed',
       output: [
         {

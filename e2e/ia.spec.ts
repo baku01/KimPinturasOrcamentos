@@ -21,6 +21,7 @@ import {
   comoFoiPedido,
   expect,
   exportar,
+  fluxoOpenAI,
   foto,
   grupo,
   guardarChave,
@@ -140,7 +141,7 @@ function simularProvedores(rede: Rede): void {
   rede.simular(ORIGEM.openai, (p) => {
     if (!autorizado(p, CHAVE.openai)) return json({ error: { type: 'invalid_request' } }, 401);
     const corpo = JSON.parse(p.corpo) as { input: string };
-    return json({
+    return fluxoOpenAI({
       status: 'completed',
       output: [
         { type: 'web_search_call', action: { type: 'search', sources: [{ url: PAGINA_DA_LATA }] } },
@@ -227,6 +228,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
       expect((JSON.parse(enviado.corpo) as { store: boolean }).store).toBe(false);
     }
     expect(comoFoiPedido(enviado)).toEqual({
+      fluxo: true,
       modelo: MODELO[provedor],
       esforco: 'high',
       teto: TETO.pesquisa,
@@ -353,7 +355,7 @@ for (const provedor of ['anthropic', 'openai'] as const) {
 
     const enviados = rede.pedidos.filter((p) => p.origem === ORIGEM[provedor]);
     expect(enviados.map(comoFoiPedido)).toEqual([
-      { modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa },
+      { fluxo: true, modelo: MODELO[provedor], esforco: 'high', teto: TETO.conversa },
     ]);
   });
 }
