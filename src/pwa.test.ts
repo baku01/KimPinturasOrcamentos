@@ -174,42 +174,152 @@ function navegadorComSw(controlado: boolean, comEspera: boolean) {
   return { espera, registro, trabalhadores, reload };
 }
 
+/** Módulo novo já com o registro resolvido; `comum` é a mesma instância que o pwa consulta. */
+async function abrir(controlado: boolean, comEspera: boolean, antes?: (janela: EventTarget) => void) {
+  const janela = new EventTarget();
+  const pwa = await importarPwa(janela);
+  const comum = await import('./telas/comum');
+  const navegador = navegadorComSw(controlado, comEspera);
+  antes?.(janela);
+  pwa.registrarPwa();
+  await passarTurno();
+  const trocarControlador = (novo: object = {}) => {
+    navegador.trabalhadores.controller = novo;
+    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+  };
+  const trocarTela = () => {
+    pwa.abrirTela();
+    pwa.atualizarSePuder();
+  };
+  /** A versão nova acaba de instalar com a página aberta. */
+  const instalar = () => {
+    const novo = Object.assign(new EventTarget(), { state: 'installing', postMessage: vi.fn() });
+    navegador.registro.installing = novo;
+    navegador.registro.dispatchEvent(new Event('updatefound'));
+    novo.state = 'installed';
+    novo.dispatchEvent(new Event('statechange'));
+    return novo;
+  };
+  const tocar = (tipo = 'pointerdown') => janela.dispatchEvent(new Event(tipo));
+  return { ...navegador, ...comum, janela, trocarControlador, trocarTela, instalar, tocar };
+}
+
+const ATIVAR = { tipo: 'ATIVAR' };
+
 describe('registrarPwa', () => {
-  it('só ativa e recarrega depois que o usuário aceita', async () => {
-    const { registrarPwa } = await importarPwa();
-    const navegador = navegadorComSw(true, true);
-    const avisar = vi.fn<(atualizar: () => void) => void>();
-    registrarPwa(avisar);
-    await passarTurno();
+  it('ativa e recarrega sozinho a versão que já esperava ao abrir', async () => {
+    const app = await abrir(true, true);
 
-    expect(navegador.trabalhadores.register).toHaveBeenCalledWith('./sw.js');
-    expect(navegador.espera.postMessage).not.toHaveBeenCalled();
-
-    avisar.mock.calls[0]?.[0]();
-    expect(navegador.espera.postMessage).toHaveBeenCalledWith({ tipo: 'ATIVAR' });
-    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
-    expect(navegador.reload).toHaveBeenCalledOnce();
+    expect(app.trabalhadores.register).toHaveBeenCalledWith('./sw.js');
+    expect(app.espera.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    expect(app.reload).not.toHaveBeenCalled();
+    app.trocarControlador();
+    expect(app.reload).toHaveBeenCalledOnce();
   });
 
-  it('não trata a primeira instalação como versão nova', async () => {
-    const { registrarPwa } = await importarPwa();
-    const navegador = navegadorComSw(false, false);
-    const avisar = vi.fn<(atualizar: () => void) => void>();
-    registrarPwa(avisar);
-    await passarTurno();
-    navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
+  it('aplica a versão que fica pronta com a página aberta e intocada', async () => {
+    const app = await abrir(true, false);
+    const novo = app.instalar();
 
-    expect(avisar).not.toHaveBeenCalled();
-    expect(navegador.reload).not.toHaveBeenCalled();
+    expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    app.trocarControlador(novo);
+    expect(app.reload).toHaveBeenCalledOnce();
   });
 
-  it('não oferece a primeira instalação com o aviso em dobro ou atrasado', async () => {
-    const { registrarPwa } = await importarPwa();
+  it.each(['pointerdown', 'keydown', 'input', 'click'])(
+    'com a tela tocada (%s) espera e aplica ao trocar de tela',
+    async (tipo) => {
+      const app = await abrir(true, false);
+      app.tocar(tipo);
+      const novo = app.instalar();
+      expect(novo.postMessage).not.toHaveBeenCalled();
+
+      app.trocarTela();
+      expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+      app.trocarControlador(novo);
+      expect(app.reload).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('conta o toque feito antes do registro', async () => {
+    const app = await abrir(true, true, (janela) => janela.dispatchEvent(new Event('input')));
+    expect(app.espera.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('pedido à IA e rascunho sem gravar seguram, mesmo ao trocar de tela', async () => {
+    const app = await abrir(true, false);
+    app.marcarPedidoIa(true);
+    const novo = app.instalar();
+    app.trocarTela();
+    app.marcarPedidoIa(false);
+    app.marcarSemRascunho(true);
+    app.trocarTela();
+    expect(novo.postMessage).not.toHaveBeenCalled();
+
+    app.marcarSemRascunho(false);
+    // Deixar de haver o que perder não é um momento: só a próxima troca de tela.
+    expect(novo.postMessage).not.toHaveBeenCalled();
+    app.trocarTela();
+    expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+  });
+
+  it.each(['marcarPedidoIa', 'marcarSemRascunho'] as const)(
+    'não recarrega se %s mudou entre mandar ativar e a troca',
+    async (marcar) => {
+      const app = await abrir(true, true);
+      app[marcar](true);
+      app.trocarControlador();
+      expect(app.reload).not.toHaveBeenCalled();
+
+      app[marcar](false);
+      app.trocarTela();
+      expect(app.reload).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('ativada em outra aba, recarrega já se intocada', async () => {
+    const app = await abrir(true, false);
+    app.trocarControlador();
+    expect(app.reload).toHaveBeenCalledOnce();
+  });
+
+  it('ativada em outra aba, a tela tocada espera a troca', async () => {
+    const app = await abrir(true, true, (janela) => janela.dispatchEvent(new Event('keydown')));
+    app.espera.state = 'activated';
+    app.trocarControlador();
+    expect(app.reload).not.toHaveBeenCalled();
+
+    app.trocarTela();
+    expect(app.reload).toHaveBeenCalledOnce();
+    expect(app.espera.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('recarrega uma vez só', async () => {
+    const app = await abrir(true, true);
+    app.trocarControlador();
+    app.trocarControlador();
+    app.espera.state = 'activated';
+    app.trocarTela();
+    app.trocarTela();
+    expect(app.reload).toHaveBeenCalledOnce();
+  });
+
+  it('a primeira instalação não recarrega', async () => {
+    const app = await abrir(false, false);
+    app.trocarControlador();
+    app.trocarTela();
+    expect(app.reload).not.toHaveBeenCalled();
+  });
+
+  it('nem com o controllerchange em dobro ou o "installed" depois do claim', async () => {
+    const primeiro = Object.assign(new EventTarget(), {
+      state: 'installing',
+      postMessage: vi.fn(),
+    });
+    const { registrarPwa, abrirTela, atualizarSePuder } = await importarPwa();
     const navegador = navegadorComSw(false, false);
-    const primeiro = Object.assign(new EventTarget(), { state: 'installing' });
     navegador.registro.installing = primeiro;
-    const avisar = vi.fn<(atualizar: () => void) => void>();
-    registrarPwa(avisar);
+    registrarPwa();
     await passarTurno();
 
     // O `claim` já deu o controlador quando o "installed" é tratado.
@@ -218,13 +328,14 @@ describe('registrarPwa', () => {
     primeiro.dispatchEvent(new Event('statechange'));
     navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
     navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
-    expect(avisar).not.toHaveBeenCalled();
+    abrirTela();
+    atualizarSePuder();
+    expect(primeiro.postMessage).not.toHaveBeenCalled();
+    expect(navegador.reload).not.toHaveBeenCalled();
 
-    // Outro assume o lugar (aceito em outra aba): aí sim é versão nova.
+    // Outro assume o lugar (ativado em outra aba): aí sim é versão nova.
     navegador.trabalhadores.controller = {};
     navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
-    expect(avisar).toHaveBeenCalledOnce();
-    avisar.mock.calls[0]?.[0]();
     expect(navegador.reload).toHaveBeenCalledOnce();
   });
 });

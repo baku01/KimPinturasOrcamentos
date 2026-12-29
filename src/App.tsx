@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, RefObject } from 'react';
 import { REFERENCIA } from './padroes';
-import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
+import {
+  abrirTela,
+  atualizarSePuder,
+  ehIosNaoInstalado,
+  observarInstalacao,
+  registrarPwa,
+} from './pwa';
 import { ouvirAnuncios, podeSair, revelarCampo, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
 import { TelaConversa } from './telas/conversa/Conversa';
@@ -26,6 +32,7 @@ function useRota(): Rota {
         window.history.replaceState(null, '', evento.oldURL);
         return;
       }
+      abrirTela();
       setRota(({ vez }) => ({ endereco: window.location.hash, vez: vez + 1 }));
       window.scrollTo(0, 0);
     };
@@ -33,9 +40,12 @@ function useRota(): Rota {
     return () => window.removeEventListener('hashchange', ler);
   }, []);
 
-  // Ao trocar de tela, o foco vai para o título.
+  // Ao trocar de tela, o foco vai para o título. Os efeitos da tela nova já rodaram, então o que
+  // ela marcou como não gravado segura a atualização.
   useEffect(() => {
-    if (rota.vez > 0) document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+    if (rota.vez === 0) return;
+    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+    atualizarSePuder();
   }, [rota.vez]);
 
   return rota;
@@ -149,10 +159,9 @@ export function App() {
   const botaoAbrir = useRef<HTMLButtonElement>(null);
   const botaoFechar = useRef<HTMLButtonElement>(null);
   const gaveta = useGaveta(botaoAbrir, botaoFechar);
-  const [atualizar, setAtualizar] = useState<(() => void) | null>(null);
   const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
-  useEffect(() => registrarPwa((f) => setAtualizar(() => f)), []);
+  useEffect(() => registrarPwa(), []);
   useEffect(() => ouvirAnuncios(setAnuncio), []);
 
   const { pagina } = paginaDe(rota.endereco);
@@ -210,14 +219,6 @@ export function App() {
         </header>
 
         <main>
-          {atualizar ? (
-            <div className="faixa" role="status">
-              <p>Há uma versão nova. O rascunho é mantido.</p>
-              <button type="button" onClick={() => (podeSair() ? atualizar() : undefined)}>
-                Atualizar agora
-              </button>
-            </div>
-          ) : null}
           {!online ? (
             <p className="faixa" role="status">
               Sem internet. Você pode criar, editar, salvar e gerar PDF; lojas, CEP e IA ficam

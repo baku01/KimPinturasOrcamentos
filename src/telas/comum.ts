@@ -245,8 +245,13 @@ let pedidoIa = false;
 let semRascunho = false;
 const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
 
+/** Há algo só na memória (pedido à IA ou rascunho sem gravar) que fechar ou recarregar perde. */
+export function haOQuePerder(): boolean {
+  return pedidoIa || semRascunho;
+}
+
 function vigiarFechamento(): void {
-  if (pedidoIa || semRascunho) window.addEventListener('beforeunload', segurarSaida);
+  if (haOQuePerder()) window.addEventListener('beforeunload', segurarSaida);
   else window.removeEventListener('beforeunload', segurarSaida);
 }
 
@@ -269,7 +274,7 @@ export function podeInterromperIa(): boolean {
   return sair;
 }
 
-/** Antes de trocar de tela ou atualizar a versão. */
+/** Antes de trocar de tela. */
 export function podeSair(): boolean {
   const pergunta =
     'O rascunho não está sendo guardado neste aparelho: se sair agora, as alterações se perdem. Gere o PDF antes. Sair mesmo assim?';

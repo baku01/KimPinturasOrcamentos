@@ -7,7 +7,7 @@ const PREFIXO = `orc-pintura:${ESCOPO.pathname}:`;
 const CACHE = PREFIXO + PRECACHE.versao;
 
 self.addEventListener('install', (evento) => {
-  // Sem skipWaiting aqui: a versão nova espera o usuário aceitar.
+  // Sem skipWaiting aqui: a página manda ativar quando recarregar não perde nada (src/pwa.ts).
   evento.waitUntil(
     caches.open(CACHE).then((cache) =>
       // `reload` evita guardar uma cópia velha do cache HTTP.

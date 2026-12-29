@@ -1,12 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   dataBr,
   dataDe,
   descreverOrigem,
   formatarDigitacao,
+  haOQuePerder,
   hojeIso,
   lerNumero,
   linkSeguro,
+  marcarPedidoIa,
+  marcarSemRascunho,
   paraCampo,
   textoDoTotal,
 } from './comum';
@@ -263,5 +266,21 @@ describe('datas e origens', () => {
     expect(linkSeguro('https://exemplo.example/x')).toBe('https://exemplo.example/x');
     expect(linkSeguro('javascript:alert(1)')).toBeNull();
     expect(linkSeguro('loja')).toBeNull();
+  });
+});
+
+describe('haOQuePerder', () => {
+  it('é o mesmo critério da confirmação ao fechar ou recarregar', () => {
+    const janela = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal('window', janela);
+    for (const marcar of [marcarPedidoIa, marcarSemRascunho]) {
+      marcar(true);
+      expect(haOQuePerder()).toBe(true);
+      expect(janela.addEventListener).toHaveBeenLastCalledWith('beforeunload', expect.anything());
+      marcar(false);
+      expect(haOQuePerder()).toBe(false);
+      expect(janela.removeEventListener).toHaveBeenLastCalledWith('beforeunload', expect.anything());
+    }
+    vi.unstubAllGlobals();
   });
 });

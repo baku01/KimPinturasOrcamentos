@@ -1,4 +1,5 @@
 // Instalação e atualização do aplicativo (PWA). O service worker está em public/sw.js.
+import { haOQuePerder } from './telas/comum';
 
 interface PedidoDeInstalacao extends Event {
   prompt(): Promise<unknown>;
@@ -59,35 +60,79 @@ export function ehIosNaoInstalado(): boolean {
   return ios && !instalado;
 }
 
+// --- Atualização: automática, no primeiro momento em que recarregar não perde nada ---------
+
+// Texto não enviado, chave digitada e cotação por aplicar só existem na memória da tela.
+let telaTocada = false;
+let versaoNova: (() => void) | null = null; // o que fazer quando chegar a hora
+let recarregou = false;
+
+// Ao carregar o módulo, para não perder o primeiro toque. `click` cobre o leitor de tela, que
+// pode acionar botões sem `pointerdown` nem tecla.
+if (typeof window !== 'undefined') {
+  const tocar = () => {
+    telaTocada = true;
+  };
+  for (const tipo of ['pointerdown', 'keydown', 'input', 'click']) {
+    window.addEventListener(tipo, tocar, true);
+  }
+}
+
+function recarregar(): void {
+  if (recarregou) return;
+  recarregou = true;
+  location.reload();
+}
+
+/** A troca de tela foi aceita: o que se tocou antes não conta contra a tela nova. */
+export function abrirTela(): void {
+  telaTocada = false;
+}
+
 /**
- * Registra o service worker. `aoHaverVersaoNova` recebe a função que a tela chama
- * quando o usuário aceitar; até lá a versão atual continua em uso.
+ * A única decisão de hora: tela intocada, nenhum pedido à IA e rascunho gravado. Sem isso,
+ * espera calado. Com `haOQuePerder` falso o `beforeunload` está fora e nada pergunta.
  */
-export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void): void {
+export function atualizarSePuder(): void {
+  if (!telaTocada && !haOQuePerder()) versaoNova?.();
+}
+
+/** Registra o service worker e aplica sozinho as versões novas. */
+export function registrarPwa(): void {
   if (!('serviceWorker' in navigator)) return;
   const trabalhadores = navigator.serviceWorker;
-  const recarregar = () => location.reload();
-  let aceitou = false;
+  let ativadaAqui = false;
   let anterior = trabalhadores.controller;
+
+  const esperarAHora = (aplicar: () => void) => {
+    versaoNova = aplicar;
+    atualizarSePuder();
+  };
 
   trabalhadores.addEventListener('controllerchange', () => {
     const atual = trabalhadores.controller;
-    if (aceitou) recarregar();
-    // Trocou por aceite em outra aba: oferece recarregar, sem forçar. A primeira instalação não
-    // é uma versão nova, mesmo que o aviso dela chegue duas vezes (visto no WebKit).
-    else if (anterior && atual !== anterior) aoHaverVersaoNova(recarregar);
+    // A primeira instalação não é versão nova, mesmo que o aviso dela chegue em dobro (WebKit).
+    const trocou = anterior !== null && atual !== anterior;
     anterior = atual;
+    if (ativadaAqui) {
+      // A hora já foi escolhida ao mandar ativar: só o que surgiu no meio segura.
+      ativadaAqui = false;
+      if (haOQuePerder()) versaoNova = recarregar;
+      else recarregar();
+    } else if (trocou) {
+      esperarAHora(recarregar); // outra aba ativou
+    }
   });
 
-  const oferecer = (novo: ServiceWorker) => {
+  const preparar = (novo: ServiceWorker) => {
     // Na primeira instalação o `claim` pode chegar antes do aviso de "installed".
     if (novo === trabalhadores.controller) return;
-    aoHaverVersaoNova(() => {
+    esperarAHora(() => {
       if (novo.state !== 'installed') {
         recarregar(); // já foi ativada em outra aba
         return;
       }
-      aceitou = true;
+      ativadaAqui = true;
       novo.postMessage({ tipo: 'ATIVAR' });
     });
   };
@@ -95,14 +140,14 @@ export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void)
   const acompanhar = (novo: ServiceWorker | null) => {
     novo?.addEventListener('statechange', () => {
       // Sem controlador, é a primeira instalação.
-      if (novo.state === 'installed' && trabalhadores.controller) oferecer(novo);
+      if (novo.state === 'installed' && trabalhadores.controller) preparar(novo);
     });
   };
 
   trabalhadores
     .register('./sw.js')
     .then((registro) => {
-      if (registro.waiting && trabalhadores.controller) oferecer(registro.waiting);
+      if (registro.waiting && trabalhadores.controller) preparar(registro.waiting);
       acompanhar(registro.installing);
       registro.addEventListener('updatefound', () => acompanhar(registro.installing));
       // App instalado volta do segundo plano sem navegar: procura versão nova.
