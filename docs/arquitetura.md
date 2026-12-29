@@ -326,8 +326,25 @@ Blocos do orçamento:
    site ou "não informado", busca de preço); botão de IA, só com chave.
 4. **Resumo:** total ou "pendente", PDF, Salvar, Descartar (ou Excluir).
 
-Rascunho em `sessionStorage`, para recarregar sem perder. Carregamento, cancelamento e
+Rascunho em `localStorage` (`decisoes.md`, 14), para recarregar sem perder. Carregamento, cancelamento e
 erros visíveis (`aria-live`); controles HTML nativos; a partir de 360 px, itens empilhados.
+
+**Atualização do app:** automática, sem faixa nem pergunta. O app procura versão nova ao abrir e
+ao voltar do segundo plano. Quando ela está pronta (ou já esperava ao abrir) e a cada troca de
+tela aceita, ele a ativa e recarrega, se as três condições valerem:
+
+- a tela está intocada: nenhum `pointerdown`, `click`, `keydown` ou `input` desde que abriu (o
+  toque no menu que trocou de tela não conta);
+- não há pedido à IA em andamento;
+- o rascunho está gravado.
+
+Senão, espera calado o próximo momento, porque texto não enviado, chave digitada e cotação não
+aplicada só existem na memória. Se outra aba ativou a versão, esta recarrega no seu próximo momento
+seguro. No máximo um recarregamento por página, e a primeira instalação não recarrega. O endereço
+e o rascunho não mudam.
+
+Limite conhecido: com duas abas, a ativação numa apaga o cache antigo que a outra usa. Até trocar
+de tela e recarregar, a outra pode falhar ao carregar o PDF ou o SDK.
 
 Rodapé/privacidade: informar que localização vai para os serviços de mapa e CEP, e que,
 com IA, cidade, descrição do serviço, itens e lojas vão para o provedor escolhido.

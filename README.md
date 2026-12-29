@@ -203,7 +203,8 @@ A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir 
 | **Rascunho não guardado** | O aparelho está sem espaço ou bloqueou o armazenamento. Salve ou gere o PDF antes de sair. |
 | Não foi possível carregar o gerador de PDF | Recarregue o aplicativo e tente de novo. |
 | O WhatsApp abre sem número | Deixe em **Contato do cliente** um só telefone, com DDD. |
-| **Há uma versão nova** | Toque em **Atualizar agora**. O rascunho é mantido. |
+| O app recarregou sozinho | Entrou uma versão nova; o rascunho e a tela são os mesmos. Para nada se perder, ela espera a próxima troca de tela se você já tocou ou digitou nesta, se há um pedido à IA ou se o rascunho não foi guardado. |
+| **Há uma versão nova** ainda aparece | É a versão antiga pela última vez: toque em **Atualizar agora**. |
 
 ## Desenvolvimento
 
