@@ -229,9 +229,9 @@ describe('pedido enviado', () => {
     expect(INSTRUCOES_CONVERSA).not.toContain('Não pergunte o que está em "obra"');
   });
 
-  it('P1: cômodo já anotado é “mudar”; “incluir” só para o novo', () => {
-    expect(INSTRUCOES_CONVERSA).toContain('Cômodo que já está em "obra" é sempre "mudar"');
-    expect(INSTRUCOES_CONVERSA).toContain('"incluir" só para cômodo novo');
+  it('P1: cômodo já anotado é “mudar” ou “tirar”; “incluir” só para o novo', () => {
+    expect(INSTRUCOES_CONVERSA).toContain('Cômodo que já está em "obra" é "mudar"');
+    expect(INSTRUCOES_CONVERSA).toContain('ou "tirar", com o nome, se saiu; "incluir" só para cômodo novo');
   });
 
   it('explica inclusão de lotes e a compra só da tinta', () => {
