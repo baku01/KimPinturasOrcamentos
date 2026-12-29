@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { avisosDaProposta } from '../../guia/consistencia';
 import { baixarArquivo, compartilhar, gerarPdf, podeCompartilhar, podeDetalhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
 import { CampoArea, CampoNumero, CampoTexto } from '../campos';
@@ -13,7 +14,7 @@ import {
   textoDoTotal,
 } from '../comum';
 import { ListaCompras } from './ListaCompras';
-import { gruposPendentes } from './regras';
+import { conteudoDoPdf, gruposPendentes } from './regras';
 import {
   linkWhatsapp,
   mensagemWhatsapp,
@@ -40,6 +41,7 @@ function alvoDaPendencia(
 }
 
 export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
+  const pdf = usePdf();
   const texto =
     (campo: 'condicoesPagamento' | 'inicioPrevisto' | 'terminoPrevisto' | 'observacoes') =>
     (valor: string) =>
@@ -138,42 +140,69 @@ export function Resumo({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mud
         </div>
       </details>
 
-      <Pdf o={o} r={r} />
+      <Pdf o={o} r={r} pdf={pdf} />
       <ListaCompras o={o} r={r} />
     </section>
   );
 }
 
-// Gera primeiro e oferece o envio depois: o compartilhamento exige um toque recente.
-export function Pdf({ o, r, curto }: { o: Orcamento; r: Resultado; curto?: { destaque: boolean } }) {
-  const { total } = r;
-  const bloqueado = total === null;
-  // A proposta é o padrão; o detalhe dos custos só sai se a pessoa ligar.
+// Os dois botões usam a mesma opção de custos e o mesmo arquivo.
+export function usePdf() {
   const [detalhado, setDetalhado] = useState(false);
-  const [pronto, setPronto] = useState<{ arquivo: File; de: string } | null>(null);
   const [gerando, setGerando] = useState(false);
-  const [aviso, setAviso] = useState({ texto: '', de: '' });
-  // Depois de qualquer edição o arquivo gerado deixa de valer; salvar não é edição.
-  const conteudo = JSON.stringify({ ...o, atualizadoEm: '', detalhado });
-  const arquivo = pronto?.de === conteudo && !bloqueado ? pronto.arquivo : null;
-  const avisar = (texto: string) => setAviso({ texto, de: conteudo });
+  const [resultado, setResultado] = useState<{
+    de: string;
+    curto: boolean;
+    arquivo: File | null;
+    texto: string;
+  } | null>(null);
 
-  const gerar = async () => {
+  const gerar = async (o: Orcamento, curto: boolean) => {
+    if (gerando) return;
+    const de = conteudoDoPdf(o, detalhado);
     setGerando(true);
-    avisar('');
+    setResultado(null);
     try {
-      setPronto({ arquivo: await gerarPdf(o, hojeIso(), { detalhado }), de: conteudo });
-      avisar('PDF pronto.');
+      const arquivo = await gerarPdf(o, hojeIso(), { detalhado });
+      setResultado({ de, curto, arquivo, texto: 'PDF pronto.' });
     } catch (erro) {
-      // As mensagens de pdf.ts já vêm em português.
-      avisar(mensagemDeErro(erro, 'Não foi possível gerar o PDF.'));
+      const texto = mensagemDeErro(erro, 'Não foi possível gerar o PDF.');
+      setResultado({ de, curto, arquivo: null, texto });
     } finally {
       setGerando(false);
     }
   };
 
+  const aoFalhar = () => {
+    setResultado((atual) =>
+      atual ? { ...atual, texto: 'Não foi possível compartilhar. Use Baixar PDF.' } : null,
+    );
+  };
+
+  return { detalhado, setDetalhado, gerando, gerar, resultado, aoFalhar };
+}
+
+export type EstadoPdf = ReturnType<typeof usePdf>;
+
+// O compartilhamento exige um toque recente, depois da geração.
+export function Pdf({ o, r, pdf, curto }: {
+  o: Orcamento;
+  r: Resultado;
+  pdf: EstadoPdf;
+  curto?: { destaque: boolean };
+}) {
+  const { total } = r;
+  const bloqueado = total === null;
+  const { detalhado, setDetalhado, gerando, gerar, resultado } = pdf;
+  const pronto =
+    !bloqueado && resultado?.curto === Boolean(curto) && resultado.de === conteudoDoPdf(o, detalhado)
+      ? resultado
+      : null;
+  const arquivo = pronto?.arquivo;
+  const avisos = avisosDaProposta(o, r);
+
   return (
-    <div className="pdf">
+    <div className="pdf" id={curto ? 'pdf-total' : 'pdf-proposta'} tabIndex={-1}>
       {curto ? null : (
         <>
           <h3>PDF para o cliente</h3>
@@ -189,11 +218,14 @@ export function Pdf({ o, r, curto }: { o: Orcamento; r: Resultado; curto?: { des
           ) : null}
         </>
       )}
+      {avisos.map((texto) => (
+        <p className="aviso" key={texto}>{texto}</p>
+      ))}
       <button
         type="button"
         className={arquivo || curto?.destaque === false ? 'largo' : 'principal largo'}
         disabled={bloqueado || gerando}
-        onClick={() => void gerar()}
+        onClick={() => void gerar(o, Boolean(curto))}
       >
         {gerando ? 'Gerando…' : 'Gerar PDF'}
       </button>
@@ -203,10 +235,10 @@ export function Pdf({ o, r, curto }: { o: Orcamento; r: Resultado; curto?: { des
           arquivo={arquivo}
           contato={o.cliente.contato}
           mensagem={mensagemWhatsapp(o, total)}
-          aoFalhar={() => avisar('Não foi possível compartilhar. Use Baixar PDF.')}
+          aoFalhar={pdf.aoFalhar}
         />
       ) : null}
-      <p role="status" className="nota">{aviso.de === conteudo ? aviso.texto : ''}</p>
+      <p role="status" className="nota">{pronto?.texto}</p>
     </div>
   );
 }

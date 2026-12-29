@@ -22,12 +22,13 @@ import {
   type Pergunta,
 } from '../../guia/perguntas';
 import type { RespostasGuia } from '../../guia/tipos';
-import { aplicarRegiao, novoOrcamento } from '../../padroes';
+import { novoOrcamento } from '../../padroes';
 import type { Orcamento, PerfilProfissional, Regiao } from '../../tipos';
 import {
   anunciar,
   dinheiro,
   hojeIso,
+  irAte,
   marcarSemRascunho,
   medirBarra,
   mensagemDeErro,
@@ -37,13 +38,14 @@ import {
 } from '../comum';
 import { Icone, Lata } from '../icones';
 import { quantosOrcamentos } from '../Lista';
+import { usePdf } from '../orcamento/Resumo';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
 import { guardarConversa, lerConversa } from './atual';
 import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
-import { linhaDoQueFalta, temConta } from './turno';
+import { linhaDoQueFalta, regiaoRecebida, temConta, type Turno } from './turno';
 import { acessoIa, useIA } from './useIA';
 
 const EXEMPLOS = [
@@ -111,6 +113,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   const [editando, setEditando] = useState<string | null>(null);
   const [semRascunho, setSemRascunho] = useState(false);
   const [aviso, avisar] = useAviso();
+  const pdf = usePdf();
   const [guardados] = useState(quantosOrcamentos);
 
   const g = o.guia ?? novasRespostas();
@@ -150,8 +153,12 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   const [acesso] = useState(acessoIa);
   const [porBotoes, setPorBotoes] = useState(() => !o.conversa?.length && o.guia !== undefined);
 
-  // "Gera o PDF" e "lista de compras": abre o resultado recolhido e leva até o que foi pedido.
-  const aoAbrir = (destino: 'proposta' | 'lista') => {
+  const aoAbrir = (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => {
+    if (destino === 'avisos') {
+      setTimeout(() => irAte('pdf-total'), 100);
+      return;
+    }
+    if (destino === 'pdf') void pdf.gerar(novo, false);
     setTimeout(() => {
       const id = destino === 'lista' ? 'lista-de-compras' : 'titulo-proposta';
       const alvo = document.getElementById(id);
@@ -162,7 +169,8 @@ export function TelaConversa({ nova }: { nova: boolean }) {
       if (detalhes) detalhes.open = true;
       const titulo = destino === 'lista' ? alvo.querySelector('summary') : alvo;
       titulo?.focus({ preventScroll: true });
-      alvo.scrollIntoView({ block: 'start' });
+      const mostrar = destino === 'pdf' ? document.getElementById('pdf-proposta') : alvo;
+      mostrar?.scrollIntoView({ block: 'start' });
     }, 100);
   };
 
@@ -262,8 +270,11 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   };
 
   const aoRegiao = (p: Pergunta, regiao: Regiao) => {
-    const novo = aplicar(p, null, aplicarRegiao(o, regiao), perfil ?? PERFIL_INICIAL);
-    if (editando === 'cotar') ia.pedirCotacao(novo);
+    const pergunta = editando === 'cotar' ? 'cotar' : ativa?.tipo === 'regiao' ? 'regiao' : null;
+    const recebida = regiaoRecebida(o, regiao, pergunta);
+    if (!recebida) return;
+    const novo = aplicar(p, null, recebida.base, perfil ?? PERFIL_INICIAL);
+    if (recebida.cotar) ia.pedirCotacao(novo);
   };
 
   const abrirPergunta = (id: string): boolean => {
@@ -309,6 +320,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
 
   const resultado = (
     <ResultadoDaConversa
+      pdf={pdf}
       o={o}
       r={r}
       perfil={perfil ?? PERFIL_INICIAL}
@@ -357,7 +369,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
           <Falas o={o} ia={ia} />
           <Espera ia={ia} />
           {faltando ? <p className="nota">{faltando}</p> : null}
-          <CartaoCotacao ia={ia} />
+          <CartaoCotacao ia={ia} o={o} r={r} />
         </>
       ) : null}
 
@@ -367,7 +379,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
             const feita = g.respondidas.includes(p.id);
             if (ativa?.id === p.id) {
               return (
-                <li key={p.id} className="turno pergunta entra">
+                <li key={editando === 'cotar' ? 'cotar' : p.id} className="turno pergunta entra">
                   <h2 id={`pergunta-${p.id}`} tabIndex={-1}>
                     {p.texto}
                   </h2>
@@ -416,7 +428,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
 
       {modo === 'conversa' && haConta ? (
         <>
-          <Conta o={o} r={r} ia={ia} />
+          <Conta o={o} r={r} ia={ia} pdf={pdf} />
           <details>
             <summary>Ver detalhes</summary>
             {resultado}
@@ -442,7 +454,12 @@ export function TelaConversa({ nova }: { nova: boolean }) {
 
       <div className={modo === 'inicio' ? 'rodape solto' : 'rodape'} ref={medirBarra}>
         {acesso && modo !== 'botoes' ? (
-          <Compositor ia={ia} provedor={acesso.provedor} destaque={modo === 'inicio'} />
+          <Compositor
+            ia={ia}
+            provedor={acesso.provedor}
+            destaque={modo === 'inicio'}
+            conta={modo === 'conversa' && haConta ? r : null}
+          />
         ) : null}
         {modo === 'botoes' ? (
           <div className="total-fixo" role="region" aria-label="Total do orçamento">

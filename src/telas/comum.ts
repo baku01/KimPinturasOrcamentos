@@ -143,14 +143,14 @@ export function anunciar(texto: string): void {
   anuncioPendente = setTimeout(() => ouvinte?.(texto), 100);
 }
 
-/** Mensagem de status de uma tela, com a mesma limpeza antes de escrever. */
+/** O aviso entra junto com os botões. Só a repetição para o leitor de tela pode esperar. */
 export function useAviso(): [string, (texto: string) => void] {
   const [aviso, setAviso] = useState('');
-  const depois = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const anterior = useRef('');
   const avisar = useCallback((texto: string) => {
-    clearTimeout(depois.current);
-    setAviso('');
-    if (texto) depois.current = setTimeout(() => setAviso(texto), 100);
+    if (texto && texto === anterior.current) anunciar(texto);
+    anterior.current = texto;
+    setAviso(texto);
   }, []);
   return [aviso, avisar];
 }

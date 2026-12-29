@@ -15,9 +15,11 @@ import {
 import type { Orcamento, PerfilProfissional, Provedor } from '../../tipos';
 import { anunciar, hojeIso, marcarPedidoIa, mensagemDeErro, textoDoTotal } from '../comum';
 import {
+  alternarOpcao,
   desfazerPasso,
   fecharTurno,
   mudouAObra,
+  ordemDasOpcoes,
   pedidoDaConversa,
   premissasDaCotacao,
   type Passo,
@@ -58,7 +60,7 @@ export function useIA({
   perfil: PerfilProfissional | null;
   guardar: (novo: Orcamento) => void;
   aoEnviar: () => void;
-  aoAbrir: (destino: NonNullable<Turno['abrir']>) => void;
+  aoAbrir: (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => void;
   aoPedirCidade: () => void;
   aguardandoCidade: boolean;
 }) {
@@ -68,14 +70,13 @@ export function useIA({
   const [removidos, setRemovidos] = useState(0);
   const [passo, setPasso] = useState<Passo | null>(null);
   const [cotacao, setCotacao] = useState<CotacaoNaTela | null>(null);
-  // Fica à vista na visita inteira em que apareceu pela primeira vez.
-  const [avisoPendente] = useState(() => !lerConfig().avisoIaVisto);
+  const [avisoPendente, setAvisoPendente] = useState(() => !lerConfig().avisoIaVisto);
 
   // A resposta chega depois: ela lê o orçamento de agora, não o de quando a mensagem saiu.
-  const atual = useRef({ o, perfil });
+  const atual = useRef({ o, perfil, aoAbrir });
   useLayoutEffect(() => {
-    atual.current = { o, perfil };
-  }, [o, perfil]);
+    atual.current = { o, perfil, aoAbrir };
+  }, [o, perfil, aoAbrir]);
   const pedido = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -109,9 +110,12 @@ export function useIA({
   };
 
   const marcarAvisoVisto = () => {
+    setAvisoPendente(false);
     try {
       const config = lerConfig();
-      if (!config.avisoIaVisto) salvarConfig({ ...config, avisoIaVisto: true });
+      if (config.provedor === acesso?.provedor && !config.avisoIaVisto) {
+        salvarConfig({ ...config, avisoIaVisto: true });
+      }
     } catch {
       // Sem armazenamento o aviso só aparece de novo.
     }
@@ -141,7 +145,16 @@ export function useIA({
       } else if (premissasDaCotacao(atual.current.o) !== premissas) {
         setAviso('A cidade ou o material mudou durante a cotação. Cote de novo.');
       } else {
-        setCotacao({ estado: 'resultado', cotacao: resultado, premissas, cidade: regiao.cidade });
+        const materiais = resultado.materiais.map((m) => ({
+          ...m,
+          opcoes: ordemDasOpcoes(m.opcoes),
+        }));
+        setCotacao({
+          estado: 'resultado',
+          cotacao: { ...resultado, materiais },
+          premissas,
+          cidade: regiao.cidade,
+        });
         anunciar('Cotação pronta. Confira antes de usar os preços.');
       }
     } catch (erro) {
@@ -166,8 +179,8 @@ export function useIA({
     const inicio = digitado ? comecar() : null;
     if (!acesso || !inicio) return;
     const { controle, chave } = inicio;
-    const limpo = limparTextoDaPessoa(digitado);
     const antes = atual.current.o;
+    const limpo = limparTextoDaPessoa(digitado, antes.cliente);
     // A cotação começa depois que este pedido termina: um de cada vez.
     let paraCotar: Orcamento | null = null;
     // O texto volta se nada for aplicado, sem apagar o que se escreveu enquanto isso.
@@ -181,10 +194,12 @@ export function useIA({
       const resposta = await conversar({
         ...acesso,
         chave,
+        cliente: antes.cliente,
         pedido: pedidoDaConversa(antes, limpo.texto, atual.current.perfil),
         sinal: controle.signal,
       });
       const agora = atual.current;
+      setRemovidos(limpo.removidos + resposta.removidos);
       if (controle.signal.aborted) {
         devolver();
         setAviso('Parado. Nada mudou.');
@@ -202,9 +217,11 @@ export function useIA({
           ids: [crypto.randomUUID(), crypto.randomUUID()],
         });
         guardar(turno.orcamento);
-        setCotacao((c) => (c?.estado === 'usados' ? null : c));
+        if (turno.passo?.id !== 'precos') {
+          setCotacao((c) => (c?.estado === 'usados' ? null : c));
+        }
         setPasso(turno.passo);
-        if (turno.abrir) aoAbrir(turno.abrir);
+        if (turno.abrir) agora.aoAbrir(turno.abrir, turno.orcamento);
         anunciar(turno.anuncio);
         if (turno.cotar) paraCotar = turno.orcamento;
       }
@@ -219,6 +236,12 @@ export function useIA({
       terminar(controle);
     }
     if (paraCotar) pedirCotacao(paraCotar);
+  };
+
+  const alternarPreco = (insumoId: string, n: number) => {
+    setCotacao((c) =>
+      c?.estado === 'resultado' ? { ...c, cotacao: alternarOpcao(c.cotacao, insumoId, n) } : c,
+    );
   };
 
   const usarPrecos = (itens: ItemDePreco[]) => {
@@ -264,6 +287,7 @@ export function useIA({
     parar: () => pedido.current?.abort(),
     desfazer,
     pedirCotacao,
+    alternarPreco,
     usarPrecos,
     descartarCotacao: () => setCotacao(null),
   };

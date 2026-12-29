@@ -33,6 +33,10 @@ const emCentavos = (reais: number | null) => (reais === null ? Number.NaN : Math
 const emReais = (centavos: number | undefined) =>
   centavos === undefined || Number.isNaN(centavos) ? null : centavos / 100;
 
+export function trocarProvedor(config: Config, provedor: Provedor | null): Config {
+  return config.provedor === provedor ? config : { ...config, provedor, avisoIaVisto: false };
+}
+
 /** `voltar` é o id do orçamento de onde a pessoa veio configurar o deslocamento. */
 export function TelaConfig({ voltar }: { voltar: string | null }) {
   const [config, setConfig] = useState(lerConfig);
@@ -217,7 +221,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
           valor={provedor ?? ''}
           aoMudar={(v) => {
             setChave('');
-            mudar({ ...config, provedor: v === '' ? null : (v as Provedor) });
+            mudar(trocarProvedor(config, v === '' ? null : (v as Provedor)));
           }}
         >
           <option value="">Não usar</option>

@@ -4,14 +4,14 @@ import { GRUPOS_DA_LISTA, listaDeCompras, textoDaLista } from '../../compras';
 import { baixarArquivo, compartilhar, gerarPdfLista, podeCompartilhar } from '../../pdf';
 import type { Orcamento, Resultado } from '../../tipos';
 import { hojeIso, mensagemDeErro } from '../comum';
+import { conteudoDoPdf } from './regras';
 import { linkWhatsapp } from './whatsapp';
 
 export function ListaCompras({ o, r }: { o: Orcamento; r: Resultado }) {
   const [pronto, setPronto] = useState<{ arquivo: File; de: string } | null>(null);
   const [gerando, setGerando] = useState(false);
   const [aviso, setAviso] = useState({ texto: '', de: '' });
-  // Depois de qualquer edição o arquivo gerado deixa de valer.
-  const conteudo = JSON.stringify({ ...o, atualizadoEm: '' });
+  const conteudo = conteudoDoPdf(o);
   const arquivo = pronto?.de === conteudo ? pronto.arquivo : null;
   const avisar = (texto: string) => setAviso({ texto, de: conteudo });
 

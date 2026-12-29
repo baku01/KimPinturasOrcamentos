@@ -31,7 +31,7 @@ import {
 } from '../comum';
 import { Icone } from '../icones';
 import { ListaCompras } from '../orcamento/ListaCompras';
-import { Pdf } from '../orcamento/Resumo';
+import { Pdf, type EstadoPdf } from '../orcamento/Resumo';
 import {
   composicaoDoPreco,
   definirCor,
@@ -63,6 +63,7 @@ const emCentavos = (reais: number | null): number | null =>
   reais === null ? null : Math.round(reais * 100);
 
 export function ResultadoDaConversa({
+  pdf,
   o,
   r,
   perfil,
@@ -82,6 +83,7 @@ export function ResultadoDaConversa({
   abrirPergunta: (id: string) => boolean; // false: a pergunta não faz parte desta conversa
   aoSalvar: () => void;
   aviso: string;
+  pdf: EstadoPdf;
 }) {
   const haConta = temConta(o);
 
@@ -127,7 +129,7 @@ export function ResultadoDaConversa({
           aoMudar={(contato) => mudar((a) => ({ ...a, cliente: { ...a.cliente, contato } }))}
         />
       </div>
-      <Pdf o={o} r={r} />
+      <Pdf o={o} r={r} pdf={pdf} />
       <div id="lista-de-compras">
         <ListaCompras o={o} r={r} />
       </div>
@@ -629,8 +631,6 @@ function Lugares({
   mudar: Mudar;
   aoEscolherCor: (nome: string) => void;
 }) {
-  const g = o.guia;
-  const comParedes = g?.elementos.includes('paredes-internas') ?? false;
   const lugares = o.ambientes.flatMap(({ id, nome }) => {
     const servicos = o.servicos.filter((s) => s.ambienteId === id);
     if (servicos.length === 0) return [];
@@ -654,6 +654,7 @@ function Lugares({
                 portas={pintura.portas}
                 janelas={pintura.janelas}
                 cor={tintaDe(pintura.corNova)}
+                corTeto={tintaDe(pintura.corTeto)}
                 atraso={Math.min(i, 3) * 500}
               />
             ) : null}
@@ -677,7 +678,7 @@ function Lugares({
                 <li key={feito}>{feito}</li>
               ))}
             </ul>
-            {pintura && (pintura.parede > 0 || !comParedes) ? (
+            {pintura ? (
               <details>
                 <summary>{`Cor de ${nome}: ${pintura.corNova || 'definir depois'}`}</summary>
                 <Amostras

@@ -16,8 +16,10 @@ const TINTAS: Record<string, string> = {
 export const NOMES_DAS_TINTAS = Object.keys(TINTAS);
 
 /** Sem amostra (nome escrito à mão ou a definir), o desenho fica neutro. */
-export const tintaDe = (nome: string | undefined): string | undefined =>
-  nome !== undefined && Object.hasOwn(TINTAS, nome) ? TINTAS[nome] : undefined;
+export function tintaDe(nome: string | undefined): string | undefined {
+  if (nome === 'branca') return TINTAS['Branco neve'];
+  return nome !== undefined && Object.hasOwn(TINTAS, nome) ? TINTAS[nome] : undefined;
+}
 
 /**
  * A tinta da última cor respondida na conversa (`respondidas` fica na ordem das respostas);

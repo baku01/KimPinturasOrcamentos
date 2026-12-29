@@ -1,11 +1,22 @@
 // O fechamento de cada mensagem da conversa. Perfil, cidade, nomes e medidas são FICTÍCIOS.
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { lerConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
+import { SEM_DIAGNOSTICO } from '../../guia/diagnostico';
 import type { Mudanca } from '../../guia/mudancas';
 import { novasRespostas, type Pergunta } from '../../guia/perguntas';
 import type { RespostaConversa } from '../../ia/conversa';
+import { aplicarPrecos, type Cotacao, type Opcao } from '../../ia/cotacao';
 import { aplicarRegiao, novoOrcamento } from '../../padroes';
 import type { Orcamento, PerfilProfissional } from '../../tipos';
+import { trocarProvedor } from '../Config';
+import { textoDoTotal } from '../comum';
+import { avisoDaSugestao } from '../orcamento/Ia';
+import { conteudoDoPdf } from '../orcamento/regras';
+import { Pdf, usePdf } from '../orcamento/Resumo';
+import { Achados, Compositor, Falas } from './Chat';
 import {
   DESFEITO,
   alternarOpcao,
@@ -23,6 +34,7 @@ import {
   ordemDasOpcoes,
   pedidoDaConversa,
   premissasDaCotacao,
+  regiaoRecebida,
   rotuloDaPergunta,
   temConta,
   temPrecoCotado,
@@ -127,6 +139,47 @@ describe('uma mensagem', () => {
     expect(mudouAObra(primeiro.orcamento, t.orcamento)).toBe(false);
   });
 
+  it('acima do campo, troca o aviso inicial pelo atalho com o total atualizado', () => {
+    const campo = (o: Orcamento | null) => renderToStaticMarkup(createElement(Compositor, {
+      provedor: 'openai',
+      destaque: !o,
+      conta: o ? calcular(o) : null,
+      ia: {
+        esperando: null, aviso: '', avisoPendente: !o, removidos: 0,
+        texto: '', setTexto: () => {}, enviar: async () => {},
+      },
+    }));
+    expect(campo(null)).toContain('vai para OpenAI');
+    const o = comQuarto().orcamento;
+    const html = campo(o);
+    expect(html).not.toContain('aviso-ia');
+    expect(html).toContain(`Total <strong>${textoDoTotal(calcular(o))}</strong>`);
+    expect(html.indexOf('atalho-total')).toBeLessThan(html.indexOf('<textarea'));
+    const edicao = { ...o, valorFinal: 100000 };
+    expect(campo(edicao)).toContain(textoDoTotal(calcular(edicao)));
+    expect(html).not.toBe(campo(edicao));
+  });
+
+  it('P3: uma pergunta mantém Desfazer e o arquivo gerado para a obra', () => {
+    const primeiro = comQuarto();
+    const t = turno(primeiro.orcamento, resposta(), primeiro.passo, ['p2', 'i2']);
+    const ia = { passo: t.passo, podeDesfazer: true, esperando: null, desfazer: () => {} };
+    const html = renderToStaticMarkup(createElement(Falas, { ia, o: t.orcamento }));
+    expect(html).toContain('Desfazer');
+    expect(conteudoDoPdf(t.orcamento)).toBe(conteudoDoPdf(primeiro.orcamento));
+    const arquivo = conteudoDoPdf(primeiro.orcamento, true);
+    expect(conteudoDoPdf(t.orcamento, true)).toBe(arquivo);
+    expect(conteudoDoPdf(t.orcamento, false)).not.toBe(arquivo);
+    expect(conteudoDoPdf({ ...t.orcamento, observacoes: 'Outra condição' }, true)).not.toBe(arquivo);
+  });
+
+  it('C13: a troca de provedor exige novo aviso de privacidade', () => {
+    const visto = { ...lerConfig(), provedor: 'openai' as const, avisoIaVisto: true };
+    expect(trocarProvedor(visto, 'openai').avisoIaVisto).toBe(true);
+    expect(trocarProvedor(visto, 'anthropic').avisoIaVisto).toBe(false);
+    expect(trocarProvedor(visto, null).avisoIaVisto).toBe(false);
+  });
+
   it('avisa quando uma parte não foi entendida', () => {
     const t = turno(vazio(), resposta({ ignoradas: 1 }));
     expect(ultima(t.orcamento)?.recusados?.[0]).toContain('não entendi');
@@ -160,10 +213,47 @@ describe('pedidos da mensagem', () => {
     expect(ultima(t.orcamento)?.recusados?.[0]).toMatch(/^Para o PDF ainda falta: /);
   });
 
-  it('PDF com a conta completa abre a proposta', () => {
+  it('P1: gera o PDF da conta pronta, mas antes mostra qualquer aviso da própria mensagem', () => {
     const o = comQuarto().orcamento;
-    const t = turno(o, resposta({ acao: 'gerar-pdf' }), null, ['p2', 'i2']);
-    expect(t.abrir).toBe(calcular(o).total === null ? null : 'proposta');
+    const pedido = resposta({ acao: 'gerar-pdf' });
+    expect(turno(o, pedido).abrir).toBe('pdf');
+    const comDesconto = resposta({
+      acao: 'gerar-pdf',
+      mudancas: [{ tipo: 'valor-final', reais: 1 }],
+    });
+    expect(turno(o, comDesconto).abrir).toBe('avisos');
+  });
+
+  it('C11: os dois botões avisam da umidade e do custo sem bloquear o PDF', () => {
+    const o = comQuarto().orcamento;
+    const g = o.guia;
+    if (!g) throw new Error('Faltou o guia do quarto');
+    const obra: Orcamento = {
+      ...o,
+      valorFinal: 100,
+      guia: {
+        ...g,
+        consertoAntes: false,
+        comodos: g.comodos.map((c): typeof c => ({
+          ...c,
+          diagnostico: { ...SEM_DIAGNOSTICO, condicoes: [{ condicao: 'umidade', parte: 100 }] },
+        })),
+      },
+    };
+    function Botoes() {
+      const pdf = usePdf();
+      const props = { pdf, o: obra, r: calcular(obra) };
+      return [
+        createElement(Pdf, { ...props, key: 'total', curto: { destaque: false } }),
+        createElement(Pdf, { ...props, key: 'detalhes' }),
+      ];
+    }
+    const html = renderToStaticMarkup(createElement(Botoes));
+    expect(html.match(/consertar a umidade/g)).toHaveLength(2);
+    expect(html.match(/não cobre os custos/g)).toHaveLength(2);
+    expect(html.match(/Gerar PDF/g)).toHaveLength(2);
+    expect(html.match(/Mostrar detalhes dos custos/g)).toHaveLength(1);
+    expect(html).not.toContain('disabled');
   });
 
   it('lista de compras só quando há serviço', () => {
@@ -204,14 +294,117 @@ describe('pedidos da mensagem', () => {
     expect(ultima(semMaterial.orcamento)?.recusados?.[0]).toContain('material para cotar');
     const doCliente = turno(
       comQuarto().orcamento,
-      resposta({ acao: 'cotar', mudancas: [{ tipo: 'material', quem: 'cliente' }] }),
+      resposta({ acao: 'cotar', mudancas: [{ tipo: 'material', quem: 'cliente', itens: 'tudo' }] }),
     );
     expect(haMaterialParaCotar(calcular(doCliente.orcamento))).toBe(false);
     expect(doCliente.cotar).toBe(false);
   });
 });
 
+// Preços simulados na revisão da cotação.
+const opcao = (tamanho: number, centavos: number, marcado = true): Opcao => ({
+  insumoId: 'sinapi:7356',
+  nome: 'Tinta',
+  produto: 'Tinta acrílica da página',
+  tamanho,
+  preco: { centavos, origem: { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' } },
+  loja: 'Tintas Fictícias',
+  url: null,
+  data: '2000-01-01',
+  marcado,
+  motivoDesmarcado: null,
+  distanciaM: null,
+});
+
+const cotacaoDe = (...opcoes: Opcao[]): Cotacao => ({
+  materiais: [{ insumoId: 'sinapi:7356', nome: 'Tinta', unidade: 'L', consumo: 16.3423, opcoes }],
+  lojasNoMapa: 0, semPreco: [], avisos: [], comBaseEm: [],
+  buscas: 0, tokensEntrada: 0, tokensSaida: 0,
+});
+
+const cartao = (cotacao: Cotacao, o = comQuarto().orcamento) =>
+  renderToStaticMarkup(createElement(Achados, {
+    o, r: calcular(o), cotacao, cidade: 'Cidade Fictícia',
+    alternar: () => {}, aoUsar: () => {}, aoDescartar: () => {},
+  }));
+
 describe('cotação', () => {
+  it('B6: identifica o produto de cada página', () => {
+    const html = cartao(cotacaoDe(opcao(3.6, 9000), {
+      ...opcao(3.6, 10800, false), produto: 'Outra tinta acrílica',
+    }));
+    expect(html).toContain('Tinta acrílica da página');
+    expect(html).toContain('Outra tinta acrílica');
+  });
+
+  it('C6: simula a compra escolhida sem gravar e mostra até a quarta opção marcada', () => {
+    const o = comQuarto().orcamento;
+    const antes = structuredClone(o);
+    const galao = opcao(3.6, 9000);
+    const cotacao = cotacaoDe(galao);
+    const de = textoDoTotal(calcular(o));
+    const para = textoDoTotal(calcular(aplicarPrecos(o, [galao])));
+    expect(para).not.toBe(de);
+    expect(cartao(cotacao, o)).toContain(`Com estes preços o total vai de ${de} para ${para}.`);
+    const sem = alternarOpcao(cotacao, galao.insumoId, 0);
+    expect(cartao(sem, o)).toContain(`Com estes preços o total vai de ${de} para ${de}.`);
+    expect(o).toEqual(antes);
+    const quatro = [0.9, 1, 3.6, 18].map((tamanho) => ({ ...galao, tamanho }));
+    const html = cartao(cotacaoDe(...quatro, opcao(3.6, 10800, false)), o);
+    expect(html.match(/checked=""/g)).toHaveLength(4);
+    expect(html).toContain('Ver mais');
+    expect(html.match(/Preços lidos pela IA nas páginas. Confira antes de comprar./g)).toHaveLength(1);
+  });
+
+  it('P2: a escolha fica na cotação ao montar o cartão outra vez', () => {
+    const original = cotacaoDe(opcao(1, 9000), opcao(3.6, 9000), opcao(3.6, 10800, false));
+    const mudada = alternarOpcao(original, 'sinapi:7356', 2);
+    const marcadas = (c: Cotacao) => c.materiais[0]?.opcoes.map((x) => x.marcado);
+    expect(marcadas(original)).toEqual([true, true, false]);
+    expect(marcadas(mudada)).toEqual([true, false, true]);
+    const html = cartao(mudada);
+    const ultimaOpcao = html.slice(html.lastIndexOf('<input'));
+    expect(ultimaOpcao).toContain('checked=""');
+    expect(ultimaOpcao).toContain('108,00');
+    expect(marcadas(alternarOpcao(mudada, 'sinapi:7356', 2))).toEqual([true, false, false]);
+  });
+
+  it('mostra as ofertas primeiro, arredonda unidades para cima e reúne o que faltou', () => {
+    const cotacao = cotacaoDe(opcao(3.6, 9000));
+    const lixa = { insumoId: 'lixa', nome: 'Lixa nº 120', unidade: 'un' as const, consumo: 2.7374 };
+    cotacao.materiais.unshift({ ...lixa, opcoes: [] });
+    cotacao.materiais.push({
+      ...lixa, insumoId: 'fita', nome: 'Fita', opcoes: [{ ...opcao(1, 9000), insumoId: 'fita' }],
+    });
+    cotacao.materiais.push({
+      ...lixa, insumoId: 'massa', nome: 'Massa corrida para área interna', opcoes: [],
+    });
+    cotacao.avisos = ['Descartei 1 preço que não deu para conferir.'];
+    const html = cartao(cotacao);
+    expect(html).toContain('Precisa de 16,3 L');
+    expect(html).toContain('Precisa de 3 un');
+    expect(html).toContain('Não achei na internet: lixa, massa corrida.');
+    expect(html.indexOf('Precisa de 3 un')).toBeLessThan(html.indexOf('Não achei'));
+    expect(html).toContain(cotacao.avisos[0]);
+  });
+
+  it('simplifica o aviso técnico na sugestão e preserva as ressalvas', () => {
+    const antigo = 'Itens da resposta da IA ignorados por estarem fora do formato ou passarem de 30 por lista: 1.';
+    expect(avisoDaSugestao(antigo)).toBe('Deixei de fora o que não consegui conferir.');
+    expect(avisoDaSugestao('Confira a embalagem.')).toBe('Confira a embalagem.');
+  });
+
+  it('C9: ao chegar a cidade preserva edições e ignora a pergunta cancelada', () => {
+    const inicio = vazio();
+    const regiao = { cidade: 'Cidade Fictícia', uf: 'SP', coords: null };
+    const cliente = { ...inicio.cliente, nome: 'Cliente Fictício' };
+    const edicao = { ...inicio, cliente, valorFinal: 100000 };
+    const chegada = regiaoRecebida(edicao, regiao, 'cotar');
+    expect(chegada).toMatchObject({ base: { cliente, valorFinal: 100000, regiao }, cotar: true });
+    expect(regiaoRecebida(edicao, regiao, 'regiao')?.cotar).toBe(false);
+    expect(regiaoRecebida(edicao, regiao, null)).toBeNull();
+  });
+
   it('cidade, UF, consumo e edição do material invalidam os preços, cliente e valor final não', () => {
     const o = comQuarto().orcamento;
     const base = premissasDaCotacao(o);
@@ -234,9 +427,6 @@ describe('cotação', () => {
     const opcoes = [a, b, c];
     expect(ordemDasOpcoes(opcoes)).toEqual([b, a, c]);
     expect(opcoes).toEqual([a, b, c]);
-    const novas = alternarOpcao([true, true, false], opcoes, 2);
-    expect(novas).toEqual([true, false, true]);
-    expect(alternarOpcao(novas, opcoes, 2)).toEqual([true, false, false]);
   });
 
   it('liga só para o primeiro número do mapa e ignora telefone ausente', () => {
@@ -359,6 +549,20 @@ describe('linhas da conversa', () => {
 });
 
 describe('desenho do cartão', () => {
+  it('C5: o teto sozinho recebe a cor do cômodo e junto das paredes fica branco', () => {
+    const o = comQuarto().orcamento;
+    const g = o.guia;
+    const parede = o.servicos.find((s) => s.catalogoId === 'pintura-parede-interna');
+    if (!g || !parede) throw new Error('Faltou a pintura do quarto');
+    const guia = { ...g, comodos: g.comodos.map((c) => ({ ...c, corNova: 'Azul céu' })) };
+    const teto = { ...parede, id: 'teto', catalogoId: 'pintura-teto', superficie: 'teto' as const };
+    const soTeto = desenhoDaMensagem({ ...o, guia, servicos: [teto] }, ['Quarto']);
+    expect(soTeto).toMatchObject({ parede: 0, corTeto: 'Azul céu' });
+    expect(premissasDaCotacao({ ...o, guia })).not.toBe(premissasDaCotacao(o));
+    const ambos = desenhoDaMensagem({ ...o, guia, servicos: [parede, teto] }, ['Quarto']);
+    expect(ambos).toMatchObject({ corNova: 'Azul céu', corTeto: 'branca' });
+  });
+
   it('mostra o cômodo citado nas frases', () => {
     const o = turno(
       comCidade(),

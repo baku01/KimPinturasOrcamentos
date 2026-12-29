@@ -203,6 +203,11 @@ function Fonte({ preco }: { preco: Preco }) {
   return origem?.tipo === 'referencia' ? <span className="nota">Tabela de referência</span> : null;
 }
 
+export const avisoDaSugestao = (texto: string): string =>
+  texto.startsWith('Itens da resposta da IA ignorados por estarem fora do formato')
+    ? 'Deixei de fora o que não consegui conferir.'
+    : texto;
+
 function Previa({
   o,
   sugestao,
@@ -249,7 +254,7 @@ function Previa({
       {sugestao.avisos.length > 0 ? (
         <ul className="aviso">
           {sugestao.avisos.map((a, i) => (
-            <li key={i}>{a}</li>
+            <li key={i}>{avisoDaSugestao(a)}</li>
           ))}
         </ul>
       ) : null}

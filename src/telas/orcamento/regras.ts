@@ -30,6 +30,10 @@ import type {
 } from '../../tipos';
 import { NOME_SUPERFICIE, dataDe, dinheiro, numero } from '../comum';
 
+// Salvar e conversar sem editar a obra não mudam o PDF da proposta nem o da lista.
+export const conteudoDoPdf = (o: Orcamento, detalhado = false) =>
+  JSON.stringify({ ...o, atualizadoEm: '', conversa: undefined, detalhado });
+
 export const TODOS = 'todos';
 export type Onde = 'paredes' | 'teto';
 

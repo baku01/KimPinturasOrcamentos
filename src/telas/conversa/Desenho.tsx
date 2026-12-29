@@ -11,6 +11,7 @@ export function Desenho({
   portas,
   janelas,
   cor,
+  corTeto = parede > 0 ? undefined : cor,
   atraso = 0,
 }: {
   fachada: boolean;
@@ -19,27 +20,29 @@ export function Desenho({
   portas: number;
   janelas: number;
   cor?: string | undefined; // cor nova; sem parede a pintar, é a do teto
+  corTeto?: string | undefined;
   atraso?: number; // ms: um desenho se pinta depois do outro
 }) {
   const vez: CSSProperties = { animationDelay: `${atraso}ms` };
   // Sem `--cor`, a folha de estilos usa o reboco.
-  const pintura = cor ? ({ ...vez, '--cor': cor } as CSSProperties) : vez;
+  const pintura = (tom: string | undefined) =>
+    tom ? ({ ...vez, '--cor': tom } as CSSProperties) : vez;
   // Outra cor remonta a tinta e o rolo: a parede se pinta de novo.
   const demao = cor ?? 'reboco';
   return (
     <div className="desenho pintar" aria-hidden="true">
       {!fachada && teto > 0 ? (
         <div
-          key={`teto-${demao}`}
+          key={`teto-${corTeto ?? 'reboco'}`}
           className={`teto ${tinta(teto)}`}
-          style={parede > 0 ? vez : pintura}
+          style={pintura(corTeto)}
         />
       ) : null}
       {parede > 0 ? (
         <div
           key={`parede-${demao}`}
           className={`${fachada ? 'fachada' : 'parede'} ${tinta(parede)}`}
-          style={pintura}
+          style={pintura(cor)}
         />
       ) : null}
       <svg className="contorno" viewBox="0 0 240 96">

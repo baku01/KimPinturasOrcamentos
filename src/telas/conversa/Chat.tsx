@@ -1,29 +1,29 @@
 // O modo "Com IA": o campo de texto, as mensagens, a conta e o cartão da cotação.
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { Cotacao, MaterialCotado, Opcao } from '../../ia/cotacao';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { calcular } from '../../calculo';
+import { aplicarPrecos, type Cotacao, type MaterialCotado, type Opcao } from '../../ia/cotacao';
 import type { Loja, MensagemConversa, Orcamento, Provedor, Resultado } from '../../tipos';
 import {
   NOME_PROVEDOR,
   dataBr,
   dinheiro,
   dominio,
+  irAte,
   linkSeguro,
   numero,
   textoDoTotal,
   useOnline,
 } from '../comum';
 import { Icone, Rolinho } from '../icones';
-import { Pdf } from '../orcamento/Resumo';
+import { Pdf, type EstadoPdf } from '../orcamento/Resumo';
 import { tintaDe } from './cores';
 import { Desenho } from './Desenho';
 import {
-  alternarOpcao,
   desenhoDaMensagem,
   enviaComEnter,
   haMaterialParaCotar,
   linhaDoSuposto,
   linkTelefone,
-  ordemDasOpcoes,
   pendenciasDoPdf,
   temPrecoCotado,
 } from './turno';
@@ -36,9 +36,11 @@ export function Compositor({
   ia,
   provedor,
   destaque,
+  conta,
 }: {
-  ia: IA;
+  ia: Pick<IA, 'esperando' | 'aviso' | 'avisoPendente' | 'removidos' | 'texto' | 'setTexto' | 'enviar'>;
   provedor: Provedor;
+  conta: Resultado | null;
   destaque: boolean; // na tela inicial o campo é a primeira coisa a usar: grande e com nome à vista
 }) {
   const online = useOnline();
@@ -81,9 +83,13 @@ export function Compositor({
       {ia.removidos > 0 ? (
         <p className="nota">
           Tirei do texto antes de enviar:{' '}
-          {ia.removidos === 1 ? '1 dado pessoal' : `${ia.removidos} dados pessoais`} (telefone,
-          documento, CEP ou e-mail).
+          {ia.removidos === 1 ? '1 dado pessoal' : `${ia.removidos} dados pessoais`}.
         </p>
+      ) : null}
+      {conta ? (
+        <button type="button" className="discreto atalho-total" onClick={() => irAte('conta')}>
+          {conta.total === null ? 'Total parcial' : 'Total'} <strong>{textoDoTotal(conta)}</strong>
+        </button>
       ) : null}
       <label htmlFor={CAMPO} className={destaque ? undefined : 'so-leitor'}>
         Conte a obra do seu jeito
@@ -120,9 +126,11 @@ export function Compositor({
   );
 }
 
-export function Falas({ o, ia }: { o: Orcamento; ia: IA }) {
+export function Falas({ o, ia }: {
+  o: Orcamento;
+  ia: Pick<IA, 'passo' | 'podeDesfazer' | 'desfazer' | 'esperando'>;
+}) {
   const conversa = o.conversa ?? [];
-  const ultima = conversa.at(-1)?.id;
   const ultimaAnotada = conversa.findLast((m) => m.anotado?.length)?.id;
 
   const anotei = (m: MensagemConversa, frases: string[]) => {
@@ -138,7 +146,9 @@ export function Falas({ o, ia }: { o: Orcamento; ia: IA }) {
             <li key={f}>{f}</li>
           ))}
         </ul>
-        {desenho ? <Desenho {...desenho} cor={tintaDe(desenho.corNova)} /> : null}
+        {desenho ? (
+          <Desenho {...desenho} cor={tintaDe(desenho.corNova)} corTeto={tintaDe(desenho.corTeto)} />
+        ) : null}
       </div>
     );
   };
@@ -160,7 +170,7 @@ export function Falas({ o, ia }: { o: Orcamento; ia: IA }) {
                 {r}
               </p>
             ))}
-            {ia.podeDesfazer && ia.passo?.id === m.id && m.id === ultima ? (
+            {ia.podeDesfazer && ia.passo?.id === m.id ? (
               <div>
                 <button type="button" className="discreto com-icone" onClick={ia.desfazer}>
                   <Icone nome="desfazer" />
@@ -202,14 +212,19 @@ export function Espera({ ia }: { ia: IA }) {
 }
 
 /** O total e as duas coisas que se fazem com ele. */
-export function Conta({ o, r, ia }: { o: Orcamento; r: Resultado; ia: IA }) {
+export function Conta({ o, r, ia, pdf }: {
+  o: Orcamento;
+  r: Resultado;
+  ia: IA;
+  pdf: EstadoPdf;
+}) {
   const online = useOnline();
   const temMaterial = haMaterialParaCotar(r);
   const cotado = temPrecoCotado(r);
   const valor = textoDoTotal(r);
 
   return (
-    <div className="cartao conta" role="region" aria-label="Total do orçamento">
+    <div id="conta" tabIndex={-1} className="cartao conta" role="region" aria-label="Total do orçamento">
       <p className="nota">{r.total === null ? 'Total parcial' : 'Total'}</p>
       <p className="valor" aria-live="polite" aria-atomic="true">
         <strong key={valor} className="pincel">
@@ -230,13 +245,13 @@ export function Conta({ o, r, ia }: { o: Orcamento; r: Resultado; ia: IA }) {
           <p className="nota">Usa a internet e a sua chave.</p>
         </>
       ) : null}
-      <Pdf o={o} r={r} curto={{ destaque: cotado || !temMaterial }} />
+      <Pdf o={o} r={r} pdf={pdf} curto={{ destaque: cotado || !temMaterial }} />
       {r.total === null ? <p className="nota">{pendenciasDoPdf(r)}</p> : null}
     </div>
   );
 }
 
-export function CartaoCotacao({ ia }: { ia: IA }) {
+export function CartaoCotacao({ ia, o, r }: { ia: IA; o: Orcamento; r: Resultado }) {
   const { cotacao } = ia;
   if (!cotacao) return null;
   if (cotacao.estado === 'usados') {
@@ -256,6 +271,9 @@ export function CartaoCotacao({ ia }: { ia: IA }) {
   }
   return (
     <Achados
+      o={o}
+      r={r}
+      alternar={ia.alternarPreco}
       cotacao={cotacao.cotacao}
       cidade={cotacao.cidade}
       aoUsar={ia.esperando ? null : ia.usarPrecos}
@@ -266,47 +284,58 @@ export function CartaoCotacao({ ia }: { ia: IA }) {
 
 const distancia = (metros: number): string => `a ${numero(metros / 1000, 1)} km`;
 
-function Achados({
+const nomeCurto = (nome: string) =>
+  nome.toLocaleLowerCase('pt-BR').replace(/^(lixa|fundo preparador|massa corrida)\b.*/, '$1');
+
+export function Achados({
+  o,
+  r,
+  alternar,
   cotacao,
   cidade,
   aoUsar,
   aoDescartar,
 }: {
+  o: Orcamento;
+  r: Resultado;
+  alternar: (insumoId: string, n: number) => void;
   cotacao: Cotacao;
   cidade: string;
   aoUsar: ((itens: Opcao[]) => void) | null;
   aoDescartar: () => void;
 }) {
-  const [materiais] = useState(() =>
-    cotacao.materiais.map((m) => ({ ...m, opcoes: ordemDasOpcoes(m.opcoes) })),
+  const comPreco = cotacao.materiais.filter((m) => m.opcoes.length > 0);
+  const semPreco = cotacao.materiais.filter((m) => !m.opcoes.length).map((m) => nomeCurto(m.nome));
+  const escolhidas = useMemo(
+    () => cotacao.materiais.flatMap((m) => m.opcoes.filter((x) => x.marcado)),
+    [cotacao],
   );
-  const [marcadas, setMarcadas] = useState(() =>
-    materiais.map((m) => m.opcoes.map((x) => x.marcado)),
-  );
-  const escolhidas = materiais.flatMap((m, i) => m.opcoes.filter((_, n) => marcadas[i]?.[n]));
+  const previsao = useMemo(() => calcular(aplicarPrecos(o, escolhidas)), [o, escolhidas]);
 
   return (
     <div className="cartao cotacao" role="group" aria-label="Cotação">
       <h2>Cotação</h2>
-      {materiais.map((m, i) => (
+      <p className="nota">Preços lidos pela IA nas páginas. Confira antes de comprar.</p>
+      {comPreco.map((m) => (
         <Material
           key={m.insumoId}
           material={m}
           cidade={cidade}
-          marcadas={marcadas[i] ?? []}
-          alternar={(n) =>
-            setMarcadas((todas) =>
-              todas.map((deste, j) => (j === i ? alternarOpcao(deste, m.opcoes, n) : deste)),
-            )
-          }
+          alternar={(n) => alternar(m.insumoId, n)}
         />
       ))}
+      {semPreco.length ? <p>Não achei na internet: {[...new Set(semPreco)].join(', ')}.</p> : null}
       {cotacao.semPreco.length > 0 ? <SemPreco lojas={cotacao.semPreco} /> : null}
       {cotacao.avisos.map((a) => (
         <p key={a} className="nota">
           {a}
         </p>
       ))}
+      {comPreco.length ? (
+        <p aria-live="polite" aria-atomic="true">
+          Com estes preços o total vai de {textoDoTotal(r)} para {textoDoTotal(previsao)}.
+        </p>
+      ) : null}
       <div className="acoes">
         <button
           type="button"
@@ -327,32 +356,37 @@ function Achados({
 function Material({
   material,
   cidade,
-  marcadas,
   alternar,
 }: {
   material: MaterialCotado;
   cidade: string;
-  marcadas: boolean[];
   alternar: (n: number) => void;
 }) {
   const [todas, setTodas] = useState(false);
+  const produto = useId();
   const { nome, consumo, unidade, opcoes } = material;
-  const aVista = todas ? opcoes : opcoes.slice(0, OPCOES_A_VISTA);
+  const ocultas = !todas && opcoes.slice(OPCOES_A_VISTA).some((x) => !x.marcado);
+  const quantidade = unidade === 'un' ? Math.ceil(consumo) : consumo;
 
   return (
     <section>
       <h3>{nome}</h3>
       <p className="nota">
-        Precisa de {numero(consumo, 4)} {unidade}
+        Precisa de {numero(quantidade, 1)} {unidade}
       </p>
-      {opcoes.length === 0 ? <p>Não achei preço na internet</p> : null}
       <ul>
-        {aVista.map((x, n) => {
+        {opcoes.map((x, n) => {
+          if (!todas && n >= OPCOES_A_VISTA && !x.marcado) return null;
           const link = x.url === null ? null : linkSeguro(x.url);
           return (
             <li key={`${x.tamanho}:${x.loja ?? ''}:${n}`}>
               <label className="marcar">
-                <input type="checkbox" checked={marcadas[n] ?? false} onChange={() => alternar(n)} />
+                <input
+                  type="checkbox"
+                  checked={x.marcado}
+                  aria-describedby={`${produto}-${n}`}
+                  onChange={() => alternar(n)}
+                />
                 <span>
                   <strong>
                     {x.preco.centavos === null ? 'Sem preço' : dinheiro(x.preco.centavos)}
@@ -360,6 +394,7 @@ function Material({
                   {numero(x.tamanho, 3)} {unidade}, {x.loja ?? 'loja não informada'}
                 </span>
               </label>
+              <p id={`${produto}-${n}`}>{x.produto}</p>
               <p className="nota">
                 {x.distanciaM === null ? `Confirme se atende ${cidade}` : distancia(x.distanciaM)}
                 {' · '}
@@ -370,14 +405,14 @@ function Material({
                   Ver página em {dominio(link)}
                 </a>
               ) : null}
-              {!marcadas[n] && x.motivoDesmarcado ? (
+              {!x.marcado && x.motivoDesmarcado ? (
                 <p className="nota">{x.motivoDesmarcado}</p>
               ) : null}
             </li>
           );
         })}
       </ul>
-      {aVista.length < opcoes.length ? (
+      {ocultas ? (
         <button type="button" className="discreto" onClick={() => setTodas(true)}>
           Ver mais
         </button>

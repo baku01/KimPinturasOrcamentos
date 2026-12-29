@@ -1,16 +1,19 @@
 // A conversa, no que é conta e texto: o que a tela mostra e faz, sem tocar no navegador.
-import { calcular } from '../../calculo';
-import { corDoComodo } from '../../guia/diagnostico';
+import { calcular, materiaisPorCor } from '../../calculo';
+import { avisosDaProposta } from '../../guia/consistencia';
+import { pinturaDoComodo } from '../../guia/diagnostico';
 import { REFERENCIAS } from '../../guia/medidas';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
 import { novasRespostas, perguntas, type Pergunta } from '../../guia/perguntas';
 import type { RespostasGuia } from '../../guia/tipos';
 import type { PedidoConversa, RespostaConversa } from '../../ia/conversa';
-import type { ItemDePreco } from '../../ia/cotacao';
+import type { Cotacao, ItemDePreco } from '../../ia/cotacao';
+import { aplicarRegiao } from '../../padroes';
 import type {
   MensagemConversa,
   Orcamento,
   PerfilProfissional,
+  Regiao,
   Resultado,
   Superficie,
 } from '../../tipos';
@@ -159,6 +162,7 @@ interface DesenhoDoLugar {
   portas: number;
   janelas: number;
   corNova: string | undefined;
+  corTeto: string | undefined;
   parede: number; // demãos; 0 = não vai ser pintada
   teto: number;
 }
@@ -184,11 +188,13 @@ export function desenhoDoLugar(o: Orcamento, id: string): DesenhoDoLugar | null 
   const parede = demaos(area ? 'area' : 'paredes');
   const teto = area ? 0 : demaos('teto');
   if (parede === 0 && teto === 0) return null;
+  const cores = comodo ? pinturaDoComodo(o, id) : null;
   return {
     fachada: area !== undefined,
     portas: comodo?.portas.quantidade ?? 0,
     janelas: comodo?.janelas.quantidade ?? 0,
-    corNova: comodo ? corDoComodo(g, comodo) : area?.diagnostico?.corNova,
+    corNova: cores?.paredes ?? cores?.teto ?? area?.diagnostico?.corNova,
+    corTeto: cores?.teto ?? undefined,
     parede,
     teto,
   };
@@ -244,9 +250,15 @@ export const temConta = (o: Orcamento): boolean =>
   o.servicos.length > 0 || o.extras.length > 0 || (o.horasFixas?.length ?? 0) > 0;
 
 const aComprar = (r: Resultado) =>
-  r.materiais.filter((m) => m.fornecedor !== 'cliente' && m.consumo > 0);
+  materiaisPorCor(r).filter((m) => m.fornecedor !== 'cliente' && m.consumo > 0);
 
 export const haMaterialParaCotar = (r: Resultado): boolean => aComprar(r).length > 0;
+
+/** A busca só vale enquanto a pergunta da cidade continua aberta. */
+export function regiaoRecebida(atual: Orcamento, regiao: Regiao, pergunta: 'regiao' | 'cotar' | null) {
+  if (!pergunta) return null;
+  return { base: aplicarRegiao(atual, regiao), cotar: pergunta === 'cotar' };
+}
 
 /** O que a cotação pressupõe: se a cidade ou o material mudar, ela não vale mais. */
 export const premissasDaCotacao = (o: Orcamento): string =>
@@ -255,6 +267,7 @@ export const premissasDaCotacao = (o: Orcamento): string =>
     o.regiao?.uf,
     aComprar(calcular(o)).map((m) => [
       m.consumo,
+      m.cor,
       o.insumos.find((i) => i.id === m.insumoId),
     ]),
   ]);
@@ -269,16 +282,16 @@ export const ordemDasOpcoes = <T extends Pick<ItemDePreco, 'marcado'>>(opcoes: r
 ];
 
 /** Um preço por embalagem: marcar outra loja do mesmo tamanho desmarca a anterior. */
-export function alternarOpcao(
-  marcadas: readonly boolean[],
-  opcoes: readonly Pick<ItemDePreco, 'tamanho'>[],
-  n: number,
-): boolean[] {
-  const marcar = !marcadas[n];
-  return opcoes.map((x, i) => {
-    if (i === n) return marcar;
-    return marcar && x.tamanho === opcoes[n]?.tamanho ? false : (marcadas[i] ?? false);
+export function alternarOpcao(cotacao: Cotacao, insumoId: string, n: number): Cotacao {
+  const materiais = cotacao.materiais.map((m) => {
+    const escolhida = m.opcoes[n];
+    if (m.insumoId !== insumoId || !escolhida) return m;
+    const opcoes = m.opcoes.map((x, i) =>
+      x.tamanho === escolhida.tamanho ? { ...x, marcado: i === n && !x.marcado } : x,
+    );
+    return { ...m, opcoes };
   });
+  return { ...cotacao, materiais };
 }
 
 /** `tel:` do primeiro número; null se o que veio do mapa não é um telefone. */
@@ -323,7 +336,7 @@ export const desfazerPasso = (o: Orcamento, passo: Passo, id: string): Orcamento
 export interface Turno {
   orcamento: Orcamento; // já com as duas mensagens
   passo: Passo | null;
-  abrir: 'proposta' | 'lista' | null;
+  abrir: 'pdf' | 'avisos' | 'lista' | null;
   cotar: boolean; // o pedido já é a confirmação; sem cidade, quem chama pergunta antes
   anuncio: string;
 }
@@ -370,9 +383,10 @@ export function fecharTurno(a: {
   let cotar = false;
   if (resposta.acao === 'gerar-pdf') {
     const lista = perguntas(g, { perfil, temRegiao: novo.regiao !== null });
-    const falta = faltaParaOPdf(g, lista, calcular(novo), temConta(novo));
+    const r = calcular(novo);
+    const falta = faltaParaOPdf(g, lista, r, temConta(novo));
     if (falta) notas.push(falta);
-    else abrir = 'proposta';
+    else abrir = avisosDaProposta(novo, r).length ? 'avisos' : 'pdf';
   } else if (resposta.acao === 'lista-de-compras') {
     if (temConta(novo)) abrir = 'lista';
     else notas.push('A lista de compras aparece quando houver serviço no orçamento.');

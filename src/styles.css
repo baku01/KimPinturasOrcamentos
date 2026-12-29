@@ -607,7 +607,6 @@ p[role='status']:empty {
   margin: 0;
 }
 
-/* O aviso chega um instante depois do toque: a linha dele já fica guardada, e nada pula. */
 p[role='status'].nota {
   min-height: 1.5em;
   margin: 0.25rem 0 0;
@@ -1211,6 +1210,14 @@ button[aria-disabled='true'] {
 
 .solto .compositor {
   padding-top: 0.5rem;
+}
+
+.compositor .atalho-total {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.25rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .compositor > p {
