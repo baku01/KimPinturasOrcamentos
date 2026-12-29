@@ -2495,6 +2495,36 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   expect(pedidos()).toHaveLength(3);
 });
 
+/** O tamanho do Playwright pode mudar antes de o visualViewport e a ancoragem de rolagem assentarem. */
+async function redimensionarConversa(
+  page: Page, tamanho: { width: number; height: number },
+): Promise<void> {
+  await page.setViewportSize(tamanho);
+  await expect.poll(() => page.evaluate(async ({ height }) => {
+    const raiz = document.documentElement;
+    const medir = () => {
+      const alturaVisivel = window.visualViewport?.height ?? window.innerHeight;
+      const alturaGravada = parseFloat(raiz.style.getPropertyValue('--altura-visivel'));
+      const alturaAplicada = Math.abs(alturaVisivel - height) <= 1 &&
+        Math.abs(alturaGravada - alturaVisivel) <= 1;
+      if (window.innerHeight !== height || !alturaAplicada) return null;
+
+      const caixas = Array.from(document.querySelectorAll(
+        'header.topo, main, .conversa, .heroi, .falas, .privacidade-na-conversa, .rodape',
+      ), (el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return [x, y, width, height];
+      });
+      return JSON.stringify([raiz.scrollHeight, window.scrollY, caixas]);
+    };
+    const medirNoQuadro = () => new Promise<ReturnType<typeof medir>>((resolver) => {
+      requestAnimationFrame(() => resolver(medir()));
+    });
+    const antes = await medirNoQuadro();
+    return antes !== null && antes === (await medirNoQuadro());
+  }, tamanho), { message: 'altura visível e layout estáveis após redimensionar a conversa' }).toBe(true);
+}
+
 test('abertura com IA fica centrada e continua alcançável em tela baixa', async ({ page, rede }) => {
   simularIA(rede, 'openai', { texto: 'Anotei as paredes.', mudancas: [PAREDES_DE_DENTRO] });
   await abrirComIA(page, 'openai');
@@ -2521,7 +2551,7 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
   };
   await expect.poll(medirFolgas).toBeLessThanOrEqual(40);
 
-  await page.setViewportSize({ width: tamanho.width, height: 300 });
+  await redimensionarConversa(page, { width: tamanho.width, height: 300 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await expect(abertura).toBeInViewport({ ratio: 1 });
   for (const alvo of [abertura, botao(pergunta, 'Portões'),
@@ -2533,7 +2563,7 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
       return e.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     })).toBe(true);
   }
-  await page.setViewportSize(tamanho);
+  await redimensionarConversa(page, tamanho);
   await conta(page, 'Quero pintar as paredes de dentro', 'Anotei as paredes.');
   await expect(notaDaAbertura(page)).toHaveCount(0);
   await expect(privacidade).toHaveCount(0);
@@ -2657,7 +2687,7 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     };
     await expect.poll(medirFolgas).toBeLessThanOrEqual(40);
 
-    await page.setViewportSize({ width, height: 300 });
+    await redimensionarConversa(page, { width, height: 300 });
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await expect.poll(async () => {
       const [inicio, cabecalho] = await Promise.all([marca.boundingBox(), topo(page).boundingBox()]);
@@ -2683,7 +2713,7 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
       }).toBe(true);
       await fixarAndamento();
     }
-    await page.setViewportSize({ width, height: alturaComFolga });
+    await redimensionarConversa(page, { width, height: alturaComFolga });
     await marcar('Portões')(pergunta);
     await expect(pergunta).toContainText(/^Port(?:ão|ões): como /i);
     await expect(guardados).toHaveCount(0);
