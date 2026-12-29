@@ -434,6 +434,7 @@ export function fecharTurno(a: {
   let novo = o;
   let feitas: string[] = [];
   let supostas: string[] = [];
+  let puladas: Pergunta[] = [];
   const notas: string[] = [];
   let pedidoIncompleto = resposta.ignoradas > 0;
   let proximo = passo;
@@ -458,7 +459,7 @@ export function fecharTurno(a: {
       !resposta.puladas.length && /^(n[aã]o sei|tanto faz|pula)[.!]?$/i.test(mensagem)
         ? [1]
         : resposta.puladas;
-    const puladas = fila.filter(
+    puladas = fila.filter(
       (p, i) => numeros.includes(i + 1) && !(p.id === 'regiao' && novo.regiao?.cidade.trim()),
     );
     const antes = novo.guia ?? novasRespostas();
@@ -481,7 +482,12 @@ export function fecharTurno(a: {
   }
 
   const g = novo.guia ?? novasRespostas();
-  const [primeira] = filaDaEntrevista(novo, perfil);
+  const restantes = filaDaEntrevista(novo, perfil);
+  const indispensavel = restantes.find(
+    (p) => (p.id === 'elementos' || p.id === 'comodos') && puladas.some((x) => x.id === p.id),
+  );
+  const primeira = indispensavel ?? restantes[0];
+  if (indispensavel) texto = 'Sem isso não dá para montar o orçamento.';
   let abrir: Turno['abrir'] = null;
   let cotar = false;
   if (resposta.acao === 'gerar-pdf') {
@@ -532,7 +538,7 @@ export function fecharTurno(a: {
   const [pessoa, ia] = ids;
   const fala = falaDaIA(ia, texto, feitas, supostas, notas);
   if (primeira && !(cotar && !novo.regiao?.cidade.trim())) {
-    const proxima = resposta.pergunta ? resposta : perguntaDoGuia(primeira);
+    const proxima = !indispensavel && resposta.pergunta ? resposta : perguntaDoGuia(primeira);
     fala.pergunta = proxima.pergunta;
     fala.respostas = primeira.id === 'regiao' ? [] : proxima.respostas;
   }

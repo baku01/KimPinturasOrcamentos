@@ -286,12 +286,27 @@ describe('entrevista', () => {
     const n = (id: string) => fila.findIndex((p) => p.id === id) + 1;
     const t = turno(o, resposta({
       mudancas: [comodo('quarto', 3, 3), { tipo: 'material', quem: 'cliente', itens: 'tudo' }],
-      puladas: [n('materiais'), n('imovel')],
+      puladas: [n('materiais'), n('imovel'), n('elementos')],
     }));
+    expect(ultima(t.orcamento)?.texto).toBe('Anotado.');
     expect(t.orcamento.guia?.materiais).toBe('cliente');
     expect(ultima(t.orcamento)?.supostos ?? []).not.toContain('você compra o material');
     expect(filaDaEntrevista(t.orcamento, perfil).some((p) => p.id === 'imovel')).toBe(false);
     expect(t.orcamento.guia?.respondidas).not.toContain('imovel');
+  });
+
+  it('explica por que não dá para fechar sem dizer o que pintar ou pular os cômodos', () => {
+    const texto = 'Sem isso não dá para montar o orçamento.';
+    const inicio = fechar(vazio());
+    expect(ultima(inicio.orcamento)).toMatchObject({ texto, pergunta: 'O que vai pintar?' });
+    const casa = responder(novasRespostas(), 'imovel', 'casa');
+    const guia = responder(casa, 'elementos', ['paredes-internas']);
+    const t = fecharTurno({
+      o: { ...vazio(), guia }, mensagem: 'Não sei', perfil, passo: null, ids: ['p1', 'i1'],
+      resposta: resposta({ puladas: [1], pergunta: 'Qual a cor?' }),
+    });
+    expect(ultima(t.orcamento)).toMatchObject({ texto, pergunta: 'Quais cômodos?' });
+    expect(t.anuncio).toBe(`${texto} Quais cômodos?`);
   });
 
   it('fechar usa tamanho médio e material do profissional, mas deixa diária e cidade pendentes', () => {
