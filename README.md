@@ -36,7 +36,7 @@ Sem internet você orça, salva e gera PDF; a cidade se informa digitando. Lojas
 
 ## Fazer um orçamento
 
-Com a chave de IA guardada, a tela inicial de um orçamento novo é uma [conversa livre](#inteligência-artificial-opcional). Sem chave, você faz todo o orçamento por botões.
+Com a chave de IA guardada, um orçamento novo é uma conversa em que [a IA conduz](#inteligência-artificial-opcional). Sem chave, você faz todo o orçamento por botões.
 
 Por botões, o app pergunta uma coisa por vez. Toque em **Mudar** ao lado de uma resposta para corrigi-la. O app refaz a conta.
 
@@ -81,7 +81,7 @@ Correção em só uma parte cobra só essa parte. O teto pode estar diferente da
 
 ## Preço, equipe e prazo
 
-O preço parte da **sua diária**, ou de quanto quer ganhar por mês.
+O preço parte da **sua diária**, ou de quanto quer ganhar por mês. Nos campos em reais, o valor se formata enquanto você digita, como em 1.500,50.
 
 | Item | Conta |
 | --- | --- |
@@ -130,9 +130,9 @@ Toque em **Abrir na edição avançada**, no resultado, ou em **Orçamentos → 
 
 Em **Configurações → IA (opcional)**, escolha o provedor e o modelo, cole sua chave de API e toque em **Guardar chave**.
 
-1. Em **Conte a obra do seu jeito**, descreva a pintura com suas palavras e toque em **Enviar**. Pode contar aos poucos, em qualquer ordem. A IA interpreta a mensagem. **Quem faz a conta é o app.**
-2. Confira o que entrou no orçamento em **Anotei** e as estimativas em **Supus**. **Ainda falta** mostra o que responder. Para corrigir, escreva de novo ou toque em **Desfazer**. Você pode **Responder por botões** e **Voltar à conversa** no mesmo orçamento.
-3. Com material para cotar, toque em **Cotar materiais**. O botão inclui o nome da cidade, se já informada. O app procura lojas da região e a IA pesquisa preços na internet. Confira a embalagem, o preço e a loja na página do produto. Veja como o total muda e toque em **Usar estes preços** ou **Descartar**. Mudar a cidade ou o estado retira os preços cotados.
+1. A conversa abre perguntando o tipo de imóvel. A IA pergunta uma coisa por vez: toque numa resposta pronta ou em **Não sei**, ou escreva do seu jeito. Quem quiser conta tudo de uma vez. **O app decide o que falta perguntar e faz a conta.**
+2. Confira o que entrou no orçamento em **Anotei** e o que foi assumido em **Supus**. Para corrigir, escreva de novo ou toque em **Desfazer**. **Fechar com o que já tem** pula o resto; o que não tem valor comum, como a sua diária, fica pendente. Você pode **Responder por botões** e **Voltar à conversa** no mesmo orçamento.
+3. No fim das perguntas, o app procura lojas da região e a IA pesquisa os preços na internet sozinha, uma vez por orçamento. Se não começar (por exemplo, sem internet, com medida faltando ou quando você termina pelos botões) ou para pesquisar de novo, toque em **Cotar materiais**. Confira a embalagem, o preço e a loja na página do produto. O total só muda quando você toca em **Usar estes preços**, a única confirmação. Mudar a cidade ou o estado retira os preços cotados.
 4. Em **Ver detalhes**, confira os avisos e ajuste o valor. Peça o PDF na conversa ou toque em **Gerar PDF**. Para guardar o orçamento, toque em **Salvar orçamento** nos detalhes.
 
 Na edição avançada, informe a região e um ambiente. Preencha **Descrição do serviço para a IA** e toque em **Pedir sugestão à IA**. Confira serviços, extras e preços na **Prévia da sugestão** antes de tocar em **Aplicar sugestão**.
@@ -142,7 +142,7 @@ Na edição avançada, informe a região e um ambiente. Preencha **Descrição d
 | Anthropic | `claude-sonnet-5-6`, `claude-opus-5-6` |
 | OpenAI | `gpt-6.2-sol`, `gpt-6-luna` |
 
-- Cada mensagem, cotação ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
+- Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
 - **Risco:** os provedores desaconselham usar chave no navegador, e outros sites publicados em `https://baku01.github.io` conseguem ler a chave e os orçamentos. Crie uma chave só para este app, com limite de gasto e validade. Na Anthropic, ela precisa estar ligada a um único workspace.
 
@@ -186,7 +186,7 @@ O app não tem servidor próprio, análise de uso nem telemetria. Os arquivos de
 
 A posição que a BrasilAPI devolve não é usada, e o endereço da obra que você digita não é pesquisado no mapa.
 
-A chave vai ao provedor escolhido. A cotação não leva a conversa. O app tenta retirar dados do cliente dos textos, mas pode falhar. **Não escreva dados do cliente na conversa nem na descrição.** Valores que você escrever também podem seguir nas mensagens.
+A chave vai ao provedor escolhido. Na conversa, a cotação começa sem novo toque no fim das perguntas, e não leva a conversa. O app tenta retirar dados do cliente dos textos, mas pode falhar. **Não escreva dados do cliente na conversa nem na descrição.** Valores que você escrever também podem seguir nas mensagens.
 
 A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir o orçamento, você apaga também a conversa. Ela não vai na exportação.
 

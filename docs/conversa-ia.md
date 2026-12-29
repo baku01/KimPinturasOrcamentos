@@ -50,6 +50,8 @@ e a IA escolhe as palavras. Assim ela nunca esquece uma pergunta nem repete a qu
    material a comprar pelo profissional. Neste caso, segue direto para o PDF. Só diz "Já tenho tudo"
    se nada além dos preços impede o PDF; senão diz o que falta, e com medida em aberto não pesquisa.
    Mensagem que não muda a obra nem esvazia a fila ("quanto deu?") não dispara a pesquisa.
+   Se a fila fechou sem pesquisar (pelos botões ou com recusa), a conversa convida: "Toque em Cotar
+   materiais para eu pesquisar os preços."
 8. **Depois da pesquisa** a pessoa confere e toca em "Usar estes preços". É a única confirmação: preço
    lido na internet pode estar errado. Em seguida o app oferece o PDF.
 
