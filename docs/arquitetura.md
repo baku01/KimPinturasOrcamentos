@@ -336,7 +336,7 @@ As rotas usam fragmentos. `rotas.ts` trata o `hashchange` e `App.tsx` monta a te
 | `#/nova` | Nova conversa | Abre uma conversa vazia e mantém o endereço até a primeira resposta ou mensagem. |
 | `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo e mantém o endereço da conversa aberta. Um id inexistente ou ilegível abre a conversa vazia e preserva os orçamentos do histórico. |
 | `#/orcamentos` | Orçamentos | Lista salvos e rascunhos, permite abrir, descartar ou excluir |
-| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada |
+| `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada em tela cheia. A partir da conversa, as mesmas seções (`orcamento/Edicao.tsx`) abrem numa janela, sem trocar de rota, sobre o mesmo estado |
 | `#/config` | Configurações | Perfil, provedor, modelo fixo, chave e cópias de segurança |
 | `#/privacidade` | Privacidade e fontes | Avisos de envio de dados, preços de referência, créditos e licenças |
 
@@ -351,7 +351,7 @@ por `atualizadoEm` decrescente, com ordem estável nos empates. Mostra até 20 e
 oferece **Ver todos** quando houver mais. O nome vem do cliente, do início da
 primeira mensagem da pessoa (uma linha, espaços normalizados, até 40 caracteres
 com reticências se cortada) ou de **Orçamento de DD/MM/AAAA** com cidade e UF
-quando informadas. Uma amostra decorativa exibe a última cor, quando houver. O item
+quando informadas. O item
 atual usa `aria-current="true"`. Tocá-lo só fecha a gaveta. Guias e conversas
 abrem em `#/conversa/:id`. Os demais itens abrem na edição avançada. Trocas de
 tela seguem a proteção de saída existente, inclusive ao usar Voltar ou

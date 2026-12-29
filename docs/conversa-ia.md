@@ -26,8 +26,9 @@ e a IA escolhe as palavras. Assim ela nunca esquece uma pergunta nem repete a qu
 1. **Começo.** A tela já abre com a primeira pergunta, escrita pelo app, sem gastar a chave.
 2. **Fila** (`src/guia/entrevista.ts`, pura): as perguntas do guia sem resposta, sem as opcionais e
    sem as puladas. Primeiro a obra (imóvel, o que pintar, cômodos, tamanhos, estado, cor), depois
-   móveis e acesso, depois a diária e os gastos (só se o perfil não tem), por fim quem compra o
-   material e a cidade. O conserto da umidade fica fora da fila: só se confirma pelo botão.
+   móveis e acesso, depois quantos ajudantes vão (num formulário do app, sem gastar a chave) e a
+   diária deles, por fim empreita ou diária, quem compra o material e a cidade. Ajudantes e
+   cobrança são de cada obra e não vêm do perfil. O conserto da umidade fica fora da fila: só se confirma pelo botão.
    Uma pergunta só sai quando foi mesmo respondida: citar cômodos não responde "O que vai pintar?",
    só o pé-direito não responde o tamanho, e ajudante sem diária continua em aberto. Transporte e
    alimentação são perguntados um de cada vez, para um número só ter um destino.
@@ -106,7 +107,7 @@ function aplicarMudancas(o: Orcamento, m: Mudanca[], perfil): { orcamento: Orcam
 `Mudanca` é uma união pequena e validada por zod, item a item (item inválido cai sozinho e é
 contado em `ignoradas`): imóvel; elementos; cômodo (incluir, mudar, tirar; por nome, nunca por id);
 estado das paredes, do teto ou de um cômodo; cor; área externa; peça; móveis; piso; execução;
-andaime; quem compra; cidade e UF; equipe (diária, ajudantes, gastos do dia); valor final; demãos
+andaime; quem compra; cidade e UF; equipe (diária, ajudantes, gastos do dia); modalidade (empreita ou diária); valor final; demãos
 de uma superfície. `aplicarMudancas` é pura, usa `responder` e `montar`, e uma mensagem vira **um**
 passo que "Desfazer" reverte inteiro. `feitas` são frases do app ("Sala: 5 × 4 m"), que aparecem no
 cartão "Anotei". A pessoa vê sempre o que o app gravou, não o que a IA disse que fez.

@@ -30,7 +30,9 @@ O resto daqueles documentos continua valendo.
    compatibilidade. Os limites de saída são 32.000 tokens na conversa e 64.000 na cotação e
    na sugestão.
 10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves nem conversas.
-11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
+11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; um push novo cancela a
+    execução anterior da branch (menos na `main`), cada etapa tem limite de 5 a 15 minutos e o e2e
+    para depois de 15 falhas; publicação só na
     `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
 12. **PWA (R12):** service worker próprio e pequeno, sem depender de plugin. Pré-carrega
     todos os arquivos do build, inclusive os pedaços do PDF; ignora qualquer pedido de
