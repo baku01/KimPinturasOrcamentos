@@ -1,5 +1,5 @@
 // Localização por GPS, CEP ou cidade, usada na obra e no local de saída.
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ErroRede,
@@ -33,23 +33,32 @@ export function Localizar({
   const [aviso, setAviso] = useState('');
   const pedido = useRef<AbortController | null>(null);
 
-  useEffect(() => () => pedido.current?.abort(), []);
+  // Enquanto o GPS procura, o orçamento ou a pergunta podem mudar.
+  const escolher = useRef(aoEscolher);
+  useLayoutEffect(() => {
+    escolher.current = aoEscolher;
+  }, [aoEscolher]);
+  useLayoutEffect(() => () => pedido.current?.abort(), []);
 
   const usar = (regiao: Regiao, origem: OrigemDaPosicao) => {
-    aoEscolher(regiao, origem);
+    escolher.current(regiao, origem);
     setCidade(regiao.cidade);
     setUf(regiao.uf);
     setAviso(regiao.coords ? '' : semPosicao);
   };
 
-  const buscar = async (tarefa: (sinal: AbortSignal) => Promise<void>) => {
+  const buscar = async (
+    origem: OrigemDaPosicao,
+    tarefa: (sinal: AbortSignal) => Promise<Regiao>,
+  ) => {
     pedido.current?.abort();
     const controle = new AbortController();
     pedido.current = controle;
     setBuscando(true);
     setAviso('');
     try {
-      await tarefa(controle.signal);
+      const regiao = await tarefa(controle.signal);
+      if (!controle.signal.aborted && pedido.current === controle) usar(regiao, origem);
     } catch (erro) {
       if (!controle.signal.aborted) setAviso(mensagemDeErro(erro, 'Não foi possível localizar.'));
     } finally {
@@ -58,14 +67,14 @@ export function Localizar({
   };
 
   const porGps = () =>
-    buscar(async (sinal) => {
+    buscar('gps', async (sinal) => {
       const coords = await posicaoGps();
-      usar(await regiaoPorCoordenadas(coords, sinal), 'gps');
+      return regiaoPorCoordenadas(coords, sinal);
     });
 
   const porCep = (e: FormEvent) => {
     e.preventDefault();
-    void buscar(async (sinal) => usar(await regiaoPorCep(cep, sinal), 'cep'));
+    void buscar('cep', (sinal) => regiaoPorCep(cep, sinal));
   };
 
   // Sem rede ou sem resultado, a cidade e a UF digitadas bastam para os preços.
@@ -80,12 +89,12 @@ export function Localizar({
       usar(digitada, 'cidade');
       return;
     }
-    void buscar(async (sinal) => {
+    void buscar('cidade', async (sinal) => {
       try {
-        usar(await regiaoPorCidade(digitada.cidade, digitada.uf, sinal), 'cidade');
+        return await regiaoPorCidade(digitada.cidade, digitada.uf, sinal);
       } catch (erro) {
         if (!(erro instanceof ErroRede)) throw erro;
-        usar(digitada, 'cidade');
+        return digitada;
       }
     });
   };

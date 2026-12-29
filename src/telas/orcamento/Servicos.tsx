@@ -32,7 +32,7 @@ export function Servicos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: M
   const preset = PRESETS.find((p) => `preset:${p.id}` === escolha);
   const ids = preset ? preset.servicos : CATALOGO.filter((c) => c.id === escolha).map((c) => c.id);
   const temComodo = o.ambientes.some(
-    (a) => (alvo === TODOS || a.id === alvo) && a.medidas.tipo === 'comodo',
+    (a) => (alvo === TODOS || a.id === alvo) && a.medidas.tipo !== 'area',
   );
   const perguntarOnde = temComodo && precisaEscolherSuperficie(ids);
 

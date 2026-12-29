@@ -11,12 +11,47 @@ import {
   REFERENCIA,
   adicionarServico,
   aplicarRegiao,
+  jaTemServico,
   novoExtra,
   novoOrcamento,
   removerServico,
   superficiesDoServico,
 } from './padroes';
-import type { Ambiente, Orcamento, Preco, Regiao } from './tipos';
+import type { Ambiente, Orcamento, Preco, Regiao, Superficie } from './tipos';
+
+// O tipo inferido do JSON varia de serviço para serviço; esta é a forma comum.
+interface ServicoDoJson {
+  id: string;
+  sinapi_codigo: number | null;
+  classe?: string;
+  fonte: string;
+  url: string;
+  materiais: {
+    sinapi_insumo: number | null;
+    insumo_id?: string;
+    descricao: string;
+  }[];
+  mao_de_obra_h_por_m2: { sinapi_composicao: number }[];
+}
+const SERVICOS: ServicoDoJson[] = dados.servicos;
+
+const NOVOS = [
+  'selador-teto',
+  'massa-corrida-teto',
+  'textura-teto',
+  'limpeza-parede',
+  'lixamento-parede',
+  'raspagem',
+  'tratamento-mofo',
+  'fundo-preparador',
+  'fundo-preparador-teto',
+  'remocao-madeira',
+  'remocao-metal',
+  'repintura-metal',
+  'repintura-fundo-metal',
+  'protecao-piso',
+  'limpeza-final',
+];
 
 const regiao = (uf: string): Regiao => ({ cidade: 'Cidade fictícia', uf, coords: null });
 
@@ -51,8 +86,11 @@ const comPrecoDoInsumo = (o: Orcamento, id: string, preco: Preco): Orcamento => 
 const PRECOS_DO_USUARIO: Preco[] = [
   { centavos: 111, origem: { tipo: 'digitado', data: '2000-01-01' } },
   { centavos: 222, origem: { tipo: 'loja', nome: 'Loja fictícia', url: null, data: '2000-01-01' } },
-  { centavos: 333, origem: { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' } },
 ];
+const COTADO: Preco = {
+  centavos: 333,
+  origem: { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' },
+};
 
 const congelar = <T>(valor: T): T => {
   if (typeof valor === 'object' && valor !== null) {
@@ -63,10 +101,26 @@ const congelar = <T>(valor: T): T => {
 };
 
 describe('catálogo e valores iniciais', () => {
-  it('tem 10 acabamentos e 8 preparos com ids únicos', () => {
-    expect(new Set(CATALOGO.map((s) => s.id)).size).toBe(18);
-    expect(CATALOGO.filter((s) => s.categoria === 'acabamento')).toHaveLength(10);
-    expect(CATALOGO.filter((s) => s.categoria === 'preparo')).toHaveLength(8);
+  it('tem 12 acabamentos e 21 preparos com ids únicos', () => {
+    expect(new Set(CATALOGO.map((s) => s.id)).size).toBe(33);
+    expect(CATALOGO.filter((s) => s.categoria === 'acabamento')).toHaveLength(12);
+    expect(CATALOGO.filter((s) => s.categoria === 'preparo')).toHaveLength(21);
+  });
+
+  it('cada serviço novo diz a classe, a fonte e o endereço', () => {
+    for (const id of NOVOS) {
+      const s = SERVICOS.find((x) => x.id === id);
+      expect(['oficial', 'fabricante', 'estimativa', 'hipotese'], id).toContain(s?.classe);
+      expect(s?.fonte, id).toBeTruthy();
+      expect(s?.url, id).toMatch(/^https:\/\//);
+    }
+  });
+
+  it('o conjunto de madeira não cobra o lixamento duas vezes: o fundo já o inclui', () => {
+    expect(PRESETS.find((p) => p.id === 'madeira')?.servicos).toEqual([
+      'fundo-madeira',
+      'esmalte-madeira',
+    ]);
   });
 
   it('os conjuntos prontos só usam serviços do catálogo e têm nome', () => {
@@ -112,6 +166,7 @@ describe('nomes simples', () => {
     simples(dados.insumos.map((i) => NOMES_INSUMO[i.sinapi_codigo]));
     simples(dados.servicos.map((s) => NOMES_SERVICO[s.id]));
     simples(dados.mao_de_obra.map((m) => NOMES_FUNCAO[m.sinapi_codigo]));
+    expect(Object.keys(NOMES_SERVICO).sort()).toEqual(CATALOGO.map((s) => s.id).sort());
   });
 
   it('mantém a linha premium ou standard do insumo', () => {
@@ -125,13 +180,18 @@ describe('nomes simples', () => {
   });
 
   it('o orçamento usa os nomes simples e mantém o código SINAPI no id', () => {
-    for (const s of dados.servicos) {
+    for (const s of SERVICOS) {
       const o = adicionarServico(orcamento('SP'), s.id, 'pano', 'area');
 
       expect(o.servicos[0]?.nome).toBe(NOMES_SERVICO[s.id]);
       expect(CATALOGO.find((c) => c.id === s.id)?.nome).toBe(NOMES_SERVICO[s.id]);
+      // Insumo sem código SINAPI (água sanitária) tem id e nome próprios.
       expect(o.insumos.map((i) => [i.id, i.nome])).toEqual(
-        s.materiais.map((m) => [`sinapi:${String(m.sinapi_insumo)}`, NOMES_INSUMO[m.sinapi_insumo]]),
+        s.materiais.map((m) =>
+          m.sinapi_insumo === null
+            ? [m.insumo_id, m.descricao]
+            : [`sinapi:${String(m.sinapi_insumo)}`, NOMES_INSUMO[m.sinapi_insumo]],
+        ),
       );
       expect(o.funcoes.map((f) => [f.id, f.nome])).toEqual(
         s.mao_de_obra_h_por_m2.map((h) => [
@@ -178,7 +238,7 @@ describe('adicionarServico', () => {
     expect(o.funcoes).toHaveLength(2);
   });
 
-  it.each(PRECOS_DO_USUARIO)('não troca preço que já está no orçamento (%o)', (preco) => {
+  it.each([...PRECOS_DO_USUARIO, COTADO])('não troca preço que já está no orçamento (%o)', (preco) => {
     const primeiro = adicionarServico(orcamento('SP'), 'pintura-parede-interna', 'sala', 'paredes');
     const editado = comPrecoDoInsumo(primeiro, 'sinapi:7356', preco);
     const depois = adicionarServico(editado, 'pintura-teto', 'sala', 'teto');
@@ -198,6 +258,128 @@ describe('adicionarServico', () => {
     const o = congelar(orcamento('SP'));
     expect(() => adicionarServico(o, 'pintura-teto', 'sala', 'teto')).not.toThrow();
     expect(o.servicos).toEqual([]);
+  });
+
+  it('o piso entra em cômodo, não em ambiente medido por área', () => {
+    const o = orcamento('SP');
+    const noComodo = adicionarServico(o, 'protecao-piso', 'sala', 'piso');
+
+    expect(noComodo.servicos.map((s) => s.superficie)).toEqual(['piso']);
+    expect(precoDoInsumo(noComodo, 'sinapi:3777')?.centavos).toBe(221);
+    expect(adicionarServico(o, 'protecao-piso', 'pano', 'piso')).toBe(o);
+  });
+
+  it.each<[number | null, number | null, Superficie[]]>([
+    [30, 12, ['paredes', 'teto', 'piso']],
+    [30, null, ['paredes']],
+    [null, 12, ['teto', 'piso']],
+    [null, null, []],
+  ])('com áreas diretas (%s, %s), aceita só o informado', (paredesM2, tetoM2, aceitas) => {
+    const direto: Ambiente = {
+      id: 'direto',
+      nome: 'Sala fictícia',
+      medidas: { tipo: 'direto', paredesM2, tetoM2 },
+      vaos: [],
+    };
+    const o: Orcamento = { ...orcamento('SP'), ambientes: [direto] };
+    const entram = (['paredes', 'teto', 'area', 'piso'] as const).filter(
+      (s) => adicionarServico(o, 'limpeza-parede', 'direto', s) !== o,
+    );
+
+    expect(entram).toEqual(aceitas);
+  });
+
+  it('insumo novo nasce com quem compra o material; o que já existe não muda', () => {
+    const semEscolha = adicionarServico(orcamento('SP'), 'pintura-parede-interna', 'sala', 'paredes');
+    expect(semEscolha.insumos[0]).not.toHaveProperty('fornecedor');
+
+    const o = adicionarServico(
+      { ...semEscolha, materiaisPor: 'cliente' },
+      'massa-corrida',
+      'sala',
+      'paredes',
+    );
+
+    expect(o.insumos.map((i) => [i.id, i.fornecedor])).toEqual([
+      ['sinapi:7356', undefined],
+      ['sinapi:43626', 'cliente'],
+      ['sinapi:3767', 'cliente'],
+    ]);
+  });
+
+  it('água sanitária não tem preço publicado: fica pendente com qualquer região', () => {
+    const o = adicionarServico(orcamento('SP'), 'tratamento-mofo', 'sala', 'paredes');
+    const depois = aplicarRegiao(o, regiao('AC'));
+
+    expect(precoDoInsumo(o, 'agua-sanitaria')).toEqual({ centavos: null, origem: null });
+    expect(precoDoInsumo(depois, 'agua-sanitaria')).toEqual({ centavos: null, origem: null });
+    expect(calcular(depois).total).toBeNull();
+  });
+});
+
+describe('jaTemServico', () => {
+  it('é o mesmo serviço, no mesmo ambiente e na mesma superfície', () => {
+    const o = adicionarServico(orcamento(), 'limpeza-parede', 'sala', 'paredes');
+
+    expect(jaTemServico(o, 'limpeza-parede', 'sala', 'paredes')).toBe(true);
+    expect(jaTemServico(o, 'limpeza-parede', 'sala', 'teto')).toBe(false);
+    expect(jaTemServico(o, 'limpeza-parede', 'pano', 'paredes')).toBe(false);
+    expect(jaTemServico(o, 'raspagem', 'sala', 'paredes')).toBe(false);
+  });
+});
+
+// Coeficientes por m², já somadas as demãos, como estão na fonte de cada serviço.
+describe('coeficientes dos serviços novos', () => {
+  it.each<[string, Record<string, number>, Record<string, number>]>([
+    // SINAPI
+    ['selador-teto', { 'sinapi:6085': 0.1666 }, { 'sinapi:88310': 0.0927, 'sinapi:88316': 0.0309 }],
+    [
+      'massa-corrida-teto',
+      { 'sinapi:43626': 1.3389, 'sinapi:3767': 0.0802 },
+      { 'sinapi:88310': 0.7419, 'sinapi:88316': 0.2473 },
+    ],
+    ['textura-teto', { 'sinapi:38877': 1.1074 }, { 'sinapi:88310': 0.2144, 'sinapi:88316': 0.0715 }],
+    [
+      'limpeza-parede',
+      { 'sinapi:13261': 0.0314328, 'sinapi:5318': 0.0222222 },
+      { 'sinapi:88316': 0.1013847 },
+    ],
+    [
+      'repintura-metal',
+      { 'sinapi:7311': 0.3268342, 'sinapi:5318': 0.0326834 },
+      { 'sinapi:88310': 1.640119 },
+    ],
+    [
+      'repintura-fundo-metal',
+      { 'sinapi:7307': 0.1510665, 'sinapi:5318': 0.0151066 },
+      { 'sinapi:88310': 0.8200595 },
+    ],
+    ['limpeza-final', {}, { 'sinapi:88316': 0.0232184 }],
+    // CDHU
+    ['raspagem', { 'sinapi:3767': 0.3 }, { 'sinapi:88316': 0.4 }],
+    ['remocao-madeira', { 'sinapi:3767': 0.5 }, { 'sinapi:88310': 0.3 }],
+    ['remocao-metal', { 'sinapi:3768': 0.5 }, { 'sinapi:88310': 0.25 }],
+    ['protecao-piso', { 'sinapi:3777': 1.15 }, { 'sinapi:88316': 0.08 }],
+    // Analogias e consumo de fabricante
+    ['lixamento-parede', { 'sinapi:3767': 0.04 }, { 'sinapi:88310': 0.054 }],
+    ['tratamento-mofo', { 'agua-sanitaria': 0.33 }, { 'sinapi:88316': 0.1 }],
+    [
+      'fundo-preparador',
+      { 'sinapi:38122': 0.0655 },
+      { 'sinapi:88310': 0.0666, 'sinapi:88316': 0.0222 },
+    ],
+    [
+      'fundo-preparador-teto',
+      { 'sinapi:38122': 0.0655 },
+      { 'sinapi:88310': 0.0927, 'sinapi:88316': 0.0309 },
+    ],
+  ])('%s', (id, materiais, horas) => {
+    const s = adicionarServico(orcamento(), id, 'pano', 'area').servicos[0];
+
+    expect(
+      Object.fromEntries(s?.consumos.map((c) => [c.insumoId, c.porDemaoM2 * s.demaosPadrao]) ?? []),
+    ).toEqual(materiais);
+    expect(Object.fromEntries(s?.horas.map((h) => [h.funcaoId, h.horasPorM2]) ?? [])).toEqual(horas);
   });
 });
 
@@ -234,6 +416,29 @@ describe('aplicarRegiao', () => {
 
     expect(precoDoInsumo(depois, 'sinapi:7356')).toEqual(preco);
     expect(depois.funcoes.map((f) => f.precoHora)).toEqual([preco, preco]);
+  });
+
+  it('só perde a cotação quando muda a cidade ou a UF', () => {
+    const o = comPrecoDoInsumo(comServico('SP'), 'sinapi:7356', COTADO);
+    o.insumos = o.insumos.map((i) => ({
+      ...i,
+      embalagens: [...i.embalagens, { id: 'galao', tamanho: 3.6, preco: COTADO }],
+    }));
+    o.funcoes = o.funcoes.map((f) => ({ ...f, precoHora: COTADO }));
+    const mesma = aplicarRegiao(o, {
+      cidade: ' CIDADE  FICTICIA ', uf: 'SP', coords: { lat: -23, lon: -46 },
+    });
+    expect(mesma.insumos).toEqual(o.insumos);
+    expect(mesma.funcoes).toEqual(o.funcoes);
+    for (const r of [{ ...regiao('SP'), cidade: 'Outra cidade' }, regiao('AC')]) {
+      const depois = aplicarRegiao(mesma, r);
+      const tabela = comServico(r.uf);
+      expect(depois.insumos[0]?.embalagens.map((e) => e.preco)).toEqual([
+        precoDoInsumo(tabela, 'sinapi:7356'), { centavos: null, origem: null },
+      ]);
+      expect(depois.funcoes).toEqual(tabela.funcoes);
+      expect(calcular(depois).total).toBe(calcular(tabela).total);
+    }
   });
 
   it('UF sem preço publicado deixa pendente, sem manter o da UF anterior', () => {
@@ -283,13 +488,18 @@ describe('superficiesDoServico', () => {
       ambiente: 'interno',
     });
     expect(superficiesDoServico('pintura-parede-interna').superficies).toEqual(['paredes', 'area']);
-    for (const id of ['selador-interno', 'massa-corrida']) {
-      expect(superficiesDoServico(id).superficies).toEqual(['paredes', 'teto', 'area']);
+    // As horas são de parede: no teto há serviço próprio.
+    for (const id of ['selador-interno', 'massa-corrida', 'textura-interna']) {
+      expect(superficiesDoServico(id).superficies).toEqual(['paredes', 'area']);
     }
+    for (const id of ['selador-teto', 'massa-corrida-teto', 'textura-teto']) {
+      expect(superficiesDoServico(id)).toEqual({ superficies: ['teto'], ambiente: 'interno' });
+    }
+    expect(superficiesDoServico('pintura-piso').superficies).toEqual(['area', 'piso']);
     for (const id of ['pintura-parede-externa', 'selador-externo', 'massa-acrilica', 'textura-externa']) {
       expect(superficiesDoServico(id)).toEqual({ superficies: ['area'], ambiente: 'externo' });
     }
-    for (const id of ['esmalte-madeira', 'fundo-metal', 'pintura-piso', 'impermeabilizante']) {
+    for (const id of ['esmalte-madeira', 'fundo-metal', 'impermeabilizante']) {
       expect(superficiesDoServico(id)).toEqual({ superficies: ['area'], ambiente: 'qualquer' });
     }
     expect(superficiesDoServico('nao-existe').superficies).toEqual([]);
@@ -338,7 +548,7 @@ describe('extras sugeridos', () => {
   });
 
   it('aplicarRegiao atualiza pendente e referência, e preserva o resto', () => {
-    const doUsuario = PRECOS_DO_USUARIO.map((preco) => ({
+    const doUsuario = [...PRECOS_DO_USUARIO, COTADO].map((preco) => ({
       ...novoExtra('andaime-fachada-aluguel', null),
       preco,
     }));
@@ -359,8 +569,9 @@ describe('extras sugeridos', () => {
     };
     const depois = aplicarRegiao(o, regiao('AC'));
 
-    expect(depois.extras.map((e) => e.preco.centavos)).toEqual([3075, 2156, 111, 222, 333, null]);
-    expect(depois.extras.slice(2)).toEqual(o.extras.slice(2));
+    expect(depois.extras.map((e) => e.preco.centavos)).toEqual([3075, 2156, 111, 222, 3075, null]);
+    expect(depois.extras.slice(2, 4)).toEqual(o.extras.slice(2, 4));
+    expect(depois.extras[5]).toEqual(livre);
   });
 });
 
@@ -372,7 +583,7 @@ describe('extras sugeridos', () => {
 describe('custo direto de calcular() contra o custo publicado', () => {
   const AREA = 100_000.37;
 
-  it.each(['SP', 'AC', 'RS'])('%s: 18 composições', (uf) => {
+  it.each(['SP', 'AC', 'RS'])('%s: 25 composições', (uf) => {
     for (const referencia of dados.custo_composicao_referencia) {
       const composicao = dados.servicos.find((s) => s.sinapi_codigo === referencia.sinapi_codigo);
       const publicado = Object.entries(referencia.custo_por_uf).find(([sigla]) => sigla === uf)?.[1];
@@ -425,12 +636,12 @@ describe('conferência com o custo publicado pelo SINAPI', () => {
   const truncado = (coeficiente: number, centavos: number): number =>
     Math.floor((Math.round(coeficiente * 1e7) * centavos) / 1e7);
 
-  it('cobre as 27 UFs e as 18 composições', () => {
+  it('cobre as 27 UFs e as 25 composições', () => {
     expect(ufs).toHaveLength(27);
-    expect(dados.custo_composicao_referencia).toHaveLength(18);
+    expect(dados.custo_composicao_referencia).toHaveLength(25);
   });
 
-  it.each(ufs)('%s: coeficientes × preços reproduzem as 18 composições', (uf) => {
+  it.each(ufs)('%s: coeficientes × preços reproduzem as 25 composições', (uf) => {
     const divergentes: string[] = [];
 
     for (const referencia of dados.custo_composicao_referencia) {

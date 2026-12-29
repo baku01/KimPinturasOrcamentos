@@ -1,6 +1,7 @@
 // Subcaminho, larguras, alvos de toque, foco acima da barra, teclado e CSP.
 import type { Locator, Page } from '@playwright/test';
 import {
+  TITULO_CONVERSA,
   adicionarComodo,
   adicionarExtra,
   adicionarLata,
@@ -12,12 +13,16 @@ import {
   expect,
   grupo,
   guardarChave,
+  linkDoMenu,
+  menoresQue44,
   menu,
   naoEncoberto,
   novoOrcamento,
   salvar,
   salvarSimples,
   secao,
+  semRolagemLateral,
+  tabAte,
   test,
   titulo,
   usarCidade,
@@ -32,7 +37,8 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
   const salvo = page.url();
 
   for (const [rota, nome] of [
-    ['./', 'Orçamentos'],
+    ['./', TITULO_CONVERSA],
+    ['./#/orcamentos', 'Orçamentos'],
     ['./#/config', 'Configurações'],
     [salvo, 'Orçamento'],
     ['./#/orcamento/novo', 'Novo orçamento'],
@@ -47,6 +53,8 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
   await expect(titulo(aba, 'Orçamento')).toBeVisible();
   await aba.goto('./#/orcamento/nao-existe');
   await expect(titulo(aba, 'Orçamento não encontrado')).toBeVisible();
+  await aba.getByRole('link', { name: 'Ver orçamentos' }).click();
+  await expect(titulo(aba, 'Orçamentos')).toBeVisible();
 
   expect(falhas).toEqual([]);
   const doSite = rede.urls.filter((u) => u.startsWith('http://127.0.0.1'));
@@ -76,10 +84,10 @@ async function percorrerTelas(page: Page, verificar: (tela: string) => Promise<v
   await salvar(page);
   // Alteração depois de salvar: a lista mostra também a seção de rascunhos.
   await campo(page, 'Observações').fill('rascunho em aberto');
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   await expect(titulo(page, 'Configurações')).toBeVisible();
   await verificar('configurações');
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
   await expect(secao(page, 'Rascunhos não salvos')).toBeVisible();
   await verificar('lista');
 }
@@ -87,41 +95,9 @@ async function percorrerTelas(page: Page, verificar: (tela: string) => Promise<v
 // Roda também no iphone: o WebKit calcula o layout de outro jeito.
 test('sem rolagem horizontal de 320 a 1440 px', async ({ page }) => {
   await percorrerTelas(page, async (tela) => {
-    const inicial = page.viewportSize();
-    for (const largura of [320, 360, 768, 1440]) {
-      await page.setViewportSize({ width: largura, height: 740 });
-      const medida = await page.evaluate((limite) => {
-        const fora = [...document.querySelectorAll('body *')]
-          .filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > limite + 0.5)
-          .slice(0, 5)
-          .map((e) => e.outerHTML.slice(0, 120));
-        return { total: document.documentElement.scrollWidth, fora };
-      }, largura);
-      expect
-        .soft(medida.total, `${tela} em ${largura}px: ${medida.fora.join(' | ')}`)
-        .toBeLessThanOrEqual(largura);
-    }
-    if (inicial) await page.setViewportSize(inicial);
+    await semRolagemLateral(page, tela, [320, 360, 768, 1440]);
   });
 });
-
-/** Elementos visíveis do seletor menores que 44 × 44 px. Rádio e caixa valem pelo rótulo. */
-function menoresQue44(page: Page, seletor: string): Promise<string[]> {
-  return page.evaluate((alvos) => {
-    for (const detalhe of document.querySelectorAll('details')) detalhe.open = true;
-    return [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
-      const toque = elemento.matches('[type=radio], [type=checkbox]')
-        ? (elemento.closest('label') ?? elemento)
-        : elemento;
-      if (!toque.checkVisibility()) return [];
-      const { width, height } = toque.getBoundingClientRect();
-      if (width >= 43.5 && height >= 43.5) return [];
-      const rotulo = (elemento as HTMLInputElement).labels?.[0] ?? elemento;
-      const nome = elemento.getAttribute('aria-label') ?? rotulo.textContent?.trim() ?? '';
-      return [`${elemento.tagName} "${nome.slice(0, 60)}": ${width.toFixed(0)}×${height.toFixed(0)}`];
-    });
-  }, seletor);
-}
 
 test('botões e campos têm pelo menos 44 px e os campos não dão zoom no iOS', async ({ page }) => {
   await percorrerTelas(page, async (tela) => {
@@ -233,17 +209,12 @@ test('em 320 px, sem espaço e com o salvar falhando, o campo em foco continua �
   await expect(mensagens).toHaveCount(1);
 });
 
-async function tabAte(page: Page, alvo: Locator): Promise<void> {
-  for (let i = 0; i < 120; i++) {
-    await page.keyboard.press('Tab');
-    if (await alvo.evaluate((e) => e === document.activeElement)) return;
-  }
-  throw new Error('elemento não alcançado com a tecla Tab');
-}
-
 test('dá para montar e salvar só com o teclado', async ({ page }, info) => {
   test.skip(info.project.name !== 'computador', 'teclado físico');
   await page.goto('./');
+  await tabAte(page, linkDoMenu(page, 'Orçamentos'));
+  await page.keyboard.press('Enter');
+  await expect(titulo(page, 'Orçamentos')).toBeVisible();
   const novo = botao(page, 'Novo orçamento');
   await tabAte(page, novo);
   expect(await novo.evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe('none');
@@ -285,7 +256,7 @@ test('a CSP bloqueia destino fora da lista (e o vigia percebe)', async ({ page, 
 
 test('no iPhone, explica como instalar; nos outros, não', async ({ page }, info) => {
   await page.goto('./');
-  await expect(titulo(page, 'Orçamentos')).toBeVisible();
+  await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
   const orientacao = page.getByText('Para instalar no iPhone ou iPad');
   if (info.project.name !== 'iphone') {
     await expect(orientacao).toHaveCount(0);

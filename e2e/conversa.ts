@@ -1,0 +1,205 @@
+// Passos da conversa guiada. A ordem das perguntas não importa: responde-se pela que está na
+// tela, a partir de um roteiro "pergunta -> resposta".
+import type { Locator, Page } from '@playwright/test';
+import { barra, botao, campo, expect, grupo, secao } from './apoio';
+
+export type Responder = (turno: Locator) => Promise<void>;
+/** Vale a primeira entrada que casar com o texto: a troca de um teste vem antes da base. */
+export type Roteiro = [pergunta: RegExp, responder: Responder][];
+
+/** O nome do botão de escolha inclui a ajuda dele: só o começo identifica. */
+export const opcao = (escopo: Locator, rotulo: string) =>
+  escopo.getByRole('button', { name: new RegExp(`^(?:${rotulo})`) });
+
+export const continuar: Responder = (turno) => botao(turno, 'Continuar').click();
+
+export const tocar =
+  (rotulo: string): Responder =>
+  (turno) =>
+    opcao(turno, rotulo).click();
+
+export const marcar =
+  (...rotulos: string[]): Responder =>
+  async (turno) => {
+    for (const rotulo of rotulos) await opcao(turno, rotulo).click();
+    await continuar(turno);
+  };
+
+export const preencher =
+  (campos: Record<string, string>): Responder =>
+  async (turno) => {
+    for (const [rotulo, valor] of Object.entries(campos)) await campo(turno, rotulo).fill(valor);
+    await continuar(turno);
+  };
+
+export const mais =
+  (...nomes: string[]): Responder =>
+  async (turno) => {
+    for (const nome of nomes) await botao(turno, `Mais: ${nome}`).click();
+    await continuar(turno);
+  };
+
+/** Sem a pergunta "Como quer medir?", o jeito se troca no próprio cartão do tamanho. */
+export const medidas =
+  (comprimento: string, largura: string, altura: string): Responder =>
+  async (turno) => {
+    const atalho = botao(turno, 'Tenho as medidas');
+    if ((await atalho.count()) > 0) await atalho.click();
+    await preencher({
+      'Comprimento (m)': comprimento,
+      'Largura (m)': largura,
+      'Altura (m)': altura,
+    })(turno);
+  };
+
+/** A mesma parte para cada condição perguntada. */
+const umQuartoDeCada: Responder = async (turno) => {
+  await expect(turno.getByRole('group').first()).toBeVisible();
+  for (const condicao of await turno.getByRole('group').all()) {
+    await opcao(condicao, 'Um quarto|Pouco').click();
+  }
+  await continuar(turno);
+};
+
+export const cidade: Responder = async (turno) => {
+  await campo(turno, 'Cidade').fill('Cidade de Teste');
+  await campo(turno, 'Estado (UF)').selectOption('SP');
+  await botao(turno, 'Usar cidade').click();
+};
+
+/** A pergunta do estado: "Como estão as paredes?" ou "<lugar>: como está?". */
+export const ESTADO = /como (estão as paredes|está\?)/i;
+
+/** Um quarto médio "no olho", com a porta e a janela que já vêm; o material é do cliente. */
+export const BASE: Roteiro = [
+  [/quer ganhar por dia/, preencher({ 'Por dia de trabalho (R$)': '200' })],
+  [/ajudante/i, (turno) => botao(turno, 'Trabalho sozinho').click()],
+  [/gasta/i, preencher({ 'Condução por dia (R$)': '12', 'Comida por dia (R$)': '25' })],
+  [/tipo de imóvel/, tocar('Casa')],
+  [/O que vai pintar/, marcar('Paredes de dentro')],
+  [/Quais cômodos/, mais('Quarto')],
+  [/Como quer medir/, tocar('No olho')],
+  [/qual o tamanho/, tocar('Quarto médio')],
+  [/portas e janelas/, continuar],
+  [/azulejo/, tocar('Não tem')],
+  // "Quanto do teto está assim?" vem antes de "Como está o teto?": os textos se parecem.
+  [/quanto .*assim/i, umQuartoDeCada],
+  [/como está o teto/i, tocar('Bom')],
+  [ESTADO, marcar('Pintada e boa')],
+  [/como a cor vai mudar/, tocar('Parecida')],
+  [/qual a cor nova/i, continuar],
+  [/diferente/i, (turno) => botao(turno, 'Todos iguais').click()],
+  [/como são/, continuar],
+  [/consertada/, tocar('Sim')],
+  [/tem móveis/, tocar('Está vazio')],
+  [/quantas horas/i, preencher({ Horas: '3' })],
+  [/proteger o piso/, tocar('Sim')],
+  [/trabalhar lá/, tocar('Normal')],
+  [/andaime/i, tocar('Não')],
+  [/compra o material/, tocar('O cliente compra')],
+  [/cidade/i, cidade],
+];
+
+/** Tira a porta e a janela que já vêm marcadas. */
+export const semVaos: Responder = async (turno) => {
+  await botao(turno, 'Menos: Portas').click();
+  await botao(turno, 'Menos: Janelas').click();
+  await continuar(turno);
+};
+
+/** 4 × 3 × 2,5 m sem vãos: 35 m² de parede e 12 m² de piso, sem folga de medida. */
+export const MEDIDO: Roteiro = [
+  [/Como quer medir/, tocar('Tenho as medidas')],
+  [/qual o tamanho/, medidas('4', '3', '2,5')],
+  [/portas e janelas/, semVaos],
+];
+
+export const resultado = (page: Page) =>
+  page.getByRole('heading', { level: 2, name: 'Resultado', exact: true });
+
+/** O turno da pergunta que espera resposta. */
+export const perguntaAtiva = (page: Page) =>
+  page.getByRole('listitem').filter({ has: page.locator('h2[id^="pergunta-"]') });
+
+/**
+ * Responde até não sobrar pergunta, ou até a primeira que casar com `ate`. `antes` vê cada
+ * pergunta antes da resposta. Devolve os textos das respondidas.
+ */
+export async function conversar(
+  page: Page,
+  roteiro: Roteiro,
+  {
+    ate,
+    antes,
+  }: { ate?: RegExp; antes?: (id: string, turno: Locator) => Promise<void> } = {},
+): Promise<string[]> {
+  const ativa = perguntaAtiva(page);
+  const vistas: string[] = [];
+  while (vistas.length < 60) {
+    await expect(ativa.or(resultado(page)).first()).toBeVisible();
+    if ((await ativa.count()) === 0) return vistas;
+    const titulo = ativa.locator('h2');
+    const id = (await titulo.getAttribute('id')) ?? '';
+    const texto = await titulo.innerText();
+    if (ate?.test(texto)) return vistas;
+    const passo = roteiro.find(([pergunta]) => pergunta.test(texto));
+    if (!passo) throw new Error(`pergunta sem resposta no roteiro: ${texto}`);
+    await antes?.(id.replace('pergunta-', ''), ativa);
+    await passo[1](ativa);
+    // O id tem ":", que um seletor "#..." não aceita.
+    await expect(page.locator(`[id="${id}"]`)).toHaveCount(0);
+    vistas.push(texto);
+  }
+  throw new Error(`a conversa não terminou: ${vistas.join(' | ')}`);
+}
+
+/** Reabre uma resposta e espera a pergunta voltar. */
+export async function mudar(page: Page, pergunta: string): Promise<void> {
+  await page.getByRole('button', { name: new RegExp(`^Mudar: ${pergunta}`) }).click();
+  await expect(perguntaAtiva(page)).toBeVisible();
+}
+
+/** O valor da barra fixa. */
+export const total = (page: Page) => barra(page).locator('strong');
+
+/** Um número do resultado, pelo nome que o acompanha. */
+export const medida = (page: Page, nome: string) =>
+  secao(page, 'Resultado')
+    .locator('dl > div')
+    .filter({ has: page.getByText(nome, { exact: true }) })
+    .locator('dd');
+
+/** Cartão de um serviço na edição avançada. */
+export const servico = (page: Page, nome: string, superficie: 'paredes' | 'teto' | 'piso') =>
+  grupo(page, `${nome}: Quarto, ${superficie}`);
+
+/** Perfil já respondido (diária 200, condução 12, comida 25, sem ajudante), como o app grava. */
+const config = (diaria: number) => JSON.stringify({
+  provedor: null,
+  modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
+  prestador: { nome: '', documento: '', contato: '' },
+  perfil: {
+    diaria,
+    rendaMensal: null,
+    diasMes: 20,
+    transporteDia: 1200,
+    alimentacaoDia: 2500,
+    ajudantes: 0,
+    diariaAjudante: null,
+    jornadaH: 8,
+    despesasMes: { ferramentas: 0, equipamentos: 0, outras: 0 },
+    reservaPct: 10,
+    lucroPct: 7.4,
+    impostoPct: 0,
+    rendimentoExtraPct: 80,
+  },
+});
+
+/** Para não repetir as perguntas do perfil. Chamar antes de abrir a página. */
+export async function comPerfil(page: Page, diaria = 20000): Promise<void> {
+  await page.addInitScript((texto) => {
+    if (localStorage.getItem('orc:v1:config') === null) {
+      localStorage.setItem('orc:v1:config', texto);
+    }
+  }, config(diaria));
+}

@@ -12,6 +12,8 @@
 //   outra obra em (-23,396; -46,600): 0,208° = 23,129 km; × 1,3 × 2 = 60,13 -> 60 km
 //     60 ÷ 10 × 6,00 + 12,50 = 48,50; 571,78 + 22,87 + 44,00 = 638,65
 //   custo digitado de 45,00: 568,28 + 22,73 + 43,73 = 634,74
+//   com 3 dias no PDF: proposta com materiais 255,68 e mão de obra 431,00; com os detalhes,
+//   deslocamento 91,50 e mão de obra 339,50
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import {
@@ -28,6 +30,7 @@ import {
   confirmacao,
   doResumo,
   expect,
+  exportar,
   foto,
   grupo,
   guardarChave,
@@ -39,6 +42,7 @@ import {
   novoOrcamento,
   salvar,
   secao,
+  semCustosInternos,
   test,
   titulo,
   usarCidade,
@@ -185,14 +189,28 @@ test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA'
   await expect(doResumo(page, 'Total')).toHaveText('R$ 686,68');
   await salvar(page);
 
-  // Só a linha com os dias e o custo por dia vai para o PDF.
+  // Na proposta o deslocamento é só parte do valor; com os detalhes, vai a linha com os dias
+  // e o custo por dia. Base, km e veículo não vão em nenhum dos dois.
   const pdf = await baixarPdf(page, artefato(info, 'orcamento-deslocamento.pdf'));
-  const texto = textoDoPdf(pdf.bytes);
-  for (const trecho of ['Deslocamento', '3dias×R$30,50', 'R$91,50', 'R$686,68']) {
-    expect(texto, `"${trecho}" no PDF`).toContain(trecho);
+  const proposta = textoDoPdf(pdf.bytes);
+  const comCustos = await baixarPdf(page, artefato(info, 'orcamento-deslocamento-detalhado.pdf'), {
+    detalhado: true,
+  });
+  const detalhado = textoDoPdf(comCustos.bytes);
+  for (const trecho of ['R$255,68', 'R$431,00', 'R$686,68']) {
+    expect(proposta, `"${trecho}" na proposta`).toContain(trecho);
   }
-  for (const trecho of ['BaseSecreta', '23,604', '23.604', 'km', 'R$6,00', 'R$12,50']) {
-    expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+  for (const trecho of ['Deslocamento', '3dias×R$30,50', 'R$30,50', 'R$91,50']) {
+    expect(proposta, `"${trecho}" não pode estar na proposta`).not.toContain(trecho);
+  }
+  for (const trecho of ['Deslocamento', '3dias×R$30,50', 'R$91,50', 'R$339,50', 'R$686,68']) {
+    expect(detalhado, `"${trecho}" no PDF detalhado`).toContain(trecho);
+  }
+  for (const texto of [proposta, detalhado]) {
+    semCustosInternos(texto);
+    for (const trecho of ['BaseSecreta', '23,604', '23.604', 'km', 'R$6,00', 'R$12,50']) {
+      expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+    }
   }
 
   await campo(page, 'Descrição do serviço para a IA').fill('Pintar as paredes.');
@@ -219,10 +237,8 @@ test('base, km e veículo não saem no PDF, na exportação nem no pedido à IA'
     if (pedido.origem !== ORIGEM.nominatim) expect(legivel(pedido)).not.toContain('Base Secreta');
   }
 
-  await menu(page, 'Configurações').click();
-  const espera = page.waitForEvent('download');
-  await botao(page, 'Exportar orçamentos').click();
-  const exportado = await readFile(await (await espera).path(), 'utf8');
+  await menu(page, 'Configurações');
+  const exportado = await readFile(await (await exportar(page)).path(), 'utf8');
   for (const trecho of [
     'Base Secreta',
     '23.604',
@@ -304,10 +320,10 @@ test('ir às Configurações e voltar mantém o rascunho; mudar a configuração
   await salvar(page);
 
   // O mesmo vale para o orçamento já salvo, aberto depois de outra mudança.
-  await menu(page, 'Configurações').click();
+  await menu(page, 'Configurações');
   await expect(page.getByRole('link', { name: 'Voltar ao orçamento' })).toHaveCount(0);
   await campo(secao(page, 'Veículo'), 'Outros gastos por dia (R$)').fill('20');
-  await menu(page, 'Orçamentos').click();
+  await menu(page, 'Orçamentos');
   await expect(secao(page, 'Rascunhos não salvos')).toHaveCount(0);
   await botao(page, `Abrir orçamento de ${CLIENTE}`).click();
   await expect(porDia(page)).toHaveValue('36,50');
@@ -443,8 +459,11 @@ test('digitar e apagar um campo do bloco não deixa pendência nem trava o PDF',
     await expect(botao(bloco(page), 'Remover deslocamento')).toHaveCount(0);
     await expect(botao(page, 'Gerar PDF')).toBeEnabled();
   }
-  const pdf = await baixarPdf(page, artefato(info, 'sem-deslocamento.pdf'));
-  expect(textoDoPdf(pdf.bytes)).not.toContain('Deslocamento');
+  // Com os detalhes, que é onde um extra esquecido apareceria.
+  const pdf = await baixarPdf(page, artefato(info, 'sem-deslocamento.pdf'), { detalhado: true });
+  const texto = textoDoPdf(pdf.bytes);
+  expect(texto).not.toContain('Deslocamento');
+  expect(texto).not.toContain('Equipamentoseoutros');
 });
 
 test('número não entendido devolve o preço de antes, ainda como referência', async ({ page }) => {

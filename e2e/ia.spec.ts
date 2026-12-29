@@ -2,6 +2,7 @@
 //
 // Conta conferida à mão: latas de 3,6 L a 90 (3 × 90 = 270,00) + mão de obra 267,60
 // = 537,60; despesas 21,50; lucro 41,37; total 600,47.
+// No PDF: materiais 270,00 e mão de obra 600,47 − 270,00 = 330,47.
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import {
@@ -16,6 +17,7 @@ import {
   botao,
   campo,
   expect,
+  exportar,
   foto,
   grupo,
   guardarChave,
@@ -24,6 +26,7 @@ import {
   novoOrcamento,
   salvar,
   secao,
+  semCustosInternos,
   test,
   usarCidade,
 } from './apoio';
@@ -226,21 +229,30 @@ for (const provedor of ['anthropic', 'openai'] as const) {
 
     // A chave não vai para PDF, exportação, URL, console nem para o armazenamento fixo.
     await salvar(page);
-    const pdf = await baixarPdf(page, artefato(info, `orcamento-ia-${provedor}.pdf`));
-    const textoPdf = textoDoPdf(pdf.bytes);
-    expect(textoPdf).toContain('PesquisadoporIA');
-    expect(textoPdf).toContain('R$600,47');
+    // O preço veio da IA, mas nenhum PDF diz a origem nem a loja.
+    const pdfs: string[] = [];
+    for (const detalhado of [false, true]) {
+      const nome = `orcamento-ia-${provedor}${detalhado ? '-detalhado' : ''}.pdf`;
+      const pdf = await baixarPdf(page, artefato(info, nome), { detalhado });
+      const texto = textoDoPdf(pdf.bytes);
+      for (const trecho of ['R$270,00', 'R$330,47', 'R$600,47']) {
+        expect(texto, `"${trecho}" no PDF`).toContain(trecho);
+      }
+      semCustosInternos(texto);
+      expect(texto).not.toContain('TintasFictícias');
+      expect(texto).not.toContain('tintas.exemplo');
+      expect(texto.includes('3×embalagemde3,6LaR$90,00'), nome).toBe(detalhado);
+      pdfs.push(pdf.bytes.toString('latin1') + texto);
+    }
     expect(rede.violacoesCsp, 'CSP ao usar a IA e gerar o PDF').toEqual([]);
     const enderecoAtual = page.url();
-    await menu(page, 'Configurações').click();
-    const espera = page.waitForEvent('download');
-    await botao(page, 'Exportar orçamentos').click();
-    const exportado = await readFile(await (await espera).path(), 'utf8');
+    await menu(page, 'Configurações');
+    const exportado = await readFile(await (await exportar(page)).path(), 'utf8');
     const fixo = await armazenado(page, 'localStorage');
 
     for (const chave of Object.values(CHAVE)) {
       for (const [onde, conteudo] of [
-        ['PDF', pdf.bytes.toString('latin1') + textoPdf],
+        ['PDF', pdfs.join('\n')],
         ['exportação', exportado],
         ['URL da página', enderecoAtual + page.url()],
         ['URLs pedidas', rede.urls.join('\n')],

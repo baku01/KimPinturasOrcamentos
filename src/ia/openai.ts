@@ -4,13 +4,13 @@ import { ORIGENS } from '../rede';
 import {
   ErroIA,
   erroPorStatus,
-  ESQUEMA_JSON,
-  INSTRUCOES,
   localDoUsuario,
-  MAX_BUSCAS,
+  MAX_TOKENS_CONVERSA,
   MAX_TOKENS_SAIDA,
   type Bruta,
   type Chamada,
+  type ChamadaConversa,
+  type Turno,
 } from './esquema';
 
 const LIMITE_MS = 10 * 60 * 1000;
@@ -67,9 +67,10 @@ function erroHttp(status: number, corpo: unknown): ErroIA {
   return erroPorStatus(status);
 }
 
-export async function pedirOpenAI({ chave, modelo, pedido, sinal }: Chamada): Promise<Bruta> {
+/** Um `fetch`, com cancelamento e tempo limite; só devolve resposta concluída e com texto. */
+async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
   // Sem `AbortSignal.any`, que falta no Safari anterior ao 17.4: um controle só para o
-  // cancelamento e o tempo limite. Sinal já abortado é barrado em `pedirSugestao`.
+  // cancelamento e o tempo limite. Sinal já abortado é barrado em `chaveParaEnvio`.
   const controle = new AbortController();
   const abortar = () => controle.abort();
   sinal.addEventListener('abort', abortar);
@@ -80,19 +81,7 @@ export async function pedirOpenAI({ chave, modelo, pedido, sinal }: Chamada): Pr
     const resposta = await fetch(`${ORIGENS.openai}/v1/responses`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: modelo,
-        store: false,
-        max_output_tokens: MAX_TOKENS_SAIDA,
-        max_tool_calls: MAX_BUSCAS,
-        tools: [{ type: 'web_search', user_location: localDoUsuario(pedido) }],
-        include: ['web_search_call.action.sources'],
-        text: {
-          format: { type: 'json_schema', name: 'orcamento', strict: true, schema: ESQUEMA_JSON },
-        },
-        instructions: INSTRUCOES,
-        input: JSON.stringify(pedido),
-      }),
+      body: JSON.stringify(pedido),
       signal: controle.signal,
     });
     status = resposta.status;
@@ -131,6 +120,36 @@ export async function pedirOpenAI({ chave, modelo, pedido, sinal }: Chamada): Pr
     .join('');
   if (!final) throw new ErroIA('resposta_invalida');
 
+  return {
+    final,
+    partes,
+    output,
+    tokensEntrada: usage?.input_tokens ?? 0,
+    tokensSaida: usage?.output_tokens ?? 0,
+  };
+}
+
+export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
+  const { final, partes, output, ...consumo } = await enviar(
+    c.chave,
+    {
+      model: c.modelo,
+      store: false,
+      max_output_tokens: MAX_TOKENS_SAIDA,
+      max_tool_calls: c.maxBuscas,
+      tools: [{ type: 'web_search', user_location: localDoUsuario(c.local) }],
+      include: ['web_search_call.action.sources'],
+      ...(c.esquema && {
+        text: {
+          format: { type: 'json_schema', name: c.nome, strict: true, schema: c.esquema },
+        },
+      }),
+      instructions: c.sistema,
+      input: c.mensagem,
+    },
+    c.sinal,
+  );
+
   const links = [
     ...output.flatMap((item) => [...(item.action?.sources ?? []), { url: item.action?.url }]),
     ...partes.flatMap((p) => p.annotations ?? []),
@@ -140,7 +159,35 @@ export async function pedirOpenAI({ chave, modelo, pedido, sinal }: Chamada): Pr
     texto: final,
     urls: links.flatMap((l) => (l.url ? [l.url] : [])),
     buscas: output.filter((i) => i.type === 'web_search_call' && i.action?.type === 'search').length,
-    tokensEntrada: usage?.input_tokens ?? 0,
-    tokensSaida: usage?.output_tokens ?? 0,
+    ...consumo,
   };
+}
+
+export async function conversarOpenAI(c: ChamadaConversa): Promise<Turno> {
+  // O texto fixo vai numa mensagem `developer`, com o ponto de cache logo depois dele:
+  // em `instructions` ele não entraria no cache.
+  const fixo = {
+    role: 'developer',
+    content: c.esquema
+      ? [{ type: 'input_text', text: c.sistema, prompt_cache_breakpoint: { mode: 'explicit' } }]
+      : c.sistema,
+  };
+  const { final, tokensEntrada, tokensSaida } = await enviar(
+    c.chave,
+    {
+      model: c.modelo,
+      store: false,
+      max_output_tokens: MAX_TOKENS_CONVERSA,
+      ...(c.esquema && {
+        reasoning: { effort: 'low' },
+        prompt_cache_options: { mode: 'explicit' },
+        text: {
+          format: { type: 'json_schema', name: 'conversa', strict: true, schema: c.esquema },
+        },
+      }),
+      input: [fixo, ...c.mensagens],
+    },
+    c.sinal,
+  );
+  return { texto: final, tokensEntrada, tokensSaida };
 }

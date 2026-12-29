@@ -74,11 +74,14 @@ const MENSAGENS: Record<CodigoErroIA, string> = {
 
 export class ErroIA extends Error {
   codigo: CodigoErroIA;
+  // HTTP do pedido que o provedor não aceitou (400 e outros sem tradução própria).
+  status: number | undefined;
 
-  constructor(codigo: CodigoErroIA, mensagem: string = MENSAGENS[codigo]) {
+  constructor(codigo: CodigoErroIA, mensagem: string = MENSAGENS[codigo], status?: number) {
     super(mensagem);
     this.name = 'ErroIA';
     this.codigo = codigo;
+    this.status = status;
   }
 }
 
@@ -91,13 +94,20 @@ export function erroPorStatus(status: number): ErroIA {
   return new ErroIA(
     'indisponivel',
     `O provedor não aceitou o pedido (erro ${status}). Confira na conta dele o saldo, o limite de gasto e se a busca na web está liberada.`,
+    status,
   );
 }
 
+/** Um pedido com busca na web: a sugestão do orçamento e a cotação. */
 export interface Chamada {
   chave: string;
   modelo: string;
-  pedido: PedidoIA;
+  nome: 'orcamento' | 'cotacao';
+  sistema: string;
+  esquema: Record<string, unknown> | null; // null: modo simples
+  mensagem: string; // os dados do pedido, em JSON
+  local: { cidade: string; uf: string }; // para a busca
+  maxBuscas: number;
   sinal: AbortSignal;
 }
 
@@ -109,12 +119,35 @@ export interface Bruta {
   tokensSaida: number;
 }
 
+/** Uma mensagem da conversa: sem busca, com o texto fixo (`sistema`) separado para o cache. */
+export interface ChamadaConversa {
+  chave: string;
+  modelo: string;
+  sistema: string;
+  // null é o modo simples: sem saída estruturada, esforço nem opções de cache.
+  esquema: Record<string, unknown> | null;
+  mensagens: { role: 'user' | 'assistant'; content: string }[];
+  sinal: AbortSignal;
+}
+
+export type Turno = Pick<Bruta, 'texto' | 'tokensEntrada' | 'tokensSaida'>;
+
+/** Confere antes de qualquer envio: cancelamento e chave. */
+export function chaveParaEnvio(chave: string, sinal: AbortSignal): string {
+  if (sinal.aborted) throw new ErroIA('cancelado');
+  // Um caractere inválido no cabeçalho geraria um erro que cita a chave inteira.
+  const limpa = chave.trim();
+  if (!/^[\x21-\x7e]+$/.test(limpa)) throw new ErroIA('chave');
+  return limpa;
+}
+
 // Teto, não gasto. Inclui o raciocínio, e uma resposta cortada é paga e perdida. 32 mil
 // passa dos 25 mil que a OpenAI recomenda reservar e contém o pior custo de um pedido.
 export const MAX_TOKENS_SAIDA = 32_000;
+export const MAX_TOKENS_CONVERSA = 25_000;
 export const MAX_BUSCAS = 6;
 
-export function localDoUsuario(p: PedidoIA) {
+export function localDoUsuario(p: Chamada['local']) {
   return {
     type: 'approximate' as const,
     country: 'BR',
@@ -147,8 +180,9 @@ Cada lista tem no máximo 30 itens.`;
 const MAX_ITENS = 30;
 const MAX_PRECO = 100_000;
 
-const texto = (max: number) => z.string().refine((s) => s.length <= max);
-const numero = (min: number, max: number) => z.number().refine((n) => n >= min && n <= max);
+export const texto = (max: number) => z.string().refine((s) => s.length <= max);
+export const numero = (min: number, max: number) =>
+  z.number().refine((n) => n >= min && n <= max);
 
 const id = texto(100);
 const superficie = z.enum(['paredes', 'teto', 'area']);
@@ -161,7 +195,7 @@ const servicoSugerido = z.strictObject({
   superficie,
   demaos: numero(1, 10).refine(Number.isInteger),
 });
-const embalagemSugerida = z.strictObject({
+export const embalagemSugerida = z.strictObject({
   insumoId: id,
   tamanho: numero(0.001, 1000),
   precoReais: preco,
@@ -175,7 +209,7 @@ const extraSugerido = z.strictObject({
   precoReais: preco,
   fonteUrl: url,
 });
-const aviso = texto(1000);
+export const aviso = texto(1000);
 
 export const ESQUEMA_JSON: Record<string, unknown> = z.toJSONSchema(
   z.strictObject({
@@ -198,6 +232,44 @@ const estrutura = z.strictObject({
   avisos: itens,
 });
 
+// --- Modo simples -----------------------------------------------------------------------
+
+/** O formato em texto, no fim das instruções, para quem recusa a saída estruturada. */
+export const comFormatoEmTexto = (instrucoes: string, esquema: Record<string, unknown>) =>
+  `${instrucoes}
+
+Formato da resposta, em JSON Schema. Escreva todos os campos de cada item, inclusive os null e as listas vazias.
+${JSON.stringify(esquema)}
+Responda só com o JSON.`;
+
+/** No modo simples podem vir cerca de código ou uma frase em volta do objeto. */
+export const entreChaves = (texto: string): string =>
+  texto.slice(texto.indexOf('{'), texto.lastIndexOf('}') + 1);
+
+// Só enquanto a página está aberta.
+const soNoModoSimples = new Set<string>();
+
+/**
+ * Se o provedor recusa o formato (HTTP 400), repete uma vez no modo simples e lembra do par
+ * (o que se pede, provedor e modelo).
+ */
+export async function comPlanoB<T>(
+  par: string,
+  pedir: (simples: boolean) => Promise<T>,
+): Promise<T> {
+  if (soNoModoSimples.has(par)) return pedir(true);
+  try {
+    return await pedir(false);
+  } catch (erro) {
+    if (!(erro instanceof ErroIA) || erro.status !== 400) throw erro;
+    const resposta = await pedir(true);
+    soNoModoSimples.add(par);
+    return resposta;
+  }
+}
+
+// --- Conferência da resposta ------------------------------------------------------------
+
 /** Só `https`; sem o fragmento e sem a marca que a OpenAI acrescenta aos links. */
 function normalizarUrl(valor: string): string | null {
   try {
@@ -211,7 +283,7 @@ function normalizarUrl(valor: string): string | null {
   }
 }
 
-function lerJson(valor: string): unknown {
+export function lerJson(valor: string): unknown {
   try {
     return JSON.parse(valor);
   } catch {
@@ -220,31 +292,40 @@ function lerJson(valor: string): unknown {
 }
 
 /**
- * Valida o JSON do modelo. Item inválido ou além do 30º é descartado sozinho e contado nos
- * avisos; `fonteUrl` que a busca não devolveu é apagada.
+ * Leitura item a item: o inválido ou além do limite sai sozinho e é contado; `fonteUrl` que a
+ * busca não devolveu é apagada.
  */
+export function leitorDeItens(urlsConsultadas: string[], maximo = MAX_ITENS) {
+  let ignorados = 0;
+  const consultadas = new Set(urlsConsultadas.map(normalizarUrl));
+  return {
+    aproveitar<T>(recebidos: unknown[], formato: z.ZodType<T>): T[] {
+      const validos = recebidos
+        .flatMap((item) => {
+          const conferido = formato.safeParse(item);
+          return conferido.success ? [conferido.data] : [];
+        })
+        .slice(0, maximo);
+      ignorados += recebidos.length - validos.length;
+      return validos;
+    },
+    conferir<T extends { fonteUrl: string | null }>({ fonteUrl, ...item }: T) {
+      const limpa = fonteUrl === null ? null : normalizarUrl(fonteUrl);
+      return { ...item, fonteUrl: limpa !== null && consultadas.has(limpa) ? limpa : null };
+    },
+    avisoDeIgnorados: (): string | null =>
+      ignorados > 0
+        ? `Itens da resposta da IA ignorados por estarem fora do formato ou passarem de ${maximo} por lista: ${ignorados}.`
+        : null,
+  };
+}
+
+/** Valida o JSON da sugestão de orçamento. */
 export function lerSugestao(resposta: string, urlsConsultadas: string[]): Sugestao {
   const lida = estrutura.safeParse(lerJson(resposta));
   if (!lida.success) throw new ErroIA('resposta_invalida');
 
-  let ignorados = 0;
-  const aproveitar = <T>(recebidos: unknown[], formato: z.ZodType<T>): T[] => {
-    const validos = recebidos
-      .flatMap((item) => {
-        const conferido = formato.safeParse(item);
-        return conferido.success ? [conferido.data] : [];
-      })
-      .slice(0, MAX_ITENS);
-    ignorados += recebidos.length - validos.length;
-    return validos;
-  };
-
-  const consultadas = new Set(urlsConsultadas.map(normalizarUrl));
-  const conferir = <T extends { fonteUrl: string | null }>(item: T): T => {
-    const limpa = item.fonteUrl === null ? null : normalizarUrl(item.fonteUrl);
-    return { ...item, fonteUrl: limpa !== null && consultadas.has(limpa) ? limpa : null };
-  };
-
+  const { aproveitar, conferir, avisoDeIgnorados } = leitorDeItens(urlsConsultadas);
   const s = lida.data;
   const sugestao = {
     servicos: aproveitar(s.servicos, servicoSugerido),
@@ -253,10 +334,7 @@ export function lerSugestao(resposta: string, urlsConsultadas: string[]): Sugest
     extras: aproveitar(s.extras, extraSugerido).map(conferir),
     avisos: aproveitar(s.avisos, aviso),
   };
-  if (ignorados > 0) {
-    sugestao.avisos.push(
-      `Itens da resposta da IA ignorados por estarem fora do formato ou passarem de ${MAX_ITENS} por lista: ${ignorados}.`,
-    );
-  }
+  const ignorados = avisoDeIgnorados();
+  if (ignorados) sugestao.avisos.push(ignorados);
   return sugestao;
 }

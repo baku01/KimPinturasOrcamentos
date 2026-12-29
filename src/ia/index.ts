@@ -1,5 +1,6 @@
 // IA opcional: monta o pedido (sem dados do cliente), chama o provedor escolhido e
 // aplica a sugestão que o usuário aceitar.
+import { areaLiquida } from '../calculo';
 import {
   adicionarServico,
   CATALOGO,
@@ -17,7 +18,16 @@ import type {
   Superficie,
 } from '../tipos';
 import { pedirAnthropic } from './anthropic';
-import { ErroIA, lerSugestao, type PedidoIA, type Sugestao } from './esquema';
+import {
+  chaveParaEnvio,
+  ErroIA,
+  ESQUEMA_JSON,
+  INSTRUCOES,
+  lerSugestao,
+  MAX_BUSCAS,
+  type PedidoIA,
+  type Sugestao,
+} from './esquema';
 import { pedirOpenAI } from './openai';
 
 export { ErroIA };
@@ -36,17 +46,19 @@ export interface RespostaIA {
   tokensSaida: number;
 }
 
-const MAX_LOJAS = 15;
+export const MAX_LOJAS = 15;
 
-function areasDoAmbiente({ medidas, vaos }: Ambiente): Partial<Record<Superficie, number>> {
-  const descontar = vaos.reduce((s, v) => s + v.larguraM * v.alturaM * v.quantidade, 0);
-  const arredondar = (m2: number) => Math.max(0, Math.round(m2 * 100) / 100);
-  if (medidas.tipo === 'area') return { area: arredondar(medidas.areaM2 - descontar) };
-  const { comprimentoM, larguraM, peDireitoM } = medidas;
-  return {
-    paredes: arredondar(2 * (comprimentoM + larguraM) * peDireitoM - descontar),
-    teto: arredondar(comprimentoM * larguraM),
-  };
+// Para a IA, o cômodo medido em m² é um cômodo como os outros.
+const tipoNoPedido = ({ medidas }: Ambiente): PedidoIA['ambientes'][number]['tipo'] =>
+  medidas.tipo === 'area' ? 'area' : 'comodo';
+
+function areasDoAmbiente(a: Ambiente): Partial<Record<Superficie, number>> {
+  if (a.medidas.tipo === 'area') return { area: areaLiquida(a, 'area') ?? 0 };
+  const paredes = areaLiquida(a, 'paredes');
+  const teto = areaLiquida(a, 'teto');
+  if (a.medidas.tipo === 'comodo') return { paredes: paredes ?? 0, teto: teto ?? 0 };
+  // Medido em m²: a parte sem área informada não é oferecida.
+  return { ...(paredes === null ? {} : { paredes }), ...(teto === null ? {} : { teto }) };
 }
 
 const PALAVRA = /[\p{L}\p{M}\p{N}]+/gu;
@@ -59,18 +71,22 @@ const ENTRE_DIGITOS = '[\\s().–-]*';
 const NUMERO = new RegExp(`\\d(?:${ENTRE_DIGITOS}\\d)*`, 'gu');
 
 /** Tira os telefones do contato escritos com outra pontuação (8 dígitos ou mais). */
-function semTelefones(texto: string, contato: string): string {
+function semTelefones(texto: string, contato: string, remover: () => string): string {
   return (contato.match(NUMERO) ?? [])
     .map((numero) => numero.replace(/\D/g, ''))
     .filter((digitos) => digitos.length >= 8)
     .reduce((limpo, digitos) => {
       const padrao = digitos.split('').join(ENTRE_DIGITOS);
-      return limpo.replace(new RegExp(`(?<!\\d)[+(]*${padrao}(?!\\d)`, 'gu'), '[removido]');
+      return limpo.replace(new RegExp(`(?<!\\d)[+(]*${padrao}(?!\\d)`, 'gu'), remover);
     }, texto);
 }
 
 /** Tira do texto livre o nome, o contato e o endereço do cliente, se foram repetidos nele. */
-function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string {
+export function semDadosDoCliente(
+  texto: string,
+  cliente: Orcamento['cliente'],
+  remover = () => '[removido]',
+): string {
   let limpo = texto;
   // Contato e endereço antes do nome, que pode fazer parte deles. Do endereço sai também
   // só o logradouro (antes da primeira vírgula).
@@ -81,10 +97,10 @@ function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string
     const literal = trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     limpo = limpo.replace(
       new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, 'giu'),
-      '[removido]',
+      remover,
     );
   }
-  limpo = semTelefones(limpo, cliente.contato);
+  limpo = semTelefones(limpo, cliente.contato, remover);
   // Depois cada parte do nome ("dona Ana" para "Ana Souza"), só como palavra inteira.
   const partes = new Set(
     semAcento(cliente.nome)
@@ -92,7 +108,7 @@ function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string
       ?.filter((parte) => parte.length >= 3 && !PREPOSICOES.includes(parte)),
   );
   return limpo.replace(PALAVRA, (palavra) =>
-    partes.has(semAcento(palavra)) ? '[removido]' : palavra,
+    partes.has(semAcento(palavra)) ? remover() : palavra,
   );
 }
 
@@ -100,7 +116,7 @@ function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string
 function servicoCabe(
   catalogoId: string,
   superficie: Superficie,
-  tipo: Ambiente['medidas']['tipo'],
+  tipo: PedidoIA['ambientes'][number]['tipo'],
 ): boolean {
   const { superficies, ambiente } = superficiesDoServico(catalogoId);
   if ((tipo === 'area') !== (superficie === 'area')) return false;
@@ -112,7 +128,11 @@ function servicoCabe(
 function semServicosQueNaoCabem(s: Sugestao, pedido: PedidoIA): Sugestao {
   const servicos = s.servicos.filter((item) => {
     const ambiente = pedido.ambientes.find((a) => a.id === item.ambienteId);
-    return ambiente !== undefined && servicoCabe(item.catalogoId, item.superficie, ambiente.tipo);
+    return (
+      ambiente !== undefined &&
+      ambiente.areasM2[item.superficie] !== undefined &&
+      servicoCabe(item.catalogoId, item.superficie, ambiente.tipo)
+    );
   });
   const fora = s.servicos.filter((item) => !servicos.includes(item));
   if (fora.length === 0) return s;
@@ -246,10 +266,14 @@ export function montarPedido(o: Orcamento, lojas: Loja[], descricaoServico: stri
     descricaoServico: semDadosDoCliente(descricaoServico, o.cliente),
     ambientes: o.ambientes.map((a) => ({
       id: a.id,
-      tipo: a.medidas.tipo,
+      tipo: tipoNoPedido(a),
       areasM2: areasDoAmbiente(a),
     })),
-    catalogo: CATALOGO.map(({ id, nome }) => ({ id, nome, ...superficiesDoServico(id) })),
+    // 'piso' é só do orçamento guiado: a resposta da IA não o aceita.
+    catalogo: CATALOGO.map(({ id, nome }) => {
+      const { superficies, ambiente } = superficiesDoServico(id);
+      return { id, nome, superficies: superficies.filter((s) => s !== 'piso'), ambiente };
+    }),
     servicosAtuais: o.servicos.map(({ catalogoId, ambienteId, superficie }) => ({
       catalogoId,
       ambienteId,
@@ -272,13 +296,20 @@ export async function pedirSugestao(a: {
   sinal: AbortSignal;
 }): Promise<RespostaIA> {
   const { provedor, modelo, pedido, sinal } = a;
-  if (sinal.aborted) throw new ErroIA('cancelado');
-  // Um caractere inválido no cabeçalho geraria um erro que cita a chave inteira.
-  const chave = a.chave.trim();
-  if (!/^[\x21-\x7e]+$/.test(chave)) throw new ErroIA('chave');
+  const chave = chaveParaEnvio(a.chave, sinal);
 
   const pedir = provedor === 'anthropic' ? pedirAnthropic : pedirOpenAI;
-  const { texto, urls, ...consumo } = await pedir({ chave, modelo, pedido, sinal });
+  const { texto, urls, ...consumo } = await pedir({
+    chave,
+    modelo,
+    nome: 'orcamento',
+    sistema: INSTRUCOES,
+    esquema: ESQUEMA_JSON,
+    mensagem: JSON.stringify(pedido),
+    local: pedido,
+    maxBuscas: MAX_BUSCAS,
+    sinal,
+  });
   const cabem = semServicosQueNaoCabem(lerSugestao(texto, urls), pedido);
   return { sugestao: semExtrasDoApp(cabem, pedido), ...consumo };
 }
@@ -286,7 +317,7 @@ export async function pedirSugestao(a: {
 /** Preço nulo ou de tabela de referência pode ser trocado; os demais ficam. */
 const podeTrocar = (p: Preco) => p.centavos === null || p.origem?.tipo === 'referencia';
 
-const precoDoUsuario = (p: Preco) =>
+export const precoDoUsuario = (p: Preco) =>
   p.centavos !== null && (p.origem?.tipo === 'digitado' || p.origem?.tipo === 'loja');
 
 export function aplicarSugestao(
@@ -305,7 +336,7 @@ export function aplicarSugestao(
   // Serviços primeiro: são eles que trazem os insumos e as funções a precificar.
   for (const item of s.servicos) {
     const ambiente = novo.ambientes.find((a) => a.id === item.ambienteId);
-    if (!ambiente || !servicoCabe(item.catalogoId, item.superficie, ambiente.medidas.tipo)) {
+    if (!ambiente || !servicoCabe(item.catalogoId, item.superficie, tipoNoPedido(ambiente))) {
       continue;
     }
     const repetido = novo.servicos.some(

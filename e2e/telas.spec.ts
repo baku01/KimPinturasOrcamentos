@@ -1,0 +1,135 @@
+// Só fotos e PDFs, para conferência visual: nada aqui julga a aparência. Saem em
+// test-results/telas/, que o CI guarda como o artefato "telas".
+import { join } from 'node:path';
+import type { Page, TestInfo } from '@playwright/test';
+import { baixarPdf, botao, campo, expect, secao, test, titulo } from './apoio';
+import {
+  BASE,
+  ESTADO,
+  conversar,
+  mais,
+  marcar,
+  medidas,
+  preencher,
+  resultado,
+  tocar,
+} from './conversa';
+import type { Roteiro } from './conversa';
+
+const TEMAS = [
+  ['claro', 'light'],
+  ['escuro', 'dark'],
+] as const;
+const LARGURAS = [390, 1280];
+
+const arquivo = (info: TestInfo, nome: string) => join(info.project.outputDir, 'telas', nome);
+
+/** Claro e escuro, na largura atual. `inteira`: a página toda, e não só o que se vê. */
+async function fotografar(
+  page: Page,
+  info: TestInfo,
+  nome: string,
+  { inteira = false } = {},
+): Promise<void> {
+  const largura = String(page.viewportSize()?.width);
+  for (const [tema, colorScheme] of TEMAS) {
+    await page.emulateMedia({ colorScheme });
+    await page.screenshot({
+      path: arquivo(info, `${nome}-${tema}-${largura}.png`),
+      fullPage: inteira,
+      animations: 'disabled',
+    });
+  }
+}
+
+/** Passa por uma pergunta de cada tipo: dois cômodos, teto, parede de fora e portas. */
+const ROTEIRO: Roteiro = [
+  [
+    /ajudante/i,
+    async (turno) => {
+      await botao(turno, 'Mais: Ajudante').click();
+      await campo(turno, 'Diária de cada ajudante (R$)').fill('120');
+      await botao(turno, 'Continuar').click();
+    },
+  ],
+  [/O que vai pintar/, marcar('Paredes de dentro', 'Tetos', 'Paredes de fora', 'Portas')],
+  [/Quais cômodos/, mais('Quarto', 'Cozinha')],
+  [/Como quer medir/, tocar('Tenho as medidas')],
+  [/^Paredes de fora: qual o tamanho/, preencher({ 'Largura (m)': '6', 'Altura (m)': '2,8' })],
+  [/qual o tamanho/, medidas('3,6', '2,25', '2,6')],
+  [/azulejo/, tocar('Meia parede')],
+  [/como está o teto/i, tocar('Descascando')],
+  [ESTADO, marcar('Descascando', 'Manchas')],
+  [/como a cor vai mudar/, tocar('De escura para clara')],
+  [
+    /qual a cor nova/i,
+    async (turno) => {
+      await botao(turno, 'Areia').click();
+      await botao(turno, 'Continuar').click();
+    },
+  ],
+  [/tem móveis/, tocar('Muitos')],
+  [/compra o material/, tocar('Eu compro')],
+  ...BASE,
+];
+
+// Uma conversa por largura: redimensionar no meio desfaz a rolagem que o app deixou.
+for (const width of LARGURAS) {
+  test(`fotos das telas em ${String(width)}px`, async ({ page }, info) => {
+    test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
+    test.setTimeout(240_000);
+
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('./');
+    await expect(titulo(page, 'Que pintura vamos orçar?')).toBeVisible();
+    await fotografar(page, info, '01-inicio');
+
+    const tipos = new Set<string>();
+    let primeira = true;
+    await conversar(page, ROTEIRO, {
+      antes: async (id, turno) => {
+        const [tipo = id] = id.split(':');
+        const novo = !tipos.has(tipo);
+        if (novo) {
+          tipos.add(tipo);
+          // O foco é o que rola até a pergunta nova; a primeira já está no alto.
+          if (!primeira) await expect(turno.locator('h2')).toBeFocused();
+          const ordem = String(tipos.size).padStart(2, '0');
+          await fotografar(page, info, `02-pergunta-${ordem}-${tipo}`);
+        }
+        primeira = false;
+      },
+    });
+    await expect(resultado(page)).toBeVisible();
+    await fotografar(page, info, '03-resultado', { inteira: true });
+
+    // Os PDFs não mudam com a largura: saem uma vez só.
+    const comPdf = width === LARGURAS[0];
+    if (comPdf) {
+      await baixarPdf(page, arquivo(info, 'proposta.pdf'));
+      await baixarPdf(page, arquivo(info, 'proposta-detalhada.pdf'), { detalhado: true });
+    }
+
+    const lista = page
+      .locator('details')
+      .filter({ has: page.locator('summary', { hasText: 'Lista de compras' }) });
+    await lista.evaluate((e) => ((e as HTMLDetailsElement).open = true));
+    await fotografar(page, info, '04-lista-de-compras', { inteira: true });
+    if (comPdf) {
+      await botao(lista, 'Gerar PDF da lista').click();
+      await expect(lista.getByText('Lista pronta.')).toBeVisible();
+      const espera = page.waitForEvent('download');
+      await botao(lista, 'Baixar lista').click();
+      await (await espera).saveAs(arquivo(info, 'lista-de-compras.pdf'));
+    }
+
+    await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+    await expect(secao(page, 'Cliente e região')).toBeVisible();
+    await fotografar(page, info, '05-edicao-avancada', { inteira: true });
+
+    await page.goto('./#/config');
+    await expect(titulo(page, 'Configurações')).toBeVisible();
+    await secao(page, 'Quanto custa o seu dia').getByText('Mais ajustes').click();
+    await fotografar(page, info, '06-configuracoes-do-dia', { inteira: true });
+  });
+}

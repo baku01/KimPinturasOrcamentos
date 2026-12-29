@@ -17,6 +17,7 @@ import { MODELOS } from '../ia';
 import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
 import { Localizar } from './Localizar';
+import { PerfilDoDia } from './PerfilDoDia';
 import { CampoEscolha, CampoNumero, CampoTexto } from './campos';
 import { NOME_PROVEDOR, anunciar, focar, hojeIso, mensagemDeErro, useAviso } from './comum';
 
@@ -31,6 +32,10 @@ type Veiculo = NonNullable<Config['veiculo']>;
 const emCentavos = (reais: number | null) => (reais === null ? Number.NaN : Math.round(reais * 100));
 const emReais = (centavos: number | undefined) =>
   centavos === undefined || Number.isNaN(centavos) ? null : centavos / 100;
+
+export function trocarProvedor(config: Config, provedor: Provedor | null): Config {
+  return config.provedor === provedor ? config : { ...config, provedor, avisoIaVisto: false };
+}
 
 /** `voltar` é o id do orçamento de onde a pessoa veio configurar o deslocamento. */
 export function TelaConfig({ voltar }: { voltar: string | null }) {
@@ -115,7 +120,8 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
   return (
     <>
       <h1 tabIndex={-1}>Configurações</h1>
-      <p role="status" className={aviso ? 'aviso fixo' : 'nota'}>{aviso}</p>
+      {/* Sobreposto: o que chega depois do toque não pode mudar o lugar de nada. */}
+      <p role="status" className={aviso ? 'aviso flutua' : 'flutua'}>{aviso}</p>
 
       <section className="bloco" aria-labelledby="titulo-prestador">
         <h2 id="titulo-prestador">Seus dados</h2>
@@ -126,6 +132,8 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
           <CampoTexto rotulo="Seu contato" valor={config.prestador.contato} aoMudar={prestador('contato')} />
         </div>
       </section>
+
+      <PerfilDoDia perfil={config.perfil} aoMudar={(perfil) => mudar({ ...config, perfil })} />
 
       <section className="bloco" aria-labelledby="titulo-saida">
         <h2 id="titulo-saida" tabIndex={-1}>De onde você sai</h2>
@@ -194,7 +202,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
             casas={2}
             reais
             aoMudar={(v) => veiculo({ outrosPorDia: emCentavos(v) })}
-            descricao="Por exemplo, pedágio e estacionamento. Em branco conta como zero."
+            descricao="Só pedágio e estacionamento. Em branco conta como zero."
           />
         </div>
         {temVolta ? (
@@ -204,12 +212,16 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
 
       <section className="bloco" aria-labelledby="titulo-chave">
         <h2 id="titulo-chave" tabIndex={-1}>IA (opcional)</h2>
+        <p>
+          A IA monta o orçamento conversando com você e cota materiais em lojas da região.
+          Cada mensagem e cada cotação são cobradas na sua conta no provedor.
+        </p>
         <CampoEscolha
           rotulo="Provedor de IA"
           valor={provedor ?? ''}
           aoMudar={(v) => {
             setChave('');
-            mudar({ ...config, provedor: v === '' ? null : (v as Provedor) });
+            mudar(trocarProvedor(config, v === '' ? null : (v as Provedor)));
           }}
         >
           <option value="">Não usar</option>

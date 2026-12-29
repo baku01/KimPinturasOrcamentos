@@ -2,7 +2,18 @@
 // A chave de API fica à parte e nunca entra em orçamento,
 // configuração ou exportação.
 import { z } from 'zod';
-import type { Orcamento, Prestador, Provedor, Centavos, Regiao } from './tipos';
+import type { Diagnostico, RespostasGuia } from './guia/tipos';
+import type {
+  MensagemConversa,
+  Orcamento,
+  PerfilProfissional,
+  Prestador,
+  Provedor,
+  Centavos,
+  Regiao,
+} from './tipos';
+
+export type { PerfilProfissional };
 
 // Sem `Function` na validação: a CSP do site não permite.
 z.config({ jitless: true });
@@ -13,6 +24,8 @@ export interface Config {
   prestador: Prestador;
   base: Regiao | null; // de onde o prestador sai para as obras
   veiculo: { consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos } | null;
+  perfil: PerfilProfissional | null; // não vai na cópia de segurança nem para a IA
+  avisoIaVisto: boolean; // o aviso de que o texto vai ao provedor já apareceu
 }
 
 export class ErroArmazenamento extends Error {
@@ -26,6 +39,8 @@ const PREFIXO_ORCAMENTO = 'orc:v1:orcamento:';
 const CHAVE_CONFIG = 'orc:v1:config';
 const PREFIXO_RASCUNHO = 'orc:v1:rascunho:';
 const FORMATO_COPIA = 'orcamentos-de-pintura';
+const MAX_MENSAGENS = 200;
+const MAX_TEXTO_MENSAGEM = 2000;
 const chaveDe = (provedor: Provedor) => `orc:v1:chave:${provedor}`;
 
 // --- esquemas -------------------------------------------------------------
@@ -50,8 +65,9 @@ const origem = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('loja'), nome: texto, url, data: texto }),
   z.object({ tipo: z.literal('ia'), provedor, url, data: texto }),
 ]);
+const centavosOuNulo = z.number().int().nonnegative().nullable();
 const preco = z.object({
-  centavos: z.number().int().nonnegative().nullable(),
+  centavos: centavosOuNulo,
   origem: origem.nullable(),
 });
 const medidas = z.discriminatedUnion('tipo', [
@@ -62,6 +78,12 @@ const medidas = z.discriminatedUnion('tipo', [
     peDireitoM: numero,
   }),
   z.object({ tipo: z.literal('area'), areaM2: numero }),
+  // Aqui null é "não informado" e continua null.
+  z.object({
+    tipo: z.literal('direto'),
+    paredesM2: z.number().nullable(),
+    tetoM2: z.number().nullable(),
+  }),
 ]);
 const prestador = z.object({ nome: texto, documento: texto, contato: texto });
 
@@ -74,8 +96,166 @@ const regiao = z.object({
 // Campo em branco vale NaN, como nas demais medidas; quem usa confere antes de calcular.
 const veiculo = z.object({ consumoKmPorL: numero, precoLitro: numero, outrosPorDia: numero });
 
+// --- respostas do orçamento guiado ----------------------------------------
+// Toda chave precisa estar aqui: o zod descarta em silêncio o que não conhece.
+
+const medida = z.number().nullable(); // null = ainda não informado
+const parte = z.union([
+  z.literal('pontos'),
+  z.literal(25),
+  z.literal(50),
+  z.literal(75),
+  z.literal(100),
+]);
+const teto = z.enum(['bom', 'igual', 'mofo', 'descascando', 'umidade']);
+const diagnostico: z.ZodType<Diagnostico> = z.object({
+  condicoes: z.array(
+    z.object({
+      condicao: z.enum([
+        'nova',
+        'conservada',
+        'pequenas',
+        'muitas',
+        'descascando',
+        'buracos',
+        'manchas',
+        'mofo',
+        'umidade',
+        'po',
+        'textura',
+        'nao-sei',
+      ]),
+      parte,
+    }),
+  ),
+  brilho: z.boolean(),
+  liso: z.boolean(),
+  cor: z.enum(['parecida', 'escura-clara', 'clara-escura', 'viva']),
+  corNova: texto.optional(),
+});
+const tamanho = z.discriminatedUnion('modo', [
+  z.object({
+    modo: z.literal('medidas'),
+    comprimentoM: medida,
+    larguraM: medida,
+    alturaM: medida,
+  }),
+  z.object({ modo: z.literal('direto'), paredesM2: medida, tetoM2: medida }),
+  z.object({
+    modo: z.literal('olho'),
+    referencia: texto,
+    ajuste: z.object({ comprimentoM: numero, larguraM: numero, alturaM: numero }).optional(),
+  }),
+]);
+const vaos = z.object({ quantidade: numero, larguraM: numero, alturaM: numero });
+
+const respostas: z.ZodType<RespostasGuia> = z.object({
+  teto: teto.nullable(),
+  tetoParte: parte.optional(),
+  imovel: z.enum(['casa', 'apartamento', 'comercio', 'outro']).nullable(),
+  elementos: z.array(
+    z.enum([
+      'paredes-internas',
+      'tetos',
+      'paredes-externas',
+      'fachada',
+      'muro',
+      'portas',
+      'janelas',
+      'grades',
+      'portoes',
+      'pisos',
+      'outros',
+    ]),
+  ),
+  jeitoDeMedir: z.enum(['medidas', 'direto', 'olho']).nullable(),
+  comodos: z.array(
+    z.object({
+      id: texto,
+      tipo: z.enum(['quarto', 'sala', 'cozinha', 'banheiro', 'corredor', 'garagem', 'outro']),
+      nome: texto,
+      tamanho: tamanho.nullable(),
+      portas: vaos,
+      janelas: vaos,
+      azulejoAteM: medida,
+      diagnostico: diagnostico.optional(),
+      teto: teto.optional(),
+      tetoParte: parte.optional(),
+      corNova: texto.optional(),
+    }),
+  ),
+  paredes: diagnostico.nullable(),
+  externas: z.array(
+    z.object({
+      id: texto,
+      elemento: z.enum(['paredes-externas', 'fachada', 'muro', 'outros']),
+      nome: texto,
+      larguraM: medida,
+      alturaM: medida,
+      areaM2: medida,
+      diagnostico: diagnostico.nullable(),
+    }),
+  ),
+  pecas: z.array(
+    z.object({
+      id: texto,
+      elemento: z.enum(['portas', 'janelas', 'grades', 'portoes']),
+      quantidade: numero,
+      larguraM: numero,
+      alturaM: numero,
+      material: z.enum(['madeira', 'ferro']),
+      forma: z.enum(['com-batente', 'sem-batente', 'veneziana', 'vazada', 'chapa']),
+      estado: z.enum(['nova', 'boa', 'ruim', 'ferrugem']),
+      acabamento: z.enum(['esmalte', 'verniz']),
+    }),
+  ),
+  pisoM2: medida,
+  moveis: z.enum(['vazio', 'poucos', 'muitos']).nullable(),
+  horasMoveis: medida,
+  consertoAntes: z.boolean(),
+  horasBuracos: medida,
+  protegerPiso: z.boolean().nullable(),
+  execucao: z.enum(['normal', 'dificil', 'muito-dificil']).nullable(),
+  andaime: z
+    .union([z.object({ alturaM: medida, meses: numero }), z.literal('nao')])
+    .nullable(),
+  materiais: z.enum(['profissional', 'cliente']).nullable(),
+  respondidas: z.array(texto),
+  descartados: z.array(texto),
+});
+
+// --- orçamento e configuração ---------------------------------------------
+
+const equipe = z.object({
+  voce: centavosOuNulo,
+  outros: z.array(
+    z.object({
+      id: texto,
+      funcao: z.enum(['pintor', 'ajudante']),
+      quantidade: numero,
+      diaria: centavosOuNulo,
+    }),
+  ),
+  transporteDia: numero,
+  alimentacaoDia: numero,
+  despesasDia: numero,
+  jornadaH: numero,
+  rendimentoExtraPct: numero,
+  diasInformados: z.number().nullable(),
+});
+
+// Sem limites aqui: conversa longa é aparada ao gravar, nunca recusa o orçamento.
+const mensagem = z.object({
+  id: texto,
+  de: z.enum(['pessoa', 'ia']),
+  texto,
+  anotado: z.array(texto).optional(),
+  supostos: z.array(texto).optional(),
+  recusados: z.array(texto).optional(),
+});
+
 const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
-  versao: z.literal(1),
+  versao: z.union([z.literal(1), z.literal(2)]),
   id: texto.min(1),
   criadoEm: texto,
   atualizadoEm: texto,
@@ -88,6 +268,7 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
       nome: texto,
       medidas,
       vaos: z.array(z.object({ id: texto, larguraM: numero, alturaM: numero, quantidade: numero })),
+      incerteza: z.object({ paredesPct: numero, tetoPct: numero }).optional(),
     }),
   ),
   servicos: z.array(
@@ -96,7 +277,7 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
       catalogoId: texto.nullable(),
       nome: texto,
       ambienteId: texto,
-      superficie: z.enum(['paredes', 'teto', 'area']),
+      superficie: z.enum(['paredes', 'teto', 'area', 'piso']),
       demaos: numero,
       demaosPadrao: numero,
       consumos: z.array(z.object({ insumoId: texto, porDemaoM2: numero })),
@@ -105,6 +286,10 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
         z.object({ modo: z.literal('hora') }),
         z.object({ modo: z.literal('m2'), preco }),
       ]),
+      parteArea: numero.optional(),
+      fatorHoras: numero.optional(),
+      motivo: texto.optional(),
+      guia: texto.optional(),
     }),
   ),
   insumos: z.array(
@@ -114,6 +299,7 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
       unidade: z.enum(['L', 'kg', 'un']),
       perdaPct: numero,
       embalagens: z.array(z.object({ id: texto, tamanho: numero, preco })),
+      fornecedor: z.enum(['profissional', 'cliente', 'jatem']).optional(),
     }),
   ),
   funcoes: z.array(z.object({ id: texto, nome: texto, precoHora: preco })),
@@ -126,14 +312,55 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
       catalogoId: texto.optional(),
       unidade: texto.optional(),
       deslocamento: veiculo.extend({ kmIdaVolta: numero, kmEstimado: z.boolean() }).optional(),
+      porVisita: z.literal(true).optional(),
+      guia: texto.optional(),
     }),
   ),
-  percentuais: z.object({ despesasPct: numero, impostoPct: numero, lucroPct: numero }),
+  percentuais: z.object({
+    despesasPct: numero,
+    impostoPct: numero,
+    lucroPct: numero,
+    reservaPct: numero.optional(),
+  }),
+  horasFixas: z
+    .array(
+      z.object({
+        id: texto,
+        descricao: texto,
+        horasPintor: numero,
+        horasAjudante: numero,
+        motivo: texto.optional(),
+        guia: texto.optional(),
+      }),
+    )
+    .optional(),
+  equipe: equipe.optional(),
+  valorFinal: centavosOuNulo.optional(),
   validadeDias: numero,
   condicoesPagamento: texto,
   inicioPrevisto: texto,
   terminoPrevisto: texto,
   observacoes: texto,
+  materiaisPor: z.enum(['profissional', 'cliente']).optional(),
+  guia: respostas.optional(),
+  // Conversa ilegível é descartada sozinha: o orçamento continua abrindo.
+  conversa: z.array(mensagem).optional().catch(undefined),
+});
+
+const perfil: z.ZodType<PerfilProfissional> = z.object({
+  diaria: centavosOuNulo,
+  rendaMensal: centavosOuNulo,
+  diasMes: numero,
+  transporteDia: numero,
+  alimentacaoDia: numero,
+  ajudantes: numero,
+  diariaAjudante: centavosOuNulo,
+  jornadaH: numero,
+  despesasMes: z.object({ ferramentas: numero, equipamentos: numero, outras: numero }),
+  reservaPct: numero,
+  lucroPct: numero,
+  impostoPct: numero,
+  rendimentoExtraPct: numero,
 });
 
 const esquemaConfig: z.ZodType<Config> = z.object({
@@ -143,6 +370,8 @@ const esquemaConfig: z.ZodType<Config> = z.object({
   // Ausentes em configuração gravada antes: continuam válidas.
   base: regiao.nullable().default(null),
   veiculo: veiculo.nullable().default(null),
+  perfil: perfil.nullable().default(null),
+  avisoIaVisto: z.boolean().default(false),
 });
 
 const esquemaCopia = z.object({
@@ -227,9 +456,41 @@ export function obter(id: string): Orcamento | null {
   return interpretar(ler('localStorage', PREFIXO_ORCAMENTO + id), esquemaOrcamento);
 }
 
+/**
+ * Algum campo do orçamento guiado, que uma versão antiga do app ignoraria, mostrando outro
+ * preço. Ela recusa a versão 2.
+ */
+function usaCampoNovo(o: Orcamento): boolean {
+  const presente = (...valores: unknown[]) => valores.some((v) => v !== undefined);
+  return (
+    presente(o.equipe, o.materiaisPor, o.guia, o.percentuais.reservaPct) ||
+    (o.valorFinal ?? null) !== null ||
+    (o.horasFixas?.length ?? 0) > 0 ||
+    o.ambientes.some((a) => a.medidas.tipo === 'direto' || presente(a.incerteza)) ||
+    o.servicos.some(
+      (s) => s.superficie === 'piso' || presente(s.parteArea, s.fatorHoras, s.motivo, s.guia),
+    ) ||
+    o.insumos.some((i) => presente(i.fornecedor)) ||
+    o.extras.some((x) => presente(x.porVisita, x.guia))
+  );
+}
+
+/** A conversa longa perde as mensagens mais antigas e o fim de um texto enorme. */
+const aparar = (conversa: MensagemConversa[]): MensagemConversa[] =>
+  conversa
+    .slice(-MAX_MENSAGENS)
+    .map((m) => ({ ...m, texto: m.texto.slice(0, MAX_TEXTO_MENSAGEM) }));
+
+const paraGravar = (o: Orcamento): string =>
+  JSON.stringify({
+    ...o,
+    versao: usaCampoNovo(o) ? 2 : o.versao,
+    conversa: o.conversa && aparar(o.conversa),
+  });
+
 export function salvar(o: Orcamento): void {
   // Valida o que será lido depois: nada é salvo se não puder ser reaberto.
-  const valido = interpretar(JSON.stringify(o), esquemaOrcamento);
+  const valido = interpretar(paraGravar(o), esquemaOrcamento);
   if (!valido) throw new ErroArmazenamento('Orçamento com dados inválidos: não foi salvo.');
   gravar('localStorage', PREFIXO_ORCAMENTO + valido.id, JSON.stringify(valido));
 }
@@ -256,7 +517,7 @@ export function lerRascunho(id: string): Orcamento | null {
  */
 export function gravarRascunho(o: Orcamento): boolean {
   try {
-    const texto = JSON.stringify(o);
+    const texto = paraGravar(o);
     if (!interpretar(texto, esquemaOrcamento)) return false;
     gravar('localStorage', PREFIXO_RASCUNHO + o.id, texto);
     return true;
@@ -290,6 +551,8 @@ export function lerConfig(): Config {
       prestador: { nome: '', documento: '', contato: '' },
       base: null,
       veiculo: null,
+      perfil: null,
+      avisoIaVisto: false,
     }
   );
 }
@@ -326,12 +589,13 @@ export function chaveLembrada(p: Provedor): boolean {
 // --- cópia de segurança ---------------------------------------------------
 
 /**
- * A configuração (base e veículo) não entra. Do extra de deslocamento saem também os km e os
- * dados do veículo usados na conta; a linha com dias e custo continua.
+ * A configuração (base e veículo) e a conversa não entram. Do extra de deslocamento saem também
+ * os km e os dados do veículo usados na conta; a linha com dias e custo continua.
  */
 export function exportarDados(): string {
   const orcamentos = listar().map((o) => ({
     ...o,
+    conversa: undefined,
     extras: o.extras.map((x) => ({ ...x, deslocamento: undefined })),
   }));
   return JSON.stringify({ formato: FORMATO_COPIA, versao: 1, orcamentos }, null, 2);
@@ -355,12 +619,15 @@ export function importarDados(json: string): { importados: number; ignorados: nu
   let importados = 0;
   let ignorados = 0;
   for (const item of copia.data.orcamentos) {
-    const orcamento = esquemaOrcamento.safeParse(item);
+    // A conversa não vem de arquivo: o que vier é ignorado.
+    const semConversa =
+      typeof item === 'object' && item !== null ? { ...item, conversa: undefined } : item;
+    const orcamento = esquemaOrcamento.safeParse(semConversa);
     if (!orcamento.success || ler('localStorage', PREFIXO_ORCAMENTO + orcamento.data.id) !== null) {
       ignorados++;
       continue;
     }
-    gravar('localStorage', PREFIXO_ORCAMENTO + orcamento.data.id, JSON.stringify(orcamento.data));
+    gravar('localStorage', PREFIXO_ORCAMENTO + orcamento.data.id, paraGravar(orcamento.data));
     importados++;
   }
   return { importados, ignorados };

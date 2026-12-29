@@ -12,18 +12,21 @@ O resto daqueles documentos continua valendo.
 3. **Embalagem de referência:** tamanho 1 (L, kg ou un) ao preço unitário SINAPI. Se o
    insumo tiver alguma embalagem com preço de outra origem, as de referência são ignoradas.
    Embalagens sem preço são ignoradas se houver outra com preço; se nenhuma tiver, pendência.
+   No guia, a conta das latas de tinta de parede e teto é por insumo e cor. Ambientes da mesma
+   cor compartilham as latas. Cada cor tem seu consumo, suas embalagens e seu subtotal.
 4. **Mão de obra:** por serviço, por hora (padrão, SINAPI) ou por m² (digitada). Sem diária.
 5. **Percentuais:** seção 1.6 da pesquisa. Padrões 4%, 7,4% e 0%, com aviso para conferir.
 6. **Pendência:** `total` é `null` e `parcial` traz o valor com o que é conhecido, já com
-   percentuais. O PDF fica bloqueado. Pagamento e datas em branco só geram aviso.
+   percentuais. Se faltar medida, a pendência identifica ambiente e superfície. O PDF fica
+   bloqueado tanto na conversa quanto na edição avançada. Pagamento e datas em branco só geram aviso.
 7. **PDF:** despesas, lucro e imposto aparecem numa linha só, "Despesas, impostos e
    lucro" = total − custo direto. A tela mostra os três separados.
-8. **IA monta o orçamento:** a partir da descrição e dos ambientes, escolhe serviços do
+8. **Sugestão da IA na edição avançada:** a partir da descrição e dos ambientes, escolhe serviços do
    catálogo e procura preços. Nada é aplicado sem o usuário aceitar.
 9. **Modelos:** Anthropic `claude-sonnet-5-6` (padrão) e `claude-opus-5-6`; OpenAI
    `gpt-6.2-sol` (padrão) e `gpt-6-luna`. Sem `fallbacks`, para não cobrar outro modelo.
    Rótulo: "OpenAI (mesma chave de API do Codex)".
-10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves.
+10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves nem conversas.
 11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
     `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
 12. **PWA (R12):** service worker próprio e pequeno, sem depender de plugin. Pré-carrega
@@ -38,7 +41,9 @@ O resto daqueles documentos continua valendo.
     sobreviver a aba fechada ou app encerrado no celular. Salvar, descartar ou excluir só
     apaga o rascunho do mesmo id. Substitui a seção 4.2 da arquitetura.
 15. **Sugestão da IA vale para a região do pedido:** se a região mudar antes de aplicar, a
-    aplicação é bloqueada, com aviso.
+    aplicação é bloqueada, com aviso. Trocar a cidade ou a UF também remove os preços de origem
+    `ia` já aplicados. Volta a referência da UF quando disponível. Preços digitados ou de origem
+    `loja` são mantidos.
 16. **Item inválido da IA** é descartado sozinho e contado nos avisos; o resto da resposta,
     já cobrada, é aproveitado.
     Limite de saída: 32.000 tokens nos dois provedores (substitui 16.000 da arquitetura).
@@ -71,6 +76,16 @@ O resto daqueles documentos continua valendo.
     CEP, só se a cidade e a UF conferirem; centro da cidade. No último caso a tela diz que a
     posição é aproximada, e o deslocamento pede os km digitados se saída e obra coincidirem.
     A rua vem do CEP, nunca do endereço da obra digitado, e o aviso de privacidade cita isso.
+
+21. **Orçamento guiado (R16 a R20):** contrato em `orcamento-guiado.md`, que prevalece sobre este
+    documento. Substitui a decisão 4 ("sem diária") quando o orçamento tem equipe, e a decisão 7:
+    o PDF padrão vira proposta, sem custos internos e sem origem dos preços.
+
+22. **Conversa livre com IA:** contrato em `conversa-ia.md`. A IA preenche as respostas do guia; o
+    app calcula. A busca de preços da decisão 8 continua, agora também a partir da conversa.
+    Em 28/12/2026 o usuário pediu um módulo mais simples, que faça o mesmo e também **cote os
+    materiais em lojas da região**: a cotação virou a ação principal da conversa, usa as lojas do
+    mapa e só aceita preço com página.
 
 ## Tipos (`src/tipos.ts`)
 
@@ -146,7 +161,12 @@ extra gera pendência `dado`.
 
 ```ts
 // calculo.ts
-export function calcular(e: EntradaCalculo): Resultado;
+export interface MaterialPorCor extends LinhaMaterial { cor: string | null; rotulo: string }
+export interface ResultadoCalculo extends Resultado {
+  materiais: (LinhaMaterial & { cores?: MaterialPorCor[] })[];
+}
+export function calcular(e: EntradaCalculo | Orcamento): ResultadoCalculo;
+export function materiaisPorCor(r: Resultado): MaterialPorCor[];
 
 // padroes.ts (puras; ids por crypto.randomUUID)
 export interface ServicoCatalogo { id: string; nome: string; categoria: 'acabamento' | 'preparo'; demaosPadrao: number }
@@ -159,7 +179,7 @@ export function removerServico(o: Orcamento, servicoId: string): Orcamento; // t
 export const EXTRAS_SUGERIDOS: { id: string; nome: string; unidade: string }[];
 export function novoExtra(extraId: string, uf: string | null): Extra;       // quantidade 0: pendente até informar
 export function superficiesDoServico(catalogoId: string): { superficies: Superficie[]; ambiente: 'interno' | 'externo' | 'qualquer' };
-export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento;          // só troca preço nulo ou de referência
+export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento;          // preços nulos, referências e cotações da região anterior
 
 // armazenamento.ts: seção 4.2 da arquitetura, com Config acrescida de `prestador: Prestador`, e
 export function exportarDados(): string;

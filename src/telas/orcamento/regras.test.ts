@@ -1,20 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { calcular } from '../../calculo';
-import { PRESETS, aplicarRegiao, novoOrcamento } from '../../padroes';
+import { vaosPadrao } from '../../guia/medidas';
+import { montar } from '../../guia/montar';
+import { novasRespostas } from '../../guia/perguntas';
+import type { Comodo } from '../../guia/tipos';
+import { PRESETS, aplicarRegiao, novoOrcamento, removerServico } from '../../padroes';
 import type { Ambiente, Orcamento, Preco } from '../../tipos';
+import { PERFIL_INICIAL } from '../perfil';
 import {
   TODOS,
   acharDeslocamento,
   alertaDeKm,
   aplicarPlano,
   calcularViagem,
+  composicaoDoPreco,
   custoDigitado,
+  definirCor,
   definirEmbalagem,
+  desfazerResolvido,
   detalheDoRascunho,
   editarDeslocamento,
   kmDesatualizado,
   kmEstimadoPara,
   gruposPendentes,
+  incluirDoAviso,
   mensagemDoPlano,
   mudancasDaViagem,
   nomeNovoAmbiente,
@@ -26,6 +35,7 @@ import {
   rascunhoTemConteudo,
   referenciaPorUnidade,
   removerAmbiente,
+  resolvidos,
   restaurarDeslocamento,
   rotuloDoRascunho,
   trocarMedida,
@@ -108,8 +118,8 @@ describe('planejarServicos', () => {
     expect(precisaEscolherSuperficie(ids)).toBe(true);
     const plano = planejarServicos(com(comodo), 'sala', ids, 'teto');
     expect(plano.itens.map((i) => `${i.catalogoId}:${i.superficie}`)).toEqual([
-      'selador-interno:teto',
-      'massa-corrida:teto',
+      'selador-teto:teto',
+      'massa-corrida-teto:teto',
     ]);
     expect(plano.ignorados.join()).toContain('é de parede, não vai no teto');
   });
@@ -150,8 +160,8 @@ describe('planejarServicos', () => {
     expect(planejarServicos(com(comodo), 'sala', ids, 'teto').oferta).toContain('não vai no teto');
     const aceito = planejarServicos(com(comodo), 'sala', ids, 'teto', true);
     expect(aceito.itens.map((i) => i.catalogoId)).toEqual([
-      'selador-interno',
-      'massa-corrida',
+      'selador-teto',
+      'massa-corrida-teto',
       'pintura-teto',
     ]);
     expect(planejarServicos(com(comodo), 'sala', ids, 'paredes').oferta).toBeNull();
@@ -230,6 +240,18 @@ describe('resumo, nomes e rascunho', () => {
     expect(gruposPendentes(o, calcular(o))).toMatchObject({ materiais: true, maoDeObra: true });
   });
 
+  it('material que o cliente compra não deixa o grupo pendente', () => {
+    const o = incluir(com(comodo), 'sala', ['pintura-parede-interna']);
+    expect(gruposPendentes(o, calcular(o)).materiais).toBe(true); // sem preço, pende
+    const doCliente: Orcamento = {
+      ...o,
+      insumos: o.insumos.map((i) => ({ ...i, fornecedor: 'cliente' as const })),
+    };
+    const r = calcular(doCliente);
+    expect(r.materiais.every((m) => m.subtotal === null)).toBe(true);
+    expect(gruposPendentes(doCliente, r).materiais).toBe(false);
+  });
+
   it('não repete o nome padrão', () => {
     expect(nomeNovoAmbiente([])).toBe('Ambiente 1');
     expect(nomeNovoAmbiente([{ ...comodo, nome: 'Ambiente 2' }])).toBe('Ambiente 3');
@@ -290,6 +312,27 @@ describe('deslocamento', () => {
     expect(outroKm.extras).toHaveLength(1);
     // Recalcular refaz o resto e não toca no custo digitado.
     expect(calcularCom(outroKm)?.extra.preco.centavos).toBe(9999);
+  });
+
+  it('com equipe os dias seguem o prazo até a pessoa digitar', () => {
+    const equipe = {
+      voce: 20_000,
+      outros: [],
+      transporteDia: 0,
+      alimentacaoDia: 0,
+      despesasDia: 0,
+      jornadaH: 8,
+      rendimentoExtraPct: 80,
+      diasInformados: null,
+    };
+    const comServico = incluir({ ...obra, equipe }, 'sala', ['pintura-parede-interna']);
+    const feito = calcularCom(comServico);
+    expect(feito?.extra.porVisita).toBe(true);
+    const comKm = editarDeslocamento(feito?.orcamento ?? obra, { km: 30 }, '2000-01-01');
+    expect(acharDeslocamento(comKm)?.porVisita).toBe(true);
+    const digitado = editarDeslocamento(comKm, { dias: 4 }, '2000-01-01');
+    expect(acharDeslocamento(digitado)?.porVisita).toBeUndefined();
+    expect(acharDeslocamento(digitado)?.quantidade).toBe(4);
   });
 
   it('avisa na confirmação o que troca os dias e o que continua', () => {
@@ -353,5 +396,157 @@ describe('deslocamento', () => {
 
   it('não calcula sem os dados do veículo', () => {
     expect(calcularViagem(obra, calcular(obra), { base, veiculo: null }, '2000-01-01')).toBeNull();
+  });
+});
+
+describe('piso e cômodo medido em m²', () => {
+  const emM2: Ambiente = {
+    id: 'quarto',
+    nome: 'Quarto',
+    medidas: { tipo: 'direto', paredesM2: 30, tetoM2: null },
+    vaos: [],
+  };
+
+  it('serviço de piso entra no piso, sem depender de parede ou teto', () => {
+    const o = incluir(com(comodo), 'sala', ['protecao-piso']);
+    expect(lugares(o)).toEqual(['protecao-piso@sala:piso']);
+  });
+
+  it('só entra o que tem a área informada', () => {
+    const ids = ['pintura-parede-interna', 'pintura-teto'];
+    const plano = planejarServicos(com(emM2), 'quarto', ids, 'paredes');
+    expect(plano.itens).toEqual([
+      { catalogoId: 'pintura-parede-interna', ambienteId: 'quarto', superficie: 'paredes' },
+    ]);
+    expect(plano.ignorados.join()).toContain('área de teto');
+  });
+
+  it('trocar para m² deixa as duas áreas em branco', () => {
+    const o = trocarMedida(com(comodo), 'sala', 'direto');
+    expect(o.ambientes[0]?.medidas).toEqual({ tipo: 'direto', paredesM2: null, tetoM2: null });
+  });
+});
+
+describe('mudanças feitas no resultado da conversa', () => {
+  const perfil = { ...PERFIL_INICIAL, diaria: 20000 };
+  const quarto = (id: string): Comodo => ({
+    id,
+    tipo: 'quarto',
+    nome: id,
+    tamanho: { modo: 'medidas', comprimentoM: 3, larguraM: 4, alturaM: 2.5 },
+    ...vaosPadrao('quarto'),
+    azulejoAteM: null,
+  });
+  const montado = (...comodos: Comodo[]): Orcamento =>
+    montar(
+      novoOrcamento('2000-01-01'),
+      {
+        ...novasRespostas(),
+        elementos: ['paredes-internas'],
+        jeitoDeMedir: 'medidas',
+        comodos,
+        paredes: {
+          condicoes: [{ condicao: 'descascando', parte: 25 }],
+          brilho: false,
+          liso: false,
+          cor: 'parecida',
+        },
+      },
+      perfil,
+    );
+
+  it('o serviço incluído pelo aviso volta com a parte e o motivo do guia', () => {
+    const o = montado(quarto('quarto-1'));
+    const antes = o.servicos.find((s) => s.catalogoId === 'raspagem');
+    const sem = removerServico(o, antes?.id ?? '');
+    const com = incluirDoAviso(sem, 'raspagem', 'quarto-1', 'paredes', perfil);
+    expect(com.servicos).toHaveLength(o.servicos.length);
+    expect(com.servicos.find((s) => s.catalogoId === 'raspagem')).toMatchObject({
+      parteArea: 0.25,
+      motivo: antes?.motivo,
+      guia: antes?.guia,
+    });
+  });
+
+  it('a cor de um cômodo não vale para os outros, e ele segue o geral', () => {
+    const o = montado(quarto('quarto-1'), quarto('quarto-2'));
+    const pintado = definirCor(o, 'quarto-2', 'Areia');
+    expect(pintado.guia?.comodos.map((c) => c.corNova)).toEqual([undefined, 'Areia']);
+    expect(pintado.guia?.comodos[1]?.diagnostico).toBeUndefined();
+    expect(pintado.guia?.paredes).toBe(o.guia?.paredes);
+    expect(pintado.guia?.respondidas).toBe(o.guia?.respondidas);
+    expect(pintado.servicos).toBe(o.servicos);
+    expect(definirCor(pintado, 'quarto-2', '').guia?.comodos[1]?.corNova).toBe('');
+  });
+
+  const lista = (o: Orcamento) => resolvidos(o, calcular(o));
+  const marcar = (o: Orcamento, id: string, fornecedor: 'cliente' | 'jatem'): Orcamento => ({
+    ...o,
+    insumos: o.insumos.map((i) => (i.id === id ? { ...i, fornecedor } : i)),
+  });
+
+  it('o preço digitado no aviso aparece e se desfaz, voltando a ficar pendente', () => {
+    const o = montado(quarto('quarto-1'));
+    expect(lista(o)).toEqual([]);
+    const [primeiro] = o.insumos;
+    if (!primeiro) throw new Error('sem material');
+    const preco: Preco = { centavos: 5000, origem: { tipo: 'digitado', data: '2000-01-01' } };
+    const com = {
+      ...o,
+      insumos: o.insumos.map((i) => (i === primeiro ? definirEmbalagem(i, 1, preco) : i)),
+    };
+    expect(lista(com)).toMatchObject([{ id: primeiro.id, nome: primeiro.nome }]);
+    expect(lista(com)[0]?.como).toMatch(/^preço R\$\s50,00$/);
+    const desfeito = desfazerResolvido(com, primeiro.id);
+    expect(lista(desfeito)).toEqual([]);
+    expect(calcular(desfeito).pendencias).toEqual(calcular(o).pendencias);
+  });
+
+  it('desfazer "Já tenho" devolve o item a quem compra o material', () => {
+    const eu = montado(quarto('quarto-1'));
+    const id = eu.insumos[0]?.id ?? '';
+    const tenho = marcar(eu, id, 'jatem');
+    expect(lista(tenho)).toMatchObject([{ id, como: 'já tenho' }]);
+    expect(desfazerResolvido(tenho, id).insumos).toEqual(eu.insumos);
+
+    const cliente = montar(eu, { ...(eu.guia ?? novasRespostas()), materiais: 'cliente' }, perfil);
+    expect(lista(cliente)).toEqual([]);
+    expect(desfazerResolvido(marcar(cliente, id, 'jatem'), id).insumos).toEqual(cliente.insumos);
+  });
+});
+
+describe('composição do valor cobrado', () => {
+  // 100,00 de extra, sem despesas nem imposto, 10% de reserva e 20% de lucro: 132,00.
+  const base: Orcamento = {
+    ...novoOrcamento('2000-01-01'),
+    extras: [
+      {
+        id: 'x',
+        descricao: 'Item fictício',
+        quantidade: 1,
+        preco: { centavos: 10000, origem: { tipo: 'digitado', data: '2000-01-01' } },
+      },
+    ],
+    percentuais: { despesasPct: 0, reservaPct: 10, lucroPct: 20, impostoPct: 0 },
+  };
+  const composicao = (valorFinal: number | null) => {
+    const o = { ...base, valorFinal };
+    const { linhas, falta } = composicaoDoPreco(o, calcular(o));
+    const texto = new Map(linhas.map(([nome, v]) => [nome, v.replace(/\s/g, ' ')]));
+    return { falta, texto };
+  };
+
+  it('lucro e margem são os do valor digitado, não os do recomendado', () => {
+    const { falta, texto } = composicao(12000);
+    expect(texto.get('Reserva para imprevistos')).toBe('R$ 10,00');
+    expect(texto.get('Lucro')).toBe('R$ 10,00');
+    expect(texto.get('Margem')).toBe('8,33%');
+    expect(falta).toBe(0);
+  });
+
+  it('abaixo do custo diz quanto falta', () => {
+    const { falta, texto } = composicao(8000);
+    expect(falta).toBe(2000);
+    expect(texto.get('Lucro')).toBe('R$ 0,00');
   });
 });

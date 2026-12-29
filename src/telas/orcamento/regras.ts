@@ -6,6 +6,8 @@ import {
   estimarKmIdaVolta,
   sugerirDias,
 } from '../../deslocamento';
+import { montar } from '../../guia/montar';
+import { GERADO } from '../../guia/perguntas';
 import {
   CATALOGO,
   aplicarRegiao,
@@ -13,6 +15,7 @@ import {
   removerServico,
   superficiesDoServico,
 } from '../../padroes';
+import { efeitoDoValor } from '../../preco';
 import type {
   Ambiente,
   Deslocamento,
@@ -20,11 +23,16 @@ import type {
   Insumo,
   Medidas,
   Orcamento,
+  PerfilProfissional,
   Preco,
   Resultado,
   Superficie,
 } from '../../tipos';
 import { NOME_SUPERFICIE, dataDe, dinheiro, numero } from '../comum';
+
+// Salvar e conversar sem editar a obra não mudam o PDF da proposta nem o da lista.
+export const conteudoDoPdf = (o: Orcamento, detalhado = false) =>
+  JSON.stringify({ ...o, atualizadoEm: '', conversa: undefined, detalhado });
 
 export const TODOS = 'todos';
 export type Onde = 'paredes' | 'teto';
@@ -42,7 +50,9 @@ export function temMedidas({ medidas }: Ambiente): boolean {
   const valores =
     medidas.tipo === 'area'
       ? [medidas.areaM2]
-      : [medidas.comprimentoM, medidas.larguraM, medidas.peDireitoM];
+      : medidas.tipo === 'direto'
+        ? [medidas.paredesM2 ?? 0, medidas.tetoM2 ?? 0]
+        : [medidas.comprimentoM, medidas.larguraM, medidas.peDireitoM];
   return valores.some((v) => v > 0);
 }
 
@@ -63,7 +73,9 @@ export function trocarMedida(o: Orcamento, ambienteId: string, tipo: Medidas['ti
   const medidas: Medidas =
     tipo === 'area'
       ? { tipo, areaM2: 0 }
-      : { tipo, comprimentoM: 0, larguraM: 0, peDireitoM: 0 };
+      : tipo === 'direto'
+        ? { tipo, paredesM2: null, tetoM2: null }
+        : { tipo, comprimentoM: 0, larguraM: 0, peDireitoM: 0 };
   return {
     ...limpo,
     ambientes: limpo.ambientes.map((a) => (a.id === ambienteId ? { ...a, medidas } : a)),
@@ -103,10 +115,20 @@ export function precosPerdidos(antes: Orcamento, depois: Orcamento): string[] {
 
 // --- Serviços -----------------------------------------------------------------------------
 
+// Preparo de parede que tem serviço próprio de teto no catálogo. A pintura é oferecida à parte.
+const NO_TETO: Partial<Record<string, string>> = {
+  'selador-interno': 'selador-teto',
+  'massa-corrida': 'massa-corrida-teto',
+  'textura-interna': 'textura-teto',
+  'fundo-preparador': 'fundo-preparador-teto',
+};
+
 /** Superfícies do cômodo em que o serviço cabe. Serviço externo só cabe nas paredes. */
 function superficiesNoComodo(catalogoId: string): Superficie[] {
   const { superficies, ambiente } = superficiesDoServico(catalogoId);
-  return ambiente === 'externo' ? ['paredes'] : superficies.filter((s) => s !== 'area');
+  if (ambiente === 'externo') return ['paredes'];
+  const noComodo = superficies.filter((s) => s !== 'area');
+  return NO_TETO[catalogoId] === undefined ? noComodo : [...noComodo, 'teto'];
 }
 
 /** Só há o que escolher quando algum serviço cabe tanto na parede quanto no teto. */
@@ -134,7 +156,9 @@ const catalogo = (id: string) => CATALOGO.find((c) => c.id === id);
 function emVariosAmbientes(o: Orcamento, itens: ItemPlanejado[]): string[] {
   const porLugares = new Map<string, string[]>(); // ambientes -> serviços
   for (const catalogoId of new Set(itens.map((i) => i.catalogoId))) {
-    if (superficiesDoServico(catalogoId).ambiente !== 'qualquer') continue;
+    const { superficies, ambiente } = superficiesDoServico(catalogoId);
+    // Preparo de parede ou teto serve a qualquer cômodo: não há o que confirmar.
+    if (ambiente !== 'qualquer' || superficies.includes('paredes')) continue;
     const ids = new Set(itens.filter((i) => i.catalogoId === catalogoId).map((i) => i.ambienteId));
     if (ids.size < 2) continue;
     const lugares = o.ambientes
@@ -164,10 +188,15 @@ export function planejarServicos(
     for (const escolhido of catalogoIds) {
       let catalogoId = escolhido;
       const paredeNoTeto =
-        ambiente.medidas.tipo === 'comodo' &&
+        ambiente.medidas.tipo !== 'area' &&
         escolheSuperficie &&
         onde === 'teto' &&
         escolhido === 'pintura-parede-interna';
+      const parDeTeto =
+        ambiente.medidas.tipo !== 'area' && escolheSuperficie && onde === 'teto'
+          ? NO_TETO[escolhido]
+          : undefined;
+      if (parDeTeto) catalogoId = parDeTeto;
       if (paredeNoTeto && pinturaDeTeto) catalogoId = 'pintura-teto';
       else if (paredeNoTeto) {
         const temPintura = o.servicos.some(
@@ -185,22 +214,36 @@ export function planejarServicos(
       let superficie: Superficie = 'area';
       let duvida = '';
 
-      if (ambiente.medidas.tipo === 'comodo') {
+      const medidas = ambiente.medidas;
+      if (medidas.tipo !== 'area') {
         const possiveis = superficiesNoComodo(catalogoId);
         const primeira = possiveis[0];
         if (!primeira) {
           ignorar('precisa de um ambiente medido por área');
           continue;
         }
-        if (escolheSuperficie && !possiveis.includes(onde)) {
+        // Serviço só de piso não depende da escolha entre parede e teto.
+        const escolhe = escolheSuperficie && !(possiveis.length === 1 && primeira === 'piso');
+        if (escolhe && !possiveis.includes(onde)) {
           ignorar(onde === 'teto' ? 'é de parede, não vai no teto' : 'é de teto, não vai na parede');
           continue;
         }
-        superficie = escolheSuperficie ? onde : primeira;
+        superficie = escolhe ? onde : primeira;
+        // Medido em m²: sem a área daquela parte não há o que calcular. O piso usa a do teto.
+        if (medidas.tipo === 'direto') {
+          if (superficie === 'paredes' && medidas.paredesM2 === null) {
+            ignorar('o ambiente não tem área de parede informada');
+            continue;
+          }
+          if (superficie !== 'paredes' && medidas.tetoM2 === null) {
+            ignorar('o ambiente não tem área de teto informada');
+            continue;
+          }
+        }
         if (uso === 'externo') duvida = 'é serviço de área externa e o ambiente é um cômodo';
       } else {
         if (!superficies.includes('area')) {
-          ignorar('é de teto e só entra em cômodo');
+          ignorar(`é de ${superficies.includes('piso') ? 'piso' : 'teto'} e só entra em cômodo`);
           continue;
         }
         if (uso === 'interno') {
@@ -304,8 +347,14 @@ export function gruposPendentes(
     linhas.some((l) => l.subtotal === null);
   const servico = algum(o.servicos);
   return {
-    materiais: servico || algum(o.insumos) || semValor(r.materiais),
-    maoDeObra: servico || algum(o.funcoes) || semValor(r.maoDeObra),
+    // O material do cliente fica fora do preço: não ter subtotal não é pendência.
+    materiais:
+      servico || algum(o.insumos) || semValor(r.materiais.filter((m) => m.fornecedor !== 'cliente')),
+    maoDeObra:
+      servico ||
+      algum(o.funcoes) ||
+      semValor(r.maoDeObra) ||
+      [...comDado].some((id) => id.startsWith('equipe:')),
     extras: algum(o.extras) || semValor(r.extras),
   };
 }
@@ -401,7 +450,10 @@ export function editarDeslocamento(
   const antes = acharDeslocamento(o);
   const dados = dadosDaViagem(antes);
   const d = parte.km === undefined ? dados : { ...dados, kmIdaVolta: parte.km, kmEstimado: false };
-  const novo = aplicarDeslocamento(o, d, parte.dias ?? antes?.quantidade ?? 0, hoje);
+  // Dias digitados valem como estão; mexendo só no resto, continua seguindo o prazo.
+  const acompanhar = parte.dias === undefined && antes?.porVisita === true;
+  const dias = parte.dias ?? antes?.quantidade ?? 0;
+  const novo = aplicarDeslocamento(o, d, dias, hoje, acompanhar);
   if (parte.centavos !== undefined) {
     return semLinhaVazia(
       comPreco(
@@ -439,7 +491,9 @@ export function calcularViagem(
     precoLitro: v.precoLitro,
     outrosPorDia: v.outrosPorDia || 0,
   };
-  let orcamento = aplicarDeslocamento(o, d, sugerirDias(r) ?? antes?.quantidade ?? 0, hoje);
+  const sugerido = sugerirDias(r);
+  const dias = sugerido ?? antes?.quantidade ?? 0;
+  let orcamento = aplicarDeslocamento(o, d, dias, hoje, sugerido !== null);
   if (antes && custoDigitado(antes)) orcamento = comPreco(orcamento, antes.preco);
   const extra = acharDeslocamento(orcamento);
   return extra ? { orcamento, extra } : null;
@@ -499,4 +553,140 @@ export function alertaDeKm(estimado: number | null, podeRecalcular: boolean): st
       ? 'Toque em Recalcular e digite os km.'
       : 'Toque em Recalcular.';
   return `Atenção: estes km são da região ou do local de saída anterior. ${agora} ${fazer}`;
+}
+
+/**
+ * Do custo ao valor cobrado (o final, ou o recomendado): reserva, lucro, margem e imposto são os
+ * desse valor. `falta` é quanto ele fica abaixo do custo e das despesas.
+ */
+export function composicaoDoPreco(
+  o: Orcamento,
+  r: Resultado,
+): { linhas: [string, string][]; falta: number } {
+  const valor = o.valorFinal ?? r.recomendado;
+  const efeito = efeitoDoValor(o, r, valor);
+  const pendente = gruposPendentes(o, r);
+  const grupo = (falta: boolean, centavos: number) => (falta ? 'Pendente' : dinheiro(centavos));
+  const linhas: [string, string][] = [
+    ['Materiais', grupo(pendente.materiais, r.subtotalMateriais)],
+    ['Mão de obra', grupo(pendente.maoDeObra, r.subtotalMaoDeObra)],
+    ['Extras', grupo(pendente.extras, r.subtotalExtras)],
+    ['Gastos da obra', dinheiro(r.custoDireto)],
+    ['Despesas', dinheiro(r.despesas)],
+    ['Reserva para imprevistos', dinheiro(efeito.reserva)],
+    ['Lucro', dinheiro(efeito.lucro)],
+    ['Margem', `${numero(efeito.margemPct)}%`],
+    ['Imposto', dinheiro(valor - efeito.liquido)],
+  ];
+  if (r.pendencias.length === 0 && efeito.remuneracaoDia !== null) {
+    linhas.push(['Sua diária nesse valor', dinheiro(efeito.remuneracaoDia)]);
+  }
+  return { linhas, falta: Math.max(0, -efeito.sobra) };
+}
+
+// --- Avisos da conversa -------------------------------------------------------------------
+
+/**
+ * "Incluir" de um aviso. O serviço que a pessoa tinha tirado volta pelo guia, com a parte, as
+ * horas, as demãos e o motivo dele; o que o guia não planeja entra como item comum.
+ */
+export function incluirDoAviso(
+  o: Orcamento,
+  catalogoId: string,
+  ambienteId: string,
+  superficie: Superficie,
+  perfil: PerfilProfissional,
+): Orcamento {
+  if (o.guia) {
+    // A mesma chave que `montar` usa para o item.
+    const chave = `serv:${ambienteId}:${superficie}:${catalogoId}`;
+    const guia = {
+      ...o.guia,
+      respondidas: o.guia.respondidas.filter((x) => x !== `${GERADO}${chave}`),
+      descartados: o.guia.descartados.filter((x) => x !== chave),
+    };
+    const montado = montar({ ...o, guia }, guia, perfil);
+    if (montado.servicos.some((s) => s.guia === chave)) return montado;
+  }
+  return adicionarServico(o, catalogoId, ambienteId, superficie);
+}
+
+/**
+ * Cor nova de um cômodo ou área, escolhida no resultado; '' = definir depois. Não muda o preço.
+ * No cômodo ela fica só nele (`Comodo.corNova`), que continua seguindo as paredes em geral.
+ */
+export function definirCor(o: Orcamento, lugarId: string, nome: string): Orcamento {
+  const g = o.guia;
+  if (!g) return o;
+  const comodos = g.comodos.map((c) => (c.id === lugarId ? { ...c, corNova: nome } : c));
+  const externas = g.externas.map((a) => {
+    if (a.id !== lugarId || !a.diagnostico) return a;
+    const diagnostico = { ...a.diagnostico };
+    delete diagnostico.corNova;
+    return { ...a, diagnostico: nome ? { ...diagnostico, corNova: nome } : diagnostico };
+  });
+  return { ...o, guia: { ...g, comodos, externas } };
+}
+
+// --- O que se resolveu no resultado ---------------------------------------------------------
+
+export interface Resolvido {
+  id: string; // do insumo ou do extra
+  nome: string;
+  como: string;
+}
+
+const foiDigitado = (p: Preco): boolean => p.centavos !== null && p.origem?.tipo === 'digitado';
+
+/** 'cliente' ou 'jatem' só neste item, diferente da resposta de "Quem compra o material?". */
+const marcadoAMao = (o: Orcamento, i: Insumo): boolean => {
+  const dele = i.fornecedor ?? 'profissional';
+  return dele !== 'profissional' && dele !== (o.materiaisPor ?? 'profissional');
+};
+
+/**
+ * O que a pessoa respondeu à falta de um preço: quem fornece ou o valor digitado. Sai do
+ * próprio orçamento, para o "Desfazer" continuar ali depois de recarregar.
+ */
+export function resolvidos(o: Orcamento, r: Resultado): Resolvido[] {
+  const usados = new Set(r.materiais.map((m) => m.insumoId));
+  const materiais = o.insumos.flatMap((i): Resolvido[] => {
+    if (!usados.has(i.id)) return [];
+    if (marcadoAMao(o, i)) {
+      const como = i.fornecedor === 'cliente' ? 'o cliente compra' : 'já tenho';
+      return [{ id: i.id, nome: i.nome, como }];
+    }
+    if (i.fornecedor === 'cliente') return []; // do cliente, o preço nem entra
+    const preco = i.embalagens.find((e) => foiDigitado(e.preco))?.preco.centavos ?? null;
+    return preco === null ? [] : [{ id: i.id, nome: i.nome, como: `preço ${dinheiro(preco)}` }];
+  });
+  // O deslocamento tem o seu bloco, com recálculo.
+  const extras = o.extras.flatMap((x): Resolvido[] =>
+    x.deslocamento || x.preco.centavos === null || x.preco.origem?.tipo !== 'digitado'
+      ? []
+      : [{ id: x.id, nome: x.descricao, como: `preço ${dinheiro(x.preco.centavos)}` }],
+  );
+  return [...materiais, ...extras];
+}
+
+/** Volta o item ao que era: quem fornece segue a resposta geral; o preço digitado sai. */
+export function desfazerResolvido(o: Orcamento, id: string): Orcamento {
+  const semValor: Preco = { centavos: null, origem: null };
+  return {
+    ...o,
+    insumos: o.insumos.map((i) => {
+      if (i.id !== id) return i;
+      if (!marcadoAMao(o, i)) {
+        const embalagens = i.embalagens.map((e) =>
+          foiDigitado(e.preco) ? { ...e, preco: semValor } : e,
+        );
+        return { ...i, embalagens };
+      }
+      const novo: Insumo = { ...i };
+      delete novo.fornecedor;
+      if (o.materiaisPor === 'cliente') novo.fornecedor = 'cliente';
+      return novo;
+    }),
+    extras: o.extras.map((x) => (x.id === id ? { ...x, preco: semValor } : x)),
+  };
 }

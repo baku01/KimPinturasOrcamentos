@@ -1,0 +1,535 @@
+// Orçamento guiado: uma pergunta por vez, cada resposta vira uma bolha que dá para mudar. Com
+// chave de IA, a mesma obra também se conta escrevendo. As perguntas e a montagem do orçamento
+// são de src/guia; aqui só se mostra e se grava.
+import { useEffect, useRef, useState } from 'react';
+import {
+  apagarRascunho,
+  gravarRascunho,
+  lerConfig,
+  lerRascunho,
+  obter,
+  salvar,
+  salvarConfig,
+} from '../../armazenamento';
+import { calcular } from '../../calculo';
+import { montar } from '../../guia/montar';
+import {
+  novasRespostas,
+  perguntas,
+  proxima,
+  responder,
+  respostaEmTexto,
+  type Pergunta,
+} from '../../guia/perguntas';
+import type { RespostasGuia } from '../../guia/tipos';
+import { novoOrcamento } from '../../padroes';
+import type { Orcamento, PerfilProfissional, Regiao } from '../../tipos';
+import {
+  anunciar,
+  dinheiro,
+  hojeIso,
+  irAte,
+  marcarSemRascunho,
+  medirBarra,
+  mensagemDeErro,
+  textoDoTotal,
+  trocarEndereco,
+  useAviso,
+} from '../comum';
+import { Icone, Lata } from '../icones';
+import { quantosOrcamentos } from '../Lista';
+import { usePdf } from '../orcamento/Resumo';
+import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
+import { guardarConversa, lerConversa } from './atual';
+import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
+import { tintaDe, ultimaCor } from './cores';
+import { Resposta } from './Respostas';
+import { ResultadoDaConversa } from './Resultado';
+import { linhaDoQueFalta, regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
+import { acessoIa, useIA } from './useIA';
+
+const EXEMPLOS = [
+  'Quarto 3 por 3, parede descascando num canto',
+  'Sala 5 por 4, pintar de branco com 2 demãos',
+  'Muro de 12 por 2 e um portão de ferro',
+];
+
+const PERGUNTA_CIDADE: Pergunta = {
+  id: 'regiao',
+  grupo: 'final',
+  tipo: 'regiao',
+  texto: 'Em que cidade é a obra?',
+  ajuda: 'Para procurar as lojas da região.',
+  opcoes: [],
+  opcional: false,
+};
+
+/** A conversa aberta reabre de onde parou; o orçamento novo só é gravado na primeira resposta. */
+function carregar(nova: boolean): Orcamento {
+  if (nova) guardarConversa(null);
+  const id = lerConversa();
+  const guardado = id === null ? null : (lerRascunho(id) ?? obter(id));
+  const { prestador } = lerConfig();
+  if (!guardado) return { ...novoOrcamento(hojeIso(), prestador), versao: 2 };
+  // Nome informado em Configurações depois de começar também vale: sem ele o PDF sai anônimo.
+  return !guardado.prestador.nome && prestador.nome ? { ...guardado, prestador } : guardado;
+}
+
+/** A pergunta inteira acima da barra fixa; o que não couber na tela começa pelo alto. */
+function mostrar(titulo: HTMLElement): void {
+  const bloco = titulo.closest('li') ?? titulo.parentElement ?? titulo;
+  const altura = (seletor: string) => document.querySelector<HTMLElement>(seletor)?.offsetHeight ?? 0;
+  const livre = window.innerHeight - altura('.topo') - altura('.rodape') - 16;
+  bloco.scrollIntoView({ block: bloco.offsetHeight > livre ? 'start' : 'nearest' });
+}
+
+/** O perfil e a cidade não ficam nas respostas: vêm do orçamento. */
+function textoDaResposta(o: Orcamento, g: RespostasGuia, p: Pergunta): string {
+  const e = o.equipe;
+  switch (p.id) {
+    case 'perfil-diaria': {
+      const sua = e?.voce ?? null;
+      return sua === null ? 'Não informado' : `${dinheiro(sua)} por dia`;
+    }
+    case 'perfil-gastos':
+      return `Condução ${dinheiro(e?.transporteDia ?? 0)}, comida ${dinheiro(e?.alimentacaoDia ?? 0)}`;
+    case 'perfil-ajudante': {
+      const quantos = e ? quantosAjudantes(e) : 0;
+      if (quantos === 0) return 'Trabalho sozinho';
+      const diaria = e?.outros.find((x) => x.funcao === 'ajudante')?.diaria ?? null;
+      const cada = diaria === null ? '' : `, ${dinheiro(diaria)} por dia cada`;
+      return `${String(quantos)} ajudante${quantos > 1 ? 's' : ''}${cada}`;
+    }
+    case 'regiao':
+      return o.regiao ? `${o.regiao.cidade} - ${o.regiao.uf}` : '';
+    default:
+      return respostaEmTexto(g, p);
+  }
+}
+
+export function TelaConversa({ nova }: { nova: boolean }) {
+  const [o, setO] = useState(() => carregar(nova));
+  const [perfil, setPerfil] = useState(() => lerConfig().perfil);
+  const [editando, setEditando] = useState<string | null>(null);
+  const [semRascunho, setSemRascunho] = useState(false);
+  const [aviso, avisar] = useAviso();
+  const pdf = usePdf();
+  const [guardados] = useState(quantosOrcamentos);
+
+  const g = o.guia ?? novasRespostas();
+  const contexto = { perfil, temRegiao: o.regiao !== null };
+  const lista = perguntas(g, contexto);
+  const pendente = proxima(g, contexto);
+  const respondidas = lista.filter((p) => g.respondidas.includes(p.id)).length;
+  const r = calcular(o);
+  const haConta = temConta(o);
+  // Antes de haver o que somar, a barra mostra só o andamento.
+  const valor = haConta && (r.total !== null || r.parcial > 0) ? textoDoTotal(r) : null;
+  // Até escolher o que pintar e os cômodos, a lista ainda salta (de 7 para mais de 20).
+  const vaiCrescer =
+    !g.respondidas.includes('elementos') ||
+    (lista.some((p) => p.id === 'comodos') && !g.respondidas.includes('comodos'));
+  const andamento =
+    pendente === null
+      ? 'Tudo respondido'
+      : vaiCrescer
+        ? `${String(respondidas)} ${respondidas === 1 ? 'respondida' : 'respondidas'}`
+        : `${String(respondidas)} de ${String(lista.length)} respondidas`;
+
+  // A tinta da lata e da passada: a escolhida agora, ou a última das respostas.
+  const [escolhida, setEscolhida] = useState<string>();
+  const cor = escolhida ?? ultimaCor(g);
+
+  const guardar = (novo: Orcamento) => {
+    setO(novo);
+    const gravou = gravarRascunho(novo);
+    guardarConversa(novo.id);
+    marcarSemRascunho(!gravou);
+    setSemRascunho(!gravou);
+    avisar('');
+  };
+
+  // Quem já vinha pelos botões continua neles; a conversa aberta reabre conversando.
+  const [acesso] = useState(acessoIa);
+  const [porBotoes, setPorBotoes] = useState(() => !o.conversa?.length && o.guia !== undefined);
+
+  const aoAbrir = (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => {
+    if (destino === 'avisos' || destino === 'conta') {
+      setTimeout(() => irAte(destino === 'conta' ? 'conta' : 'pdf-total'), 100);
+      return;
+    }
+    if (destino === 'pdf') void pdf.gerar(novo, false);
+    setTimeout(() => {
+      const id = destino === 'lista' ? 'lista-de-compras' : 'titulo-proposta';
+      const alvo = document.getElementById(id);
+      if (!alvo) return;
+      const resultado = alvo.closest('details');
+      if (resultado) resultado.open = true;
+      const detalhes = alvo.querySelector('details');
+      if (detalhes) detalhes.open = true;
+      const titulo = destino === 'lista' ? alvo.querySelector('summary') : alvo;
+      titulo?.focus({ preventScroll: true });
+      const mostrar = destino === 'pdf' ? document.getElementById('pdf-proposta') : alvo;
+      mostrar?.scrollIntoView({ block: 'start' });
+    }, 100);
+  };
+
+  const ia = useIA({
+    o,
+    acesso,
+    perfil,
+    guardar,
+    aoAbrir,
+    aoPedirCidade: () => setEditando('cotar'),
+    aguardandoCidade: editando === 'cotar',
+    aoEnviar: () => {
+      setEditando(null);
+      setEscolhida(undefined);
+    },
+  });
+
+  const falas = o.conversa?.length ?? 0;
+  const modo =
+    !acesso || porBotoes
+      ? 'botoes'
+      : falas > 0 || ia.esperando || o.guia
+        ? 'conversa'
+        : 'inicio';
+  // A cotação pode precisar da cidade antes de o guia perguntar quem compra o material.
+  const ativa =
+    editando === 'cotar'
+      ? PERGUNTA_CIDADE
+      : lista.find((p) => p.id === editando) ?? (modo === 'botoes' ? pendente : null);
+  const visiveis = modo === 'botoes' ? lista : ativa ? [ativa] : [];
+  const faltando = modo === 'conversa' && !ativa && !ia.esperando ? linhaDoQueFalta(g, lista) : null;
+
+  // A nova pergunta recebe o foco, e é assim que o leitor de tela a anuncia.
+  const foco = ativa
+    ? `pergunta-${ativa.id}`
+    : modo === 'botoes'
+      ? 'titulo-resultado'
+      : 'campo-conversa';
+  const focoAnterior = useRef(foco);
+  const retomada = useRef(o.guia !== undefined && modo === 'botoes');
+  useEffect(() => {
+    if (focoAnterior.current === foco) return;
+    focoAnterior.current = foco;
+    if (foco === 'campo-conversa' && document.activeElement?.closest('.compositor')) return;
+    const titulo = document.getElementById(foco);
+    titulo?.focus({ preventScroll: true });
+    if (titulo) mostrar(titulo);
+  }, [foco]);
+  useEffect(() => {
+    const titulo = retomada.current ? document.getElementById(focoAnterior.current) : null;
+    if (titulo) mostrar(titulo);
+  }, []);
+  // O que acabou de chegar (mensagem, espera ou preços) fica à vista, acima do campo.
+  const estadoDosPrecos = ia.cotacao?.estado;
+  const esperando = ia.esperando !== null;
+  useEffect(() => {
+    if (modo !== 'conversa' || ativa) return;
+    const novo =
+      document.querySelector('.espera') ??
+      document.querySelector('.cotacao') ??
+      document.querySelector('.falas > li:last-child');
+    const mostrarInicio = estadoDosPrecos === 'resultado' && !esperando;
+    novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
+  }, [modo, ativa, falas, esperando, estadoDosPrecos]);
+  useEffect(() => {
+    if (nova) trocarEndereco('/');
+  }, [nova]);
+  useEffect(() => () => marcarSemRascunho(false), []);
+
+  const aplicar = (
+    p: Pergunta,
+    resposta: unknown,
+    base: Orcamento,
+    doPerfil: PerfilProfissional,
+  ) => {
+    const respostas = responder(base.guia ?? novasRespostas(), p.id, resposta);
+    let novo = montar(base, respostas, doPerfil);
+    if (p.grupo === 'voce' && novo.equipe) {
+      novo = { ...novo, equipe: equipeComResposta(novo.equipe, p.id, doPerfil) };
+    }
+    guardar(novo);
+    setEditando(null);
+    if (p.tipo === 'cor' && typeof resposta === 'string') setEscolhida(tintaDe(resposta));
+    return novo;
+  };
+
+  // Só o que a pergunta mudou vai para o perfil: o resto pode ser deste orçamento apenas.
+  const aoPerfil = (p: Pergunta, mudanca: Partial<PerfilProfissional>) => {
+    const novoPerfil = { ...(perfil ?? PERFIL_INICIAL), ...mudanca };
+    try {
+      salvarConfig({ ...lerConfig(), perfil: novoPerfil });
+    } catch (erro) {
+      anunciar(mensagemDeErro(erro, 'Não foi possível guardar o seu perfil.'));
+    }
+    setPerfil(novoPerfil);
+    aplicar(p, null, o, novoPerfil);
+  };
+
+  const aoRegiao = (p: Pergunta, regiao: Regiao) => {
+    const pergunta = editando === 'cotar' ? 'cotar' : ativa?.tipo === 'regiao' ? 'regiao' : null;
+    const recebida = regiaoRecebida(o, regiao, pergunta);
+    if (!recebida) return;
+    const novo = aplicar(p, null, recebida.base, perfil ?? PERFIL_INICIAL);
+    if (recebida.cotar) ia.pedirCotacao(novo);
+  };
+
+  const abrirPergunta = (id: string): boolean => {
+    if (!lista.some((p) => p.id === id)) return false;
+    if (ativa?.id === id) document.getElementById(`pergunta-${id}`)?.focus();
+    else setEditando(id);
+    return true;
+  };
+
+  const aoSalvar = () => {
+    const guardado = obter(o.id);
+    if (
+      !guardado &&
+      o.atualizadoEm.includes('T') &&
+      !window.confirm('Este orçamento foi excluído em outra aba. Salvar vai criá-lo de novo. Continuar?')
+    ) {
+      return;
+    }
+    if (
+      guardado &&
+      guardado.atualizadoEm !== o.atualizadoEm &&
+      !window.confirm(
+        'Este orçamento foi alterado em outra aba depois que você o abriu. Salvar substitui aquela versão. Salvar mesmo assim?',
+      )
+    ) {
+      return;
+    }
+    const versao = { ...o, atualizadoEm: new Date().toISOString() };
+    try {
+      salvar(versao);
+      apagarRascunho(o.id);
+      guardarConversa(o.id);
+      setO(versao);
+      setSemRascunho(false);
+      marcarSemRascunho(false);
+      // Pede ao navegador para não descartar os dados quando faltar espaço.
+      if (!guardado) void navigator.storage?.persist?.().catch(() => undefined);
+      avisar('Orçamento salvo neste aparelho.');
+    } catch (erro) {
+      avisar(mensagemDeErro(erro, 'Não foi possível salvar.'));
+    }
+  };
+
+  const resultado = (
+    <ResultadoDaConversa
+      pdf={pdf}
+      o={o}
+      r={r}
+      perfil={perfil ?? PERFIL_INICIAL}
+      cor={cor}
+      mudar={(f) => guardar(f(o))}
+      aoEscolherCor={(nome) => setEscolhida(tintaDe(nome))}
+      abrirPergunta={abrirPergunta}
+      aoSalvar={aoSalvar}
+      aviso={aviso}
+    />
+  );
+
+  return (
+    <div className={o.guia || falas > 0 ? 'conversa comecada' : 'conversa'}>
+      {modo === 'conversa' ? (
+        <h1 tabIndex={-1} className="so-leitor">
+          Que pintura vamos orçar?
+        </h1>
+      ) : (
+        <div className="heroi">
+          <img src="icones/icone-192.png" alt="" width={56} height={56} />
+          <h1 tabIndex={-1}>Que pintura vamos orçar?</h1>
+          <p className="nota">
+            {modo === 'inicio'
+              ? 'Escreva como quiser. A IA anota e o app faz as contas.'
+              : 'Uma pergunta por vez. Dá para mudar qualquer resposta.'}
+          </p>
+          {/* Quem já usava o app abre numa conversa vazia: os orçamentos continuam à mão. */}
+          {o.guia === undefined && guardados > 0 ? (
+            <a className="botao" href="#/orcamentos">
+              Seus orçamentos ({guardados})
+            </a>
+          ) : null}
+        </div>
+      )}
+
+      {semRascunho ? (
+        <p className="aviso" role="alert">
+          O rascunho não está sendo guardado neste aparelho (sem espaço ou bloqueado): sair desta
+          tela ou fechar perde as respostas.
+        </p>
+      ) : null}
+
+      {modo === 'conversa' ? (
+        <>
+          <Falas o={o} ia={ia} />
+          <Espera ia={ia} />
+          {faltando ? <p className="nota">{faltando}</p> : null}
+          <CartaoCotacao ia={ia} o={o} r={r} />
+        </>
+      ) : null}
+
+      {visiveis.length > 0 ? (
+        <ol id="perguntas">
+          {visiveis.map((p) => {
+            const feita = g.respondidas.includes(p.id);
+            if (ativa?.id === p.id) {
+              return (
+                <li key={editando === 'cotar' ? 'cotar' : p.id} className="turno pergunta entra">
+                  <h2 id={`pergunta-${p.id}`} tabIndex={-1}>
+                    {p.texto}
+                  </h2>
+                  {p.ajuda ? <p className="nota">{p.ajuda}</p> : null}
+                  <Resposta
+                    p={p}
+                    g={respostasDoFormulario(o, p)}
+                    regiao={o.regiao}
+                    perfil={perfilDoOrcamento(perfil ?? PERFIL_INICIAL, o.equipe)}
+                    respondida={feita}
+                    aoResponder={(resposta) => aplicar(p, resposta, o, perfil ?? PERFIL_INICIAL)}
+                    aoPerfil={(mudanca) => aoPerfil(p, mudanca)}
+                    aoRegiao={(regiao) => aoRegiao(p, regiao)}
+                  />
+                  {feita || modo !== 'botoes' ? (
+                    <div>
+                      <button type="button" className="discreto" onClick={() => setEditando(null)}>
+                        {feita ? 'Deixar como estava' : 'Deixar para depois'}
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            }
+            if (!feita) return null;
+            return (
+              <li key={p.id} className="turno">
+                <p className="fala">{p.texto}</p>
+                <div className="resposta">
+                  <button
+                    type="button"
+                    className="icone"
+                    aria-label={`Mudar: ${p.texto}`}
+                    title="Mudar"
+                    onClick={() => setEditando(p.id)}
+                  >
+                    <Icone nome="pencil" />
+                  </button>
+                  <p>{textoDaResposta(o, g, p)}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+
+      {modo === 'conversa' && haConta ? (
+        <>
+          <Conta o={o} r={r} ia={ia} pdf={pdf} />
+          <details>
+            <summary>Ver detalhes</summary>
+            {resultado}
+          </details>
+        </>
+      ) : null}
+      {modo === 'botoes' && pendente === null ? resultado : null}
+
+      {modo === 'botoes' && acesso ? (
+        <div>
+          <button
+            type="button"
+            className="discreto"
+            onClick={() => {
+              setEditando(null);
+              setPorBotoes(false);
+            }}
+          >
+            Voltar à conversa
+          </button>
+        </div>
+      ) : null}
+
+      <div className={modo === 'inicio' ? 'rodape solto' : 'rodape'} ref={medirBarra}>
+        {acesso && modo !== 'botoes' ? (
+          <Compositor
+            ia={ia}
+            provedor={acesso.provedor}
+            destaque={modo === 'inicio'}
+            conta={modo === 'conversa' && haConta ? r : null}
+          />
+        ) : null}
+        {modo === 'botoes' ? (
+          <div className="total-fixo" role="region" aria-label="Total do orçamento">
+            <div>
+              {/* Enquanto a lista vai crescer, a lata enche como num orçamento comum, de umas 20. */}
+              <Lata
+                cheia={respondidas / Math.max(lista.length, vaiCrescer ? 20 : 1)}
+                cor={cor}
+              />
+              <p>
+                {valor === null ? null : <span>{r.total === null ? 'Total parcial' : 'Total'}</span>}
+                {andamento}
+              </p>
+              <span aria-live="polite" aria-atomic="true">
+                {valor === null ? null : (
+                  <strong key={valor} className="pincel">
+                    {valor}
+                  </strong>
+                )}
+              </span>
+            </div>
+            {/* Enquanto há perguntas, a pendência é só resposta que falta. */}
+            {pendente === null && haConta && r.pendencias.length > 0 ? (
+              <details>
+                <summary>
+                  {r.pendencias.length === 1
+                    ? '1 pendência'
+                    : `${r.pendencias.length} pendências`}
+                </summary>
+                <ul>
+                  {r.pendencias.map((x) => (
+                    <li key={`${x.motivo}:${x.itemId}`}>{x.descricao}</li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {modo === 'inicio' ? (
+        <div className="exemplos">
+          <p className="nota">Toque num exemplo para começar:</p>
+          {EXEMPLOS.map((exemplo) => (
+            <button
+              key={exemplo}
+              type="button"
+              onClick={() => {
+                ia.setTexto(exemplo);
+                document.getElementById('campo-conversa')?.focus();
+              }}
+            >
+              {exemplo}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {modo !== 'botoes' && !ia.esperando ? (
+        <a
+          className="por-botoes"
+          href="#perguntas"
+          onClick={(e) => {
+            e.preventDefault();
+            setEditando(null);
+            setPorBotoes(true);
+          }}
+        >
+          Responder por botões
+        </a>
+      ) : null}
+    </div>
+  );
+}

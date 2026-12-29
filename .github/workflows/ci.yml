@@ -56,6 +56,13 @@ jobs:
             playwright-report/
             test-results/
           if-no-files-found: ignore
+      # Fotos e PDFs de telas.spec.ts, para conferência visual, passem ou não os testes.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: telas
+          path: test-results/telas/
+          if-no-files-found: ignore
 
   # Este job não baixa código nem instala pacotes: só publica o artefato já verificado.
   publicar:

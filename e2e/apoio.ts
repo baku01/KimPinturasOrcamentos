@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test as base } from '@playwright/test';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Download, Locator, Page, TestInfo } from '@playwright/test';
 
 export { expect };
 
@@ -245,11 +245,25 @@ export const test = base.extend<{ rede: Rede }>({
   ],
 });
 
+/**
+ * Exporta e espera o aviso. Ele sai 100 ms depois e empurra a página: um clique dado nesse
+ * instante se perde no WebKit (visto no CI, no botão do menu).
+ */
+export async function exportar(page: Page): Promise<Download> {
+  const espera = page.waitForEvent('download');
+  await botao(page, 'Exportar orçamentos').click();
+  const baixado = await espera;
+  await expect(page.getByText('Cópia exportada. Ela não contém chaves.')).toBeVisible();
+  return baixado;
+}
+
 // --- localizadores -------------------------------------------------------------------
 
 export const PINTURA = 'Pintura de parede interna (premium)';
 export const TINTA = 'Tinta acrílica premium branca fosca';
 export const PRECO_POR_LITRO = 'Preço por L (R$)';
+/** Título da tela inicial, que é a conversa. */
+export const TITULO_CONVERSA = 'Que pintura vamos orçar?';
 /** Endereço de um orçamento que já tem id (salvo ou em rascunho). */
 export const ENDERECO_COM_ID = /#\/orcamento\/[0-9a-f-]{36}$/;
 
@@ -264,10 +278,12 @@ export const botao = (escopo: Page | Locator, nome: string) =>
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
 export const titulo = (page: Page, nome: string) =>
   page.getByRole('heading', { level: 1, name: nome, exact: true });
-export const menu = (page: Page, nome: string) =>
+export const linkDoMenu = (page: Page, nome: string) =>
   page
     .getByRole('navigation', { name: 'Principal' })
     .getByRole('link', { name: nome, exact: true });
+export const caixaDeDetalhes = (page: Page) =>
+  page.getByRole('checkbox', { name: 'Mostrar detalhes dos custos', exact: true });
 export const doResumo = (page: Page, nome: string) =>
   secao(page, 'Resumo')
     .locator('dl > div')
@@ -276,9 +292,18 @@ export const doResumo = (page: Page, nome: string) =>
 
 // --- passos ---------------------------------------------------------------------------
 
+/** Vai a uma tela pelo menu; no celular ele fica recolhido atrás de um botão. */
+export async function menu(page: Page, nome: string): Promise<void> {
+  const abrir = botao(page, 'Abrir menu');
+  const link = linkDoMenu(page, nome);
+  await expect(abrir.or(link).first()).toBeVisible();
+  if (await abrir.isVisible()) await abrir.click();
+  await link.click();
+}
+
+/** Edição avançada em branco; a tela inicial é a conversa. */
 export async function novoOrcamento(page: Page, inicio = './'): Promise<void> {
-  await page.goto(inicio);
-  await botao(page, 'Novo orçamento').click();
+  await page.goto(`${inicio}#/orcamento/novo`);
   await expect(titulo(page, 'Novo orçamento')).toBeVisible();
 }
 
@@ -393,6 +418,71 @@ export async function naoEncoberto(page: Page, alvo: Locator): Promise<void> {
     .toBe('visível');
 }
 
+/** Nenhuma das larguras tem rolagem lateral; a janela volta ao tamanho que tinha. */
+export async function semRolagemLateral(
+  page: Page,
+  tela: string,
+  larguras: number[],
+): Promise<void> {
+  const inicial = page.viewportSize();
+  for (const largura of larguras) {
+    await page.setViewportSize({ width: largura, height: 740 });
+    const medida = await page.evaluate((limite) => {
+      const fora = [...document.querySelectorAll('body *')]
+        .filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > limite + 0.5)
+        .slice(0, 5)
+        .map((e) => e.outerHTML.slice(0, 120));
+      return { total: document.documentElement.scrollWidth, fora };
+    }, largura);
+    expect
+      .soft(medida.total, `${tela} em ${largura}px: ${medida.fora.join(' | ')}`)
+      .toBeLessThanOrEqual(largura);
+  }
+  if (inicial) await page.setViewportSize(inicial);
+}
+
+/** Elementos visíveis do seletor menores que 44 × 44 px. Rádio e caixa valem pelo rótulo. */
+export function menoresQue44(page: Page, seletor: string, abrirDetalhes = true): Promise<string[]> {
+  return page.evaluate(({ alvos, abrir }) => {
+    if (abrir) {
+      for (const detalhe of document.querySelectorAll('details')) detalhe.open = true;
+    }
+    return [...document.querySelectorAll<HTMLElement>(alvos)].flatMap((elemento) => {
+      const toque = elemento.matches('[type=radio], [type=checkbox]')
+        ? (elemento.closest('label') ?? elemento)
+        : elemento;
+      if (!toque.checkVisibility()) return [];
+      const { width, height } = toque.getBoundingClientRect();
+      if (width >= 43.5 && height >= 43.5) return [];
+      const rotulo = (elemento as HTMLInputElement).labels?.[0] ?? elemento;
+      const nome = elemento.getAttribute('aria-label') ?? rotulo.textContent?.trim() ?? '';
+      return [`${elemento.tagName} "${nome.slice(0, 60)}": ${width.toFixed(0)}×${height.toFixed(0)}`];
+    });
+  }, { alvos: seletor, abrir: abrirDetalhes });
+}
+
+export async function tabAte(page: Page, alvo: Locator): Promise<void> {
+  for (let i = 0; i < 120; i++) {
+    await page.keyboard.press('Tab');
+    if (await alvo.evaluate((e) => e === document.activeElement)) return;
+  }
+  throw new Error('elemento não alcançado com a tecla Tab');
+}
+
+/** Espera o service worker instalar e passar a controlar a página. */
+export async function aguardarControle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise<void>((pronto) =>
+        navigator.serviceWorker.addEventListener('controllerchange', () => pronto(), {
+          once: true,
+        }),
+      );
+    }
+  });
+}
+
 // --- chave de API (textos fictícios) --------------------------------------------------
 
 export type Provedor = 'anthropic' | 'openai';
@@ -450,16 +540,50 @@ const marcarCaptura = (page: Page, ligada: boolean): Promise<void> =>
     ligada,
   );
 
-/** Gera, baixa e guarda o PDF da tela atual. */
+/** Gera, baixa e guarda o PDF da tela atual: a proposta ou, se pedido, com os custos. */
 export async function baixarPdf(
   page: Page,
   destino: string,
+  { detalhado = false } = {},
 ): Promise<{ bytes: Buffer; nome: string }> {
-  await botao(page, 'Gerar PDF').click();
-  await expect(page.getByText('PDF pronto.')).toBeVisible();
+  await caixaDeDetalhes(page).setChecked(detalhado);
+  return gerarEBaixarPdf(page, page, destino);
+}
+
+/** Na conversa dá para gerar pelo total ou pela proposta aberta. */
+export async function gerarEBaixarPdf(
+  page: Page,
+  escopo: Page | Locator,
+  destino: string,
+): Promise<{ bytes: Buffer; nome: string }> {
+  await botao(escopo, 'Gerar PDF').click();
+  await expect(escopo.getByText('PDF pronto.')).toBeVisible();
   const espera = page.waitForEvent('download');
-  await botao(page, 'Baixar PDF').click();
+  await botao(escopo, 'Baixar PDF').click();
   const baixado = await espera;
   await baixado.saveAs(destino);
   return { bytes: await readFile(destino), nome: baixado.suggestedFilename() };
+}
+
+/**
+ * O que nenhum PDF mostra ao cliente, com ou sem detalhes: a origem dos preços, horas vezes
+ * valor por hora e as parcelas internas do preço. `texto` é o de `textoDoPdf`, sem espaços.
+ */
+export function semCustosInternos(texto: string): void {
+  for (const trecho of [
+    'Informadopeloprestador',
+    'Digitado',
+    'Tabeladereferência',
+    'SINAPI',
+    'PesquisadoporIA',
+    'semfonte',
+    'Despesas',
+    'lucro',
+    'Lucro',
+    'Reserva',
+    'R$38,83', // hora do pintor em SP
+    'R$32,18', // hora do servente em SP
+  ]) {
+    expect(texto, `"${trecho}" não pode estar no PDF`).not.toContain(trecho);
+  }
 }

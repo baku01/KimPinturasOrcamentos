@@ -1,0 +1,757 @@
+// O fechamento de cada mensagem da conversa. Perfil, cidade, nomes e medidas são FICTÍCIOS.
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { lerConfig } from '../../armazenamento';
+import { areaLiquida, calcular } from '../../calculo';
+import { SEM_DIAGNOSTICO } from '../../guia/diagnostico';
+import { montar } from '../../guia/montar';
+import type { Mudanca } from '../../guia/mudancas';
+import { novasRespostas, responder, type Pergunta } from '../../guia/perguntas';
+import type { Peca, RespostasGuia } from '../../guia/tipos';
+import type { RespostaConversa } from '../../ia/conversa';
+import { aplicarPrecos, type Cotacao, type Opcao } from '../../ia/cotacao';
+import { aplicarRegiao, novoOrcamento } from '../../padroes';
+import type { Orcamento, PerfilProfissional } from '../../tipos';
+import { trocarProvedor } from '../Config';
+import { dinheiro, textoDoTotal } from '../comum';
+import { avisoDaSugestao } from '../orcamento/Ia';
+import { conteudoDoPdf } from '../orcamento/regras';
+import { Pdf, usePdf } from '../orcamento/Resumo';
+import { Achados, CartaoCotacao, Compositor, Falas } from './Chat';
+import { editarLote, Resposta } from './Respostas';
+import {
+  DESFEITO,
+  alternarOpcao,
+  desenhoDaMensagem,
+  desfazerPasso,
+  enviaComEnter,
+  faltaParaOPdf,
+  fecharTurno,
+  haMaterialParaCotar,
+  linhaDoQueFalta,
+  linhaDoSuposto,
+  linkTelefone,
+  mudouAObra,
+  oQueFalta,
+  ordemDasOpcoes,
+  pedidoDaConversa,
+  premissasDaCotacao,
+  regiaoRecebida,
+  respostasDoFormulario,
+  rotuloDaPergunta,
+  temConta,
+  temPrecoCotado,
+  voltarObra,
+  type Passo,
+} from './turno';
+
+const perfil: PerfilProfissional = {
+  diaria: 20000,
+  rendaMensal: null,
+  diasMes: 20,
+  transporteDia: 1000,
+  alimentacaoDia: 2000,
+  ajudantes: 0,
+  diariaAjudante: null,
+  jornadaH: 8,
+  despesasMes: { ferramentas: 0, equipamentos: 0, outras: 0 },
+  reservaPct: 10,
+  lucroPct: 7.4,
+  impostoPct: 0,
+  rendimentoExtraPct: 80,
+};
+
+const comodo = (tipo: 'quarto' | 'sala', comprimentoM: number, larguraM: number): Mudanca => ({
+  tipo: 'comodo',
+  acao: 'incluir',
+  comodo: tipo,
+  nome: null,
+  quantidade: null,
+  comprimentoM,
+  larguraM,
+  alturaM: null,
+  paredesM2: null,
+  tetoM2: null,
+  porte: null,
+  portas: null,
+  janelas: null,
+  azulejoAteM: null,
+});
+
+const resposta = (extra: Partial<RespostaConversa> = {}): RespostaConversa => ({
+  texto: 'Anotado.',
+  mudancas: [],
+  suposicoes: [],
+  acao: 'nenhuma',
+  ignoradas: 0,
+  ...extra,
+});
+
+const vazio = (): Orcamento => novoOrcamento('2000-01-01');
+
+const comCidade = (): Orcamento =>
+  aplicarRegiao(vazio(), { cidade: 'Cidade Fictícia', uf: 'SP', coords: null });
+
+const turno = (
+  o: Orcamento,
+  r: RespostaConversa,
+  passo: Passo | null = null,
+  ids: [string, string] = ['p1', 'i1'],
+) => fecharTurno({ o, mensagem: 'quarto 3 por 3', resposta: r, perfil, passo, ids });
+
+const comQuarto = () => turno(comCidade(), resposta({ mudancas: [comodo('quarto', 3, 3)] }));
+
+const pergunta = (id: string, extra: Partial<Pergunta> = {}): Pergunta => ({
+  id,
+  grupo: 'tamanho',
+  texto: `Pergunta ${id}?`,
+  tipo: 'uma',
+  opcoes: [],
+  opcional: false,
+  ...extra,
+});
+
+const ultima = (o: Orcamento) => o.conversa?.at(-1);
+
+describe('respostas por botões', () => {
+  const campos = (p: Pergunta, g: RespostasGuia) =>
+    renderToStaticMarkup(createElement(Resposta, {
+      p, g, perfil, regiao: null, respondida: true,
+      aoResponder: () => {}, aoPerfil: () => {}, aoRegiao: () => {},
+    }));
+
+  it('N14: mudar só a largura mantém o comprimento ajustado na edição avançada', () => {
+    const p = pergunta('tamanho:quarto-1', { tipo: 'tamanho', alvo: 'quarto-1' });
+    const elementos = responder(novasRespostas(), 'elementos', ['paredes-internas', 'tetos']);
+    const g = responder(responder(elementos, 'comodos', { quarto: 1 }), p.id, {
+      modo: 'medidas', comprimentoM: 3, larguraM: 3, alturaM: 2.6,
+    });
+    const o = montar(vazio(), g, perfil);
+    const quarto = o.ambientes[0];
+    if (quarto?.medidas.tipo !== 'comodo' || !o.guia) throw new Error('Faltou o quarto');
+    const ajustado = { ...quarto, medidas: { ...quarto.medidas, comprimentoM: 3.2 } };
+    const base = { ...o, ambientes: [ajustado] };
+    const formulario = respostasDoFormulario(base, p);
+    expect(campos(p, formulario)).toContain('value="3,2"');
+    expect(o.guia.comodos[0]?.tamanho).toMatchObject({ comprimentoM: 3 });
+    const resposta = { ...formulario.comodos[0]?.tamanho, larguraM: 4 };
+    const novo = montar(base, responder(o.guia, p.id, resposta), perfil);
+    const ambiente = novo.ambientes[0];
+    if (!ambiente) throw new Error('Faltou o quarto alterado');
+    expect(areaLiquida(ambiente, 'teto')).toBe(12.8);
+  });
+
+  it('N14: mudar só a largura da cozinha mantém a faixa ajustada acima do azulejo', () => {
+    const p = pergunta('tamanho:cozinha-1', { tipo: 'tamanho', alvo: 'cozinha-1' });
+    const elementos = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const g = responder(responder(elementos, 'comodos', { cozinha: 1 }), p.id, {
+      modo: 'medidas', comprimentoM: 3, larguraM: 3, alturaM: 2.6,
+    });
+    const semVao = { quantidade: 0, larguraM: 1, alturaM: 1 };
+    const semVaos = responder(g, 'vaos:cozinha-1', { portas: semVao, janelas: semVao });
+    const o = montar(vazio(), responder(semVaos, 'azulejo:cozinha-1', 1.5), perfil);
+    const cozinha = o.ambientes[0];
+    if (cozinha?.medidas.tipo !== 'comodo' || !o.guia) throw new Error('Faltou a cozinha');
+    expect(cozinha.medidas.peDireitoM).toBe(1.1);
+    expect(respostasDoFormulario(o, p)).toBe(o.guia);
+    const ajustada = { ...cozinha, medidas: { ...cozinha.medidas, peDireitoM: 1.3 } };
+    const base = { ...o, ambientes: [ajustada] };
+    const formulario = respostasDoFormulario(base, p);
+    const tamanho = formulario.comodos[0]?.tamanho;
+    expect(tamanho).toMatchObject({ alturaM: 2.8 });
+    const novo = montar(base, responder(o.guia, p.id, { ...tamanho, larguraM: 4 }), perfil);
+    const ambiente = novo.ambientes[0];
+    if (!ambiente) throw new Error('Faltou a cozinha alterada');
+    expect(areaLiquida(ambiente, 'paredes')).toBe(18.2);
+  });
+
+  it('N2: exige paredes e a medida compartilhada pelo teto e pelo piso', () => {
+    const quarto = comQuarto().orcamento.guia?.comodos[0];
+    if (!quarto) throw new Error('Faltou o quarto');
+    const p = pergunta(`tamanho:${quarto.id}`, { tipo: 'tamanho', alvo: quarto.id });
+    const direto = (elementos: RespostasGuia['elementos'], paredesM2: number | null, tetoM2: number | null) =>
+      campos(p, {
+        ...novasRespostas(), elementos,
+        comodos: [{ ...quarto, tamanho: { modo: 'direto', paredesM2, tetoM2 } }],
+      });
+    const faltaPiso = direto(['paredes-internas', 'pisos'], 30, null);
+    expect(faltaPiso).toContain('Piso (m²)');
+    expect(faltaPiso).toContain('disabled=""');
+    expect(direto(['paredes-internas', 'pisos'], 30, 12)).not.toContain('disabled=""');
+    expect(direto(['paredes-internas', 'tetos'], null, 12)).toContain('disabled=""');
+    const completo = direto(['paredes-internas', 'tetos', 'pisos'], 30, 12);
+    expect(completo).toContain('Teto e piso (m²)');
+    expect(completo.match(/<input /g)).toHaveLength(2);
+    expect(completo).not.toContain('disabled=""');
+  });
+
+  it('N3: edita um lote de portas e mantém os dois com os mesmos ids', () => {
+    const madeira: Peca = {
+      id: 'portas-1', elemento: 'portas', quantidade: 4, larguraM: 0.8, alturaM: 2.1,
+      material: 'madeira', forma: 'com-batente', estado: 'boa', acabamento: 'verniz',
+    };
+    const ferro: Peca = {
+      ...madeira, id: 'portas-2', quantidade: 2, material: 'ferro', acabamento: 'esmalte',
+    };
+    const p = pergunta('peca:portas', { tipo: 'peca', alvo: 'portas' });
+    const g: RespostasGuia = { ...novasRespostas(), elementos: ['portas'], pecas: [madeira, ferro] };
+    const html = campos(p, g);
+    expect(html.match(/Largura \(m\)/g)).toHaveLength(2);
+    expect(html.match(/>Continuar</g)).toHaveLength(1);
+    expect(campos(p, { ...g, pecas: [ferro] })).not.toContain('Lote 1');
+    const lotes = editarLote(g.pecas, madeira.id, { larguraM: 0.9 });
+    expect(responder(g, p.id, lotes).pecas).toEqual([{ ...madeira, larguraM: 0.9 }, ferro]);
+    expect(madeira.larguraM).toBe(0.8);
+  });
+});
+
+describe('uma mensagem', () => {
+  it('N11: anuncia a mesma frase de suposições que aparece na conversa', () => {
+    const t = turno(vazio(), resposta({ suposicoes: ['largura estimada.', 'altura de 2,6 m'] }));
+    const supostas = ultima(t.orcamento)?.supostos ?? [];
+    expect(t.anuncio).toContain(linhaDoSuposto(supostas));
+  });
+
+  it('grava as duas falas, o que foi anotado e o passo que se desfaz', () => {
+    const t = turno(
+      vazio(),
+      resposta({ mudancas: [comodo('quarto', 3, 3)], suposicoes: ['altura de 2,60 m'] }),
+    );
+    expect(t.orcamento.conversa?.map((m) => [m.id, m.de])).toEqual([
+      ['p1', 'pessoa'],
+      ['i1', 'ia'],
+    ]);
+    expect(ultima(t.orcamento)?.anotado).toContain('Quarto: 3 × 3 m');
+    expect(ultima(t.orcamento)?.supostos).toContain('altura de 2,60 m');
+    expect(t.orcamento.ambientes.map((a) => a.nome)).toEqual(['Quarto']);
+    expect(t.passo?.id).toBe('i1');
+    expect(t.anuncio).toContain('Quarto: 3 × 3 m');
+    expect(t.anuncio).not.toContain('..');
+  });
+
+  it('sem mudança, guarda só a resposta e mantém o passo anterior', () => {
+    const primeiro = comQuarto();
+    const t = turno(primeiro.orcamento, resposta({ texto: 'Está no resumo.' }), primeiro.passo, [
+      'p2',
+      'i2',
+    ]);
+    expect(ultima(t.orcamento)).toEqual({ id: 'i2', de: 'ia', texto: 'Está no resumo.' });
+    expect(t.passo).toBe(primeiro.passo);
+    expect(mudouAObra(primeiro.orcamento, t.orcamento)).toBe(false);
+  });
+
+  it('acima do campo, troca o aviso inicial pelo atalho com o total atualizado', () => {
+    const campo = (o: Orcamento | null) => renderToStaticMarkup(createElement(Compositor, {
+      provedor: 'openai',
+      destaque: !o,
+      conta: o ? calcular(o) : null,
+      ia: {
+        esperando: null, aviso: '', avisoPendente: !o, removidos: 0,
+        texto: '', setTexto: () => {}, enviar: async () => {},
+      },
+    }));
+    expect(campo(null)).toContain('vai para OpenAI');
+    const o = comQuarto().orcamento;
+    const html = campo(o);
+    expect(html).not.toContain('aviso-ia');
+    expect(html).toContain(`Total <strong>${textoDoTotal(calcular(o))}</strong>`);
+    expect(html.indexOf('atalho-total')).toBeLessThan(html.indexOf('<textarea'));
+    const edicao = { ...o, valorFinal: 100000 };
+    expect(campo(edicao)).toContain(textoDoTotal(calcular(edicao)));
+    expect(html).not.toBe(campo(edicao));
+  });
+
+  it('P3: uma pergunta mantém Desfazer e o arquivo gerado para a obra', () => {
+    const primeiro = comQuarto();
+    const t = turno(primeiro.orcamento, resposta(), primeiro.passo, ['p2', 'i2']);
+    const ia = { passo: t.passo, podeDesfazer: true, esperando: null, desfazer: () => {} };
+    const html = renderToStaticMarkup(createElement(Falas, { ia, o: t.orcamento }));
+    expect(html).toContain('Desfazer');
+    expect(conteudoDoPdf(t.orcamento)).toBe(conteudoDoPdf(primeiro.orcamento));
+    const arquivo = conteudoDoPdf(primeiro.orcamento, true);
+    expect(conteudoDoPdf(t.orcamento, true)).toBe(arquivo);
+    expect(conteudoDoPdf(t.orcamento, false)).not.toBe(arquivo);
+    expect(conteudoDoPdf({ ...t.orcamento, observacoes: 'Outra condição' }, true)).not.toBe(arquivo);
+  });
+
+  it('C13: a troca de provedor exige novo aviso de privacidade', () => {
+    const visto = { ...lerConfig(), provedor: 'openai' as const, avisoIaVisto: true };
+    expect(trocarProvedor(visto, 'openai').avisoIaVisto).toBe(true);
+    expect(trocarProvedor(visto, 'anthropic').avisoIaVisto).toBe(false);
+    expect(trocarProvedor(visto, null).avisoIaVisto).toBe(false);
+  });
+
+  it('avisa quando uma parte não foi entendida', () => {
+    const t = turno(vazio(), resposta({ ignoradas: 1 }));
+    expect(ultima(t.orcamento)?.recusados?.[0]).toContain('não entendi');
+  });
+
+  it('"desfaz" volta a obra e não guarda passo novo', () => {
+    const primeiro = comQuarto();
+    const t = turno(primeiro.orcamento, resposta({ acao: 'desfazer' }), primeiro.passo, [
+      'p2',
+      'i2',
+    ]);
+    expect(t.orcamento.ambientes).toEqual([]);
+    expect(t.orcamento.conversa).toHaveLength(4);
+    expect(ultima(t.orcamento)?.recusados).toEqual([DESFEITO]);
+    expect(t.passo).toBeNull();
+  });
+
+  it('não desfaz por cima do que a pessoa mudou depois', () => {
+    const primeiro = comQuarto();
+    const mexido = { ...primeiro.orcamento, valorFinal: 100000 };
+    const t = turno(mexido, resposta({ acao: 'desfazer' }), primeiro.passo, ['p2', 'i2']);
+    expect(t.orcamento.valorFinal).toBe(100000);
+    expect(ultima(t.orcamento)?.recusados).toEqual(['Não há o que desfazer.']);
+  });
+});
+
+describe('pedidos da mensagem', () => {
+  it('N7: não gera nem cota automaticamente após recusa ou mudança ignorada', () => {
+    const o = turno(comCidade(), resposta({
+      mudancas: [comodo('sala', 5, 4), comodo('quarto', 3, 3)],
+    })).orcamento;
+    const teto: Mudanca = {
+      tipo: 'elementos', comodo: 'sala', nome: null, incluir: ['tetos'], tirar: [],
+    };
+    for (const parte of [{ mudancas: [teto] }, { ignoradas: 1 }]) {
+      const pdf = turno(o, resposta({ ...parte, acao: 'gerar-pdf' }), null, ['p2', 'i2']);
+      expect(pdf.abrir).toBe('conta');
+      const notas = ultima(pdf.orcamento)?.recusados;
+      expect(notas?.[0]).toMatch(/edição avançada|não entendi/);
+      expect(notas).toContain(
+        'Não gerei o PDF porque parte do pedido não entrou. Se estiver certo assim, toque em Gerar PDF.',
+      );
+      const cotacao = turno(o, resposta({ ...parte, acao: 'cotar' }), null, ['p2', 'i2']);
+      expect(cotacao.cotar).toBe(false);
+      expect(cotacao.abrir).toBe('conta');
+      expect(cotacao.anuncio).toContain('toque em Cotar materiais');
+    }
+  });
+
+  it('C1: explica por que não há cotação quando o cliente compra tudo', () => {
+    const o = turno(comQuarto().orcamento, resposta({
+      mudancas: [{ tipo: 'material', quem: 'cliente', itens: 'tudo' }],
+    }), null, ['p2', 'i2']).orcamento;
+    const pedido = turno(o, resposta({ acao: 'cotar' }), null, ['p3', 'i3']);
+    expect(pedido.cotar).toBe(false);
+    expect(ultima(pedido.orcamento)?.recusados).toEqual([
+      'Todo o material está por conta do cliente. Não há o que cotar.',
+    ]);
+  });
+
+  it('PDF sem nada no orçamento diz o que falta', () => {
+    const t = turno(vazio(), resposta({ acao: 'gerar-pdf' }));
+    expect(t.abrir).toBeNull();
+    expect(ultima(t.orcamento)?.recusados?.[0]).toMatch(/^Para o PDF ainda falta: /);
+  });
+
+  it('P1: gera o PDF da conta pronta, mas antes mostra qualquer aviso da própria mensagem', () => {
+    const o = comQuarto().orcamento;
+    const pedido = resposta({ acao: 'gerar-pdf' });
+    expect(turno(o, pedido).abrir).toBe('pdf');
+    const comDesconto = resposta({
+      acao: 'gerar-pdf',
+      mudancas: [{ tipo: 'valor-final', reais: 1 }],
+    });
+    expect(turno(o, comDesconto).abrir).toBe('avisos');
+  });
+
+  it('C11: os dois botões avisam da umidade e do custo sem bloquear o PDF', () => {
+    const o = comQuarto().orcamento;
+    const g = o.guia;
+    if (!g) throw new Error('Faltou o guia do quarto');
+    const obra: Orcamento = {
+      ...o,
+      valorFinal: 100,
+      guia: {
+        ...g,
+        consertoAntes: false,
+        comodos: g.comodos.map((c): typeof c => ({
+          ...c,
+          diagnostico: { ...SEM_DIAGNOSTICO, condicoes: [{ condicao: 'umidade', parte: 100 }] },
+        })),
+      },
+    };
+    function Botoes() {
+      const pdf = usePdf();
+      const props = { pdf, o: obra, r: calcular(obra) };
+      return [
+        createElement(Pdf, { ...props, key: 'total', curto: { destaque: false } }),
+        createElement(Pdf, { ...props, key: 'detalhes' }),
+      ];
+    }
+    const html = renderToStaticMarkup(createElement(Botoes));
+    expect(html.match(/consertar a umidade/g)).toHaveLength(2);
+    expect(html.match(/não cobre os custos/g)).toHaveLength(2);
+    expect(html.match(/Gerar PDF/g)).toHaveLength(2);
+    expect(html.match(/Mostrar detalhes dos custos/g)).toHaveLength(1);
+    expect(html).not.toContain('disabled');
+  });
+
+  it('lista de compras só quando há serviço', () => {
+    expect(turno(vazio(), resposta({ acao: 'lista-de-compras' })).abrir).toBeNull();
+    const o = comQuarto().orcamento;
+    expect(turno(o, resposta({ acao: 'lista-de-compras' })).abrir).toBe('lista');
+  });
+
+  it('cota o material da própria mensagem e deixa a tela pedir a cidade se faltar', () => {
+    const pedido = resposta({ acao: 'cotar', mudancas: [comodo('quarto', 3, 3)] });
+    const semCidade = turno(vazio(), pedido);
+    expect(semCidade.orcamento.regiao).toBeNull();
+    expect(semCidade.cotar).toBe(true);
+    expect(ultima(semCidade.orcamento)?.recusados).toBeUndefined();
+    expect(turno(comCidade(), pedido).cotar).toBe(true);
+    expect(comQuarto().cotar).toBe(false);
+  });
+
+  it('só continua ao receber a cidade por escrito se a cotação estava esperando por ela', () => {
+    const pedido = turno(vazio(), resposta({ mudancas: [comodo('sala', 5, 4)], acao: 'cotar' }));
+    const cidade = resposta({ mudancas: [{ tipo: 'cidade', cidade: 'Cidade Fictícia', uf: 'SP' }] });
+    const chegada = fecharTurno({
+      o: pedido.orcamento,
+      mensagem: 'Cidade Fictícia, SP',
+      resposta: cidade,
+      perfil,
+      passo: pedido.passo,
+      ids: ['p2', 'i2'],
+      aguardandoCidade: true,
+    });
+    expect(chegada.cotar).toBe(true);
+    expect(turno(pedido.orcamento, cidade).cotar).toBe(false);
+  });
+
+  it('sem material do profissional, explica por que não iniciou a cotação', () => {
+    const semMaterial = turno(comCidade(), resposta({ acao: 'cotar' }));
+    expect(semMaterial.cotar).toBe(false);
+    expect(ultima(semMaterial.orcamento)?.recusados?.[0]).toContain('material para cotar');
+    const doCliente = turno(
+      comQuarto().orcamento,
+      resposta({ acao: 'cotar', mudancas: [{ tipo: 'material', quem: 'cliente', itens: 'tudo' }] }),
+    );
+    expect(haMaterialParaCotar(calcular(doCliente.orcamento))).toBe(false);
+    expect(doCliente.cotar).toBe(false);
+  });
+});
+
+// Preços simulados na revisão da cotação.
+const opcao = (tamanho: number, centavos: number, marcado = true): Opcao => ({
+  insumoId: 'sinapi:7356',
+  nome: 'Tinta',
+  produto: 'Tinta acrílica da página',
+  tamanho,
+  preco: { centavos, origem: { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' } },
+  loja: 'Tintas Fictícias',
+  url: null,
+  data: '2000-01-01',
+  marcado,
+  motivoDesmarcado: null,
+  distanciaM: null,
+});
+
+const cotacaoDe = (...opcoes: Opcao[]): Cotacao => ({
+  materiais: [{ insumoId: 'sinapi:7356', nome: 'Tinta', unidade: 'L', consumo: 16.3423, opcoes }],
+  lojasNoMapa: 0, semPreco: [], avisos: [], comBaseEm: [],
+  buscas: 0, tokensEntrada: 0, tokensSaida: 0,
+});
+
+const cartao = (cotacao: Cotacao, o = comQuarto().orcamento) =>
+  renderToStaticMarkup(createElement(Achados, {
+    o, r: calcular(o), cotacao, cidade: 'Cidade Fictícia',
+    alternar: () => {}, aoUsar: () => {}, aoDescartar: () => {},
+  }));
+
+describe('cotação', () => {
+  it('C6: com valor fechado mostra também o custo de material antes e depois', () => {
+    const o = { ...comQuarto().orcamento, valorFinal: 100000 };
+    const galao = opcao(3.6, 9000);
+    const antes = calcular(o);
+    const depois = calcular(aplicarPrecos(o, [galao]));
+    expect(depois.total).toBe(antes.total);
+    expect(depois.subtotalMateriais).not.toBe(antes.subtotalMateriais);
+    const html = cartao(cotacaoDe(galao), o);
+    expect(html).toContain(
+      `O custo do material vai de ${dinheiro(antes.subtotalMateriais)} para ${dinheiro(depois.subtotalMateriais)}.`,
+    );
+    expect(cartao(cotacaoDe(galao))).not.toContain('O custo do material vai de');
+  });
+
+  it('N12: a quarta oferta continua visível ao desmarcar sem abrir Ver mais', () => {
+    const quatro = [0.9, 1, 3.6, 18].map((tamanho) => opcao(tamanho, 9000));
+    const original = cotacaoDe(...quatro, opcao(3.6, 10800, false));
+    const html = cartao(alternarOpcao(original, 'sinapi:7356', 3));
+    expect(html.match(/type="checkbox"/g)).toHaveLength(4);
+    expect(html.match(/checked=""/g)).toHaveLength(3);
+    expect(html).toContain('18 L');
+    expect(html).toContain('Ver mais');
+  });
+
+  it('N13: mesmo sem cartão da nova busca, o passo de preços válido oferece Desfazer', () => {
+    const antes = comQuarto().orcamento;
+    const o = aplicarPrecos(antes, [opcao(3.6, 9000)]);
+    const ia = {
+      passo: { id: 'precos', antes, depois: o }, podeDesfazer: true, cotacao: null, esperando: null,
+      desfazer: () => {}, alternarPreco: () => {}, usarPrecos: () => {}, descartarCotacao: () => {},
+    };
+    const r = calcular(o);
+    expect(renderToStaticMarkup(createElement(CartaoCotacao, { o, r, ia }))).toContain('Desfazer</button>');
+    const invalido = { ...ia, podeDesfazer: false };
+    expect(renderToStaticMarkup(createElement(CartaoCotacao, { o, r, ia: invalido }))).toBe('');
+  });
+
+  it('B6: identifica o produto de cada página', () => {
+    const html = cartao(cotacaoDe(opcao(3.6, 9000), {
+      ...opcao(3.6, 10800, false), produto: 'Outra tinta acrílica',
+    }));
+    expect(html).toContain('Tinta acrílica da página');
+    expect(html).toContain('Outra tinta acrílica');
+  });
+
+  it('C6: simula a compra escolhida sem gravar e mostra até a quarta opção marcada', () => {
+    const o = comQuarto().orcamento;
+    const antes = structuredClone(o);
+    const galao = opcao(3.6, 9000);
+    const cotacao = cotacaoDe(galao);
+    const de = textoDoTotal(calcular(o));
+    const para = textoDoTotal(calcular(aplicarPrecos(o, [galao])));
+    expect(para).not.toBe(de);
+    expect(cartao(cotacao, o)).toContain(`Com estes preços o total vai de ${de} para ${para}.`);
+    const sem = alternarOpcao(cotacao, galao.insumoId, 0);
+    expect(cartao(sem, o)).toContain(`Com estes preços o total vai de ${de} para ${de}.`);
+    expect(o).toEqual(antes);
+    const quatro = [0.9, 1, 3.6, 18].map((tamanho) => ({ ...galao, tamanho }));
+    const html = cartao(cotacaoDe(...quatro, opcao(3.6, 10800, false)), o);
+    expect(html.match(/checked=""/g)).toHaveLength(4);
+    expect(html).toContain('Ver mais');
+    expect(html.match(/Preços lidos pela IA nas páginas. Confira antes de comprar./g)).toHaveLength(1);
+  });
+
+  it('P2: a escolha fica na cotação ao montar o cartão outra vez', () => {
+    const original = cotacaoDe(opcao(1, 9000), opcao(3.6, 9000), opcao(3.6, 10800, false));
+    const mudada = alternarOpcao(original, 'sinapi:7356', 2);
+    const marcadas = (c: Cotacao) => c.materiais[0]?.opcoes.map((x) => x.marcado);
+    expect(marcadas(original)).toEqual([true, true, false]);
+    expect(marcadas(mudada)).toEqual([true, false, true]);
+    const html = cartao(mudada);
+    const ultimaOpcao = html.slice(html.lastIndexOf('<input'));
+    expect(ultimaOpcao).toContain('checked=""');
+    expect(ultimaOpcao).toContain('108,00');
+    expect(marcadas(alternarOpcao(mudada, 'sinapi:7356', 2))).toEqual([true, false, false]);
+  });
+
+  it('mostra as ofertas primeiro, arredonda unidades para cima e reúne o que faltou', () => {
+    const cotacao = cotacaoDe(opcao(3.6, 9000));
+    const lixa = { insumoId: 'lixa', nome: 'Lixa nº 120', unidade: 'un' as const, consumo: 2.7374 };
+    cotacao.materiais.unshift({ ...lixa, opcoes: [] });
+    cotacao.materiais.push({
+      ...lixa, insumoId: 'fita', nome: 'Fita', opcoes: [{ ...opcao(1, 9000), insumoId: 'fita' }],
+    });
+    cotacao.materiais.push({
+      ...lixa, insumoId: 'massa', nome: 'Massa corrida para área interna', opcoes: [],
+    });
+    cotacao.avisos = ['Descartei 1 preço que não deu para conferir.'];
+    const html = cartao(cotacao);
+    expect(html).toContain('Precisa de 16,3 L');
+    expect(html).toContain('Precisa de 3 un');
+    expect(html).toContain('Não achei na internet: lixa, massa corrida.');
+    expect(html.indexOf('Precisa de 3 un')).toBeLessThan(html.indexOf('Não achei'));
+    expect(html).toContain(cotacao.avisos[0]);
+  });
+
+  it('simplifica o aviso técnico na sugestão e preserva as ressalvas', () => {
+    const antigo = 'Itens da resposta da IA ignorados por estarem fora do formato ou passarem de 30 por lista: 1.';
+    expect(avisoDaSugestao(antigo)).toBe('Deixei de fora o que não consegui conferir.');
+    expect(avisoDaSugestao('Confira a embalagem.')).toBe('Confira a embalagem.');
+  });
+
+  it('C9: ao chegar a cidade preserva edições e ignora a pergunta cancelada', () => {
+    const inicio = vazio();
+    const regiao = { cidade: 'Cidade Fictícia', uf: 'SP', coords: null };
+    const cliente = { ...inicio.cliente, nome: 'Cliente Fictício' };
+    const edicao = { ...inicio, cliente, valorFinal: 100000 };
+    const chegada = regiaoRecebida(edicao, regiao, 'cotar');
+    expect(chegada).toMatchObject({ base: { cliente, valorFinal: 100000, regiao }, cotar: true });
+    expect(regiaoRecebida(edicao, regiao, 'regiao')?.cotar).toBe(false);
+    expect(regiaoRecebida(edicao, regiao, null)).toBeNull();
+  });
+
+  it('cidade, UF, consumo e edição do material invalidam os preços, cliente e valor final não', () => {
+    const o = comQuarto().orcamento;
+    const base = premissasDaCotacao(o);
+    const regiao = { cidade: 'Outra Cidade', uf: 'SP', coords: null };
+    expect(premissasDaCotacao({ ...o, regiao })).not.toBe(base);
+    const outraUf = { cidade: 'Cidade Fictícia', uf: 'RJ', coords: null };
+    expect(premissasDaCotacao({ ...o, regiao: outraUf })).not.toBe(base);
+    const maior = turno(o, resposta({ mudancas: [comodo('sala', 5, 4)] })).orcamento;
+    expect(premissasDaCotacao(maior)).not.toBe(base);
+    const insumos = o.insumos.map((i) => ({ ...i, nome: `${i.nome} fosco` }));
+    expect(premissasDaCotacao({ ...o, insumos })).not.toBe(base);
+    const cliente = { ...o.cliente, nome: 'Cliente Fictício' };
+    expect(premissasDaCotacao({ ...o, cliente, valorFinal: 100000 })).toBe(base);
+  });
+
+  it('marcadas aparecem antes sem alterar a ordem original das outras', () => {
+    const a = { tamanho: 1, marcado: false };
+    const b = { tamanho: 18, marcado: true };
+    const c = { tamanho: 18, marcado: false };
+    const opcoes = [a, b, c];
+    expect(ordemDasOpcoes(opcoes)).toEqual([b, a, c]);
+    expect(opcoes).toEqual([a, b, c]);
+  });
+
+  it('liga só para o primeiro número do mapa e ignora telefone ausente', () => {
+    expect(linkTelefone('+55 (00) 0000-0000; 0000-1111')).toBe('tel:+550000000000');
+    expect(linkTelefone('não informado')).toBeNull();
+  });
+
+  it('o destaque depende das embalagens usadas e desfazer repõe as de antes', () => {
+    const antes = comQuarto().orcamento;
+    const origem = { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' } as const;
+    const insumos = antes.insumos.map((i) => ({
+      ...i,
+      embalagens: i.embalagens.map((e) =>
+        e.preco.centavos === null ? e : { ...e, preco: { ...e.preco, origem } },
+      ),
+    }));
+    const depois = { ...antes, insumos };
+    expect(temPrecoCotado(calcular(antes))).toBe(false);
+    expect(temPrecoCotado(calcular(depois))).toBe(true);
+    const volta = desfazerPasso(depois, { id: 'precos', antes, depois }, 'i2');
+    expect(volta.insumos).toEqual(antes.insumos);
+    expect(ultima(volta)?.texto).toBe('Desfiz: os preços voltaram aos de antes.');
+  });
+});
+
+describe('desfazer', () => {
+  it('mantém o cliente e a conversa, e deixa dito o que fez', () => {
+    const primeiro = comQuarto();
+    const agora = {
+      ...primeiro.orcamento,
+      cliente: { ...primeiro.orcamento.cliente, nome: 'Cliente Fictício' },
+    };
+    const passo = primeiro.passo;
+    expect(passo).not.toBeNull();
+    if (!passo) return;
+    const volta = desfazerPasso(agora, passo, 'i9');
+    expect(temConta(volta)).toBe(false);
+    expect(volta.cliente.nome).toBe('Cliente Fictício');
+    expect(ultima(volta)).toEqual({ id: 'i9', de: 'ia', texto: DESFEITO });
+    expect(voltarObra(agora, passo.antes).conversa).toBe(agora.conversa);
+  });
+
+  it('nome digitado não conta como obra mudada; respostas contam', () => {
+    const o = vazio();
+    expect(mudouAObra(o, { ...o, cliente: { ...o.cliente, nome: 'Cliente' } })).toBe(false);
+    expect(mudouAObra(o, { ...o, guia: novasRespostas() })).toBe(true);
+  });
+});
+
+describe('o que vai para a IA', () => {
+  it('a mensagem nova é a última e o histórico para em 12 falas', () => {
+    const conversa = Array.from({ length: 20 }, (_, i) => ({
+      id: String(i),
+      de: i % 2 === 0 ? ('pessoa' as const) : ('ia' as const),
+      texto: `fala ${i}`,
+      anotado: ['não vai'],
+    }));
+    const p = pedidoDaConversa({ ...comCidade(), conversa }, 'mais uma', perfil);
+    expect(p.historico).toHaveLength(12);
+    expect(p.historico.at(-1)).toEqual({ de: 'pessoa', texto: 'mais uma' });
+    expect(p.historico[0]).toEqual({ de: 'ia', texto: 'fala 9' });
+    expect(p.faltam.length).toBeGreaterThan(0);
+    expect(JSON.stringify(p)).not.toContain('Cidade Fictícia');
+  });
+});
+
+describe('linhas da conversa', () => {
+  it('junta as suposições em uma frase e omite a linha se não faltar nada', () => {
+    expect(linhaDoSuposto(['altura de 2,60 m.', 'paredes boas'])).toBe(
+      'Supus: altura de 2,60 m; paredes boas. Se não for assim, é só escrever.',
+    );
+    expect(linhaDoQueFalta(novasRespostas(), [])).toBeNull();
+  });
+
+  it('até três, sem as opcionais nem as respondidas, primeiro o que dá a conta', () => {
+    const g = { ...novasRespostas(), respondidas: ['imovel'] };
+    const lista = [
+      pergunta('execucao', { grupo: 'execucao' }),
+      pergunta('imovel', { grupo: 'obra' }),
+      pergunta('cor', { grupo: 'estado', opcional: true }),
+      pergunta('perfil-diaria', { grupo: 'voce' }),
+      pergunta('elementos', { grupo: 'obra' }),
+      pergunta('regiao', { grupo: 'final' }),
+    ];
+    expect(oQueFalta(g, lista).map((p) => p.id)).toEqual([
+      'elementos',
+      'perfil-diaria',
+      'execucao',
+    ]);
+    expect(linhaDoQueFalta(g, lista)).toBe(
+      'Ainda falta: o que pintar, sua diária, como é trabalhar lá.',
+    );
+  });
+
+  it('nome curto com o lugar certo', () => {
+    const g = comQuarto().orcamento.guia;
+    expect(g).toBeDefined();
+    if (!g) return;
+    const rotulo = (id: string, alvo?: string) =>
+      rotuloDaPergunta(g, pergunta(id, alvo === undefined ? {} : { alvo }));
+    expect(rotulo('tamanho:quarto-1', 'quarto-1')).toBe('Tamanho do quarto');
+    expect(rotulo('peca:grades', 'grades')).toBe('Medidas das grades');
+    expect(rotulo('estado')).toBe('Estado das paredes');
+    expect(rotulo('desconhecida')).toBe('Pergunta desconhecida?');
+  });
+
+  it('o PDF completo não tem o que dizer', () => {
+    const o = comQuarto().orcamento;
+    const r = calcular(o);
+    const g = o.guia ?? novasRespostas();
+    expect(faltaParaOPdf(g, [], { ...r, total: 1000 }, true)).toBeNull();
+    const pendencias = [{ itemId: 'tinta', descricao: 'Tinta: falta o preço', motivo: 'preco' as const }];
+    expect(faltaParaOPdf(g, [], { ...r, total: null, pendencias }, true)).toBe(
+      'Para o PDF ainda falta: Tinta: falta o preço.',
+    );
+    expect(faltaParaOPdf(g, [], r, false)).toBe(
+      'Para o PDF ainda falta: dizer o que vai pintar.',
+    );
+  });
+});
+
+describe('desenho do cartão', () => {
+  it('C5: o teto sozinho recebe a cor do cômodo e junto das paredes fica branco', () => {
+    const o = comQuarto().orcamento;
+    const g = o.guia;
+    const parede = o.servicos.find((s) => s.catalogoId === 'pintura-parede-interna');
+    if (!g || !parede) throw new Error('Faltou a pintura do quarto');
+    const guia = { ...g, comodos: g.comodos.map((c) => ({ ...c, corNova: 'Azul céu' })) };
+    const teto = { ...parede, id: 'teto', catalogoId: 'pintura-teto', superficie: 'teto' as const };
+    const soTeto = desenhoDaMensagem({ ...o, guia, servicos: [teto] }, ['Quarto']);
+    expect(soTeto).toMatchObject({ parede: 0, corTeto: 'Azul céu' });
+    expect(premissasDaCotacao({ ...o, guia })).not.toBe(premissasDaCotacao(o));
+    const ambos = desenhoDaMensagem({ ...o, guia, servicos: [parede, teto] }, ['Quarto']);
+    expect(ambos).toMatchObject({ corNova: 'Azul céu', corTeto: 'branca' });
+  });
+
+  it('mostra o cômodo citado nas frases', () => {
+    const o = turno(
+      comCidade(),
+      resposta({ mudancas: [comodo('quarto', 3, 3), comodo('sala', 5, 4)] }),
+    ).orcamento;
+    expect(desenhoDaMensagem(o, ['Sala: 5 × 4 m'])?.parede).toBeGreaterThan(0);
+    expect(desenhoDaMensagem(vazio(), ['Cidade: X'])).toBeNull();
+  });
+});
+
+describe('Enter', () => {
+  const tecla = { key: 'Enter', shiftKey: false, isComposing: false };
+
+  it('envia no computador e quebra linha no celular', () => {
+    expect(enviaComEnter(tecla, false)).toBe(true);
+    expect(enviaComEnter(tecla, true)).toBe(false);
+    expect(enviaComEnter({ ...tecla, shiftKey: true }, false)).toBe(false);
+    expect(enviaComEnter({ ...tecla, isComposing: true }, false)).toBe(false);
+  });
+});

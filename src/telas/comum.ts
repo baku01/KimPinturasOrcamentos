@@ -1,6 +1,6 @@
 // Formatação, navegação e pequenos utilitários das telas.
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
-import type { Origem, Provedor, Resultado, Superficie } from '../tipos';
+import type { Fornecedor, Origem, Provedor, Resultado, Superficie } from '../tipos';
 
 export const NOME_PROVEDOR: Record<Provedor, string> = {
   anthropic: 'Anthropic',
@@ -11,6 +11,13 @@ export const NOME_SUPERFICIE: Record<Superficie, string> = {
   paredes: 'paredes',
   teto: 'teto',
   area: 'área informada',
+  piso: 'piso',
+};
+
+export const NOME_FORNECEDOR: Record<Fornecedor, string> = {
+  profissional: 'Eu compro',
+  cliente: 'O cliente compra',
+  jatem: 'Já tenho (continua no preço)',
 };
 
 /** Preço da IA cuja página não foi confirmada: a tela precisa avisar. */
@@ -136,14 +143,14 @@ export function anunciar(texto: string): void {
   anuncioPendente = setTimeout(() => ouvinte?.(texto), 100);
 }
 
-/** Mensagem de status de uma tela, com a mesma limpeza antes de escrever. */
+/** O aviso entra junto com os botões. Só a repetição para o leitor de tela pode esperar. */
 export function useAviso(): [string, (texto: string) => void] {
   const [aviso, setAviso] = useState('');
-  const depois = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const anterior = useRef('');
   const avisar = useCallback((texto: string) => {
-    clearTimeout(depois.current);
-    setAviso('');
-    if (texto) depois.current = setTimeout(() => setAviso(texto), 100);
+    if (texto && texto === anterior.current) anunciar(texto);
+    anterior.current = texto;
+    setAviso(texto);
   }, []);
   return [aviso, avisar];
 }

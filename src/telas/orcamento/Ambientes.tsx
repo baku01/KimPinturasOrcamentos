@@ -57,7 +57,10 @@ function CartaoAmbiente({
     mudar((o) => ({ ...o, ambientes: o.ambientes.map((a) => (a.id === id ? f(a) : a)) }));
 
   const medida = (
-    parte: Partial<Record<'comprimentoM' | 'larguraM' | 'peDireitoM' | 'areaM2', number>>,
+    parte: Partial<
+      Record<'comprimentoM' | 'larguraM' | 'peDireitoM' | 'areaM2', number> &
+        Record<'paredesM2' | 'tetoM2', number | null>
+    >,
   ) =>
     alterar((a) => ({ ...a, medidas: { ...a.medidas, ...parte } as Medidas }));
 
@@ -120,6 +123,10 @@ function CartaoAmbiente({
           <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'area'} onChange={() => trocarTipo('area')} />
           Área direta
         </label>
+        <label>
+          <input type="radio" name={`tipo-${id}`} checked={medidas.tipo === 'direto'} onChange={() => trocarTipo('direto')} />
+          m² de parede e teto
+        </label>
       </div>
 
       {medidas.tipo === 'comodo' ? (
@@ -128,8 +135,16 @@ function CartaoAmbiente({
           <CampoNumero rotulo="Largura (m)" valor={medidas.larguraM} zeroVazio aoMudar={(v) => medida({ larguraM: v ?? 0 })} />
           <CampoNumero rotulo="Pé-direito (m)" valor={medidas.peDireitoM} zeroVazio aoMudar={(v) => medida({ peDireitoM: v ?? 0 })} />
         </div>
-      ) : (
+      ) : medidas.tipo === 'area' ? (
         <CampoNumero rotulo="Área (m²)" valor={medidas.areaM2} zeroVazio aoMudar={(v) => medida({ areaM2: v ?? 0 })} />
+      ) : (
+        <>
+          <div className="grade-curta">
+            <CampoNumero rotulo="Paredes (m²)" valor={medidas.paredesM2} zeroVazio aoMudar={(v) => medida({ paredesM2: v })} />
+            <CampoNumero rotulo="Teto (m²)" valor={medidas.tetoM2} zeroVazio aoMudar={(v) => medida({ tetoM2: v })} />
+          </div>
+          <p className="nota">Informe a área já sem portas e janelas.</p>
+        </>
       )}
 
       {ambiente.vaos.map((v, i) => (
@@ -155,17 +170,19 @@ function CartaoAmbiente({
       ))}
 
       <div className="acoes">
-        <button
-          type="button"
-          onClick={() =>
-            alterar((a) => ({
-              ...a,
-              vaos: [...a.vaos, { id: crypto.randomUUID(), larguraM: 0, alturaM: 0, quantidade: 1 }],
-            }))
-          }
-        >
-          Descontar porta ou janela
-        </button>
+        {medidas.tipo === 'direto' ? null : (
+          <button
+            type="button"
+            onClick={() =>
+              alterar((a) => ({
+                ...a,
+                vaos: [...a.vaos, { id: crypto.randomUUID(), larguraM: 0, alturaM: 0, quantidade: 1 }],
+              }))
+            }
+          >
+            Descontar porta ou janela
+          </button>
+        )}
         <button type="button" className="discreto" onClick={remover}>
           Remover ambiente
         </button>
