@@ -225,6 +225,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
     .union([z.object({ alturaM: medida, meses: numero }), z.literal('nao')])
     .nullable(),
   materiais: z.enum(['profissional', 'cliente']).nullable(),
+  modalidade: z.enum(['empreita', 'diaria']).nullable().optional(),
   respondidas: z.array(texto),
   descartados: z.array(texto),
 });
@@ -360,8 +361,6 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
 });
 
 const perfil: z.ZodType<PerfilProfissional> = z.object({
-  modalidade: z.enum(['empreita', 'diaria']).optional(),
-  equipeConfirmada: z.boolean().optional(),
   diaria: centavosOuNulo,
   rendaMensal: centavosOuNulo,
   diasMes: numero,

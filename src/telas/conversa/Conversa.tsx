@@ -40,6 +40,7 @@ import { Icone, Lata } from '../icones';
 import { confirmar } from '../Dialogo';
 import { contarOrcamentosGuardados, nomeDoOrcamento } from '../historico';
 import { ValorAnimado } from '../ValorAnimado';
+import { JanelaDaEdicao } from '../orcamento/Edicao';
 import { usePdf } from '../orcamento/Resumo';
 import { diariasDaEquipe } from '../../ajudantes';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
@@ -77,9 +78,8 @@ function carregar(nova: boolean, id: string | null) {
   return { o, guardado: true, retomado: false };
 }
 
-/** A pergunta inteira acima da barra fixa; o que não couber na tela começa pelo alto. */
-function mostrar(titulo: HTMLElement): void {
-  const bloco = titulo.closest('.em-foco') ?? titulo.closest('li') ?? titulo.parentElement ?? titulo;
+/** O bloco inteiro acima da barra fixa; o que não couber na tela começa pelo alto. */
+function mostrarBloco(bloco: Element): void {
   const topo = document.querySelector<HTMLElement>('.topo');
   const barra = document.querySelector<HTMLElement>('.rodape:not(.solto)');
   const alturaDoTopo = topo && getComputedStyle(topo).position === 'sticky' ? topo.offsetHeight : 0;
@@ -88,6 +88,40 @@ function mostrar(titulo: HTMLElement): void {
   const alturaModos = modos && getComputedStyle(modos).position === 'sticky' ? modos.offsetHeight : 0;
   const livre = alturaVisivel - alturaModos - alturaDoTopo - (barra?.offsetHeight ?? 0) - 16;
   bloco.scrollIntoView({ block: bloco.getBoundingClientRect().height > livre ? 'start' : 'nearest' });
+}
+
+const mostrar = (titulo: HTMLElement): void =>
+  mostrarBloco(titulo.closest('.em-foco') ?? titulo.closest('li') ?? titulo.parentElement ?? titulo);
+
+const TECLAS_DE_ROLAGEM = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+/** Depois da resposta ainda mudam a barra do total, o teclado do celular e os cartões. */
+const ACOMODACAO_MS = 1500;
+
+/**
+ * Rola até o que chegou e repete enquanto a altura da tela muda, senão a última linha fica
+ * escondida atrás da barra. Para quando a pessoa rola ou toca, ou depois de `duracao`.
+ */
+function acompanhar(rolar: () => void, duracao?: number): () => void {
+  const parar = new AbortController();
+  const { signal } = parar;
+  const observador = new ResizeObserver(rolar);
+  const encerrar = () => {
+    observador.disconnect();
+    clearTimeout(prazo);
+    parar.abort();
+  };
+  const prazo = duracao === undefined ? undefined : setTimeout(encerrar, duracao);
+  for (const alvo of document.querySelectorAll('.conversa, .conversa > .rodape')) observador.observe(alvo);
+  window.visualViewport?.addEventListener('resize', rolar, { signal });
+  for (const gesto of ['wheel', 'touchmove', 'pointerdown'] as const) {
+    window.addEventListener(gesto, encerrar, { signal, passive: true });
+  }
+  window.addEventListener('keydown', (e) => {
+    const escrevendo = e.target instanceof Element && e.target.matches('input, textarea, select');
+    if (!escrevendo && TECLAS_DE_ROLAGEM.has(e.key)) encerrar();
+  }, { signal });
+  rolar();
+  return encerrar;
 }
 
 /** O perfil e a cidade não ficam nas respostas: vêm do orçamento. */
@@ -137,6 +171,8 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const [editando, setEditando] = useState<string | null>(null);
   const [semRascunho, setSemRascunho] = useState(false);
   const [aviso, avisar] = useAviso();
+  // Edição avançada aberta por cima da conversa: o item que recebe o foco, ou '' para o título.
+  const [itemEmEdicao, setItemEmEdicao] = useState<string | null>(null);
   const pdf = usePdf();
 
   // Depois de uma confirmação ou espera, vale o orçamento de agora: a IA pode ter respondido.
@@ -173,6 +209,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const cor = escolhida ?? ultimaCor(g);
 
   const guardar = (novo: Orcamento) => {
+    atual.current = novo; // duas mudanças seguidas, ou uma depois do GPS, partem da última
     setO(novo);
     const gravou = gravarRascunho(novo);
     guardarConversa(novo.id);
@@ -181,6 +218,8 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     setSemRascunho(!gravou);
     avisar('');
   };
+
+  const mudar = (f: (a: Orcamento) => Orcamento) => guardar(f(atual.current));
 
   // Quem já vinha pelos botões continua neles; a conversa aberta reabre conversando.
   const [acesso] = useState(acessoIa);
@@ -269,7 +308,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
 
   // A cotação pode precisar da cidade antes de o guia perguntar quem compra o material.
   const fila = modo === 'botoes' ? [] : filaDaEntrevista(o, perfil);
-  const confirmarEquipe = fila[0]?.id === 'perfil-ajudante' && perfil?.equipeConfirmada && ia.esperando === null;
+  const confirmarEquipe = fila[0]?.id === 'perfil-ajudante' && perfil !== null && ia.esperando === null;
   const ativa =
     editando === 'cotar'
       ? PERGUNTA_CIDADE
@@ -290,7 +329,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     if (foco === 'campo-conversa' && document.activeElement?.closest('.compositor, .modo-resposta')) return;
     const titulo = document.getElementById(foco);
     titulo?.focus({ preventScroll: true });
-    if (titulo) mostrar(titulo);
+    if (titulo) return acompanhar(() => mostrar(titulo), ACOMODACAO_MS);
   }, [foco]);
   useEffect(() => {
     const titulo = retomada.current ? document.getElementById(focoAnterior.current) : null;
@@ -300,9 +339,12 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const estadoDosPrecos = ia.cotacao?.estado;
   const esperando = ia.esperando !== null;
   const falasAnteriores = useRef(falas);
+  const precosAnteriores = useRef(estadoDosPrecos);
   useEffect(() => {
     const chegou = falas > falasAnteriores.current;
+    const mudaramOsPrecos = estadoDosPrecos !== precosAnteriores.current;
     falasAnteriores.current = falas;
+    precosAnteriores.current = estadoDosPrecos;
     if (modo !== 'conversa' || ativa) return;
     const ultima = document.querySelector<HTMLElement>('.falas > li:last-child');
     const pergunta = ultima?.querySelector<HTMLElement>('.pergunta-ia[tabindex]');
@@ -311,14 +353,19 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     if (chegou && document.activeElement === document.body) {
       (pergunta ?? ultima)?.focus({ preventScroll: true });
     }
-    if (chegou && !esperando) {
-      if (pergunta) mostrar(pergunta);
-      else ultima?.scrollIntoView({ block: 'nearest' });
-      return;
+    if (esperando) {
+      return acompanhar(() => {
+        const espera = document.querySelector('.espera-bloco');
+        if (espera) mostrarBloco(espera);
+      });
     }
-    const novo = document.querySelector('.espera-bloco') ?? document.querySelector('.cotacao') ?? ultima;
-    const mostrarInicio = estadoDosPrecos === 'resultado' && !esperando;
-    novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
+    // Uma cotação antiga continua na tela: só leva a rolagem quando é ela que acabou de mudar.
+    const precos = mudaramOsPrecos && !chegou ? document.querySelector('.cotacao') : null;
+    return acompanhar(() => {
+      if (precos) precos.scrollIntoView({ block: estadoDosPrecos === 'resultado' ? 'start' : 'nearest' });
+      else if (pergunta) mostrar(pergunta);
+      else if (ultima) mostrarBloco(ultima);
+    }, ACOMODACAO_MS);
   }, [modo, ativa, falas, esperando, estadoDosPrecos]);
   useLayoutEffect(() => {
     if (inicial.guardado || inicial.retomado) {
@@ -347,9 +394,9 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     return novo;
   };
 
-  // Só o que a pergunta mudou vai para o perfil: o resto pode ser deste orçamento apenas.
+  // Os ajudantes são desta obra. Do resto, só o que a pergunta mudou vai para o perfil.
   const aoPerfil = (p: Pergunta, mudanca: Partial<PerfilProfissional>) => {
-    if (p.id === 'perfil-ajudante' && perfil?.equipeConfirmada) {
+    if (p.id === 'perfil-ajudante' && perfil) {
       const respondidas = [...new Set([...g.respondidas, EQUIPE_DITA, EQUIPE_DITA + ':' + p.id])];
       aplicar(p, null, { ...o, guia: { ...g, respondidas } }, { ...perfil, ...mudanca });
       return;
@@ -434,10 +481,11 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
       r={r}
       perfil={perfil ?? PERFIL_INICIAL}
       cor={cor}
-      mudar={(f) => guardar(f(o))}
+      mudar={mudar}
       aoEscolherCor={(nome) => setEscolhida(tintaDe(nome))}
       abrirPergunta={abrirPergunta}
       aoSalvar={() => void aoSalvar()}
+      aoEditar={ia.esperando?.tipo === 'conversa' ? undefined : setItemEmEdicao}
       aviso={aviso}
     />
   );
@@ -644,6 +692,9 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
         </dialog>
       ) : null}
       {modo === 'inicio' ? privacidade : null}
+      {itemEmEdicao !== null ? (
+        <JanelaDaEdicao o={o} mudar={mudar} item={itemEmEdicao} aoFechar={() => setItemEmEdicao(null)} />
+      ) : null}
     </>
   );
 }

@@ -69,7 +69,7 @@ const Tela = memo(function Tela({ endereco, vez, mostrarOrcamento }: Rota & {
         <h1 tabIndex={-1}>Configure seu orçamento</h1>
         <p>Antes de conversar, informe os dados que faltam em Configurações.</p>
         <ul>{faltas.map(falta => <li key={falta}>{falta}</li>)}</ul>
-        <a className="botao principal largo" href="#/config">Configurar meu trabalho</a>
+        <a className="botao principal largo ajustado" href="#/config">Configurar meu trabalho</a>
       </section>
     );
   }
@@ -214,7 +214,6 @@ export function App() {
   const { pagina, parametro } = paginaDe(rota.endereco);
   const atual = aberto?.vez === vez ? aberto : null;
   const tituloDaConversa = pagina === 'conversa' ? atual?.nome : undefined;
-  const nomeNoTopo = tituloDaConversa || 'Kim Pinturas';
   const escolheu = (e: MouseEvent<HTMLAnchorElement>, id?: string) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const hash = window.location.hash;
@@ -300,14 +299,16 @@ export function App() {
           </button>
           {pagina === 'conversa' && atual?.editar ? (
             <button type="button" className="topo-nome discreto editar-titulo"
-              onClick={atual.editar} title={nomeNoTopo} aria-label={`Editar título da conversa: ${nomeNoTopo}`}>
-              <span>{nomeNoTopo}</span><Icone nome="pencil" />
+              onClick={atual.editar} title={tituloDaConversa} aria-label={`Editar título da conversa: ${tituloDaConversa ?? ''}`}>
+              <span>{tituloDaConversa}</span><Icone nome="pencil" />
             </button>
-          ) : pagina === 'conversa' && !tituloDaConversa ? (
+          ) : tituloDaConversa ? (
+            <span className="topo-nome" title={tituloDaConversa}>{tituloDaConversa}</span>
+          ) : (
             <span className="topo-marca">
               <img src={MARCA} alt="Kim Pinturas" width={36} height={36} />
             </span>
-          ) : <span className="topo-nome" title={nomeNoTopo}>{nomeNoTopo}</span>}
+          )}
           <a href="#/nova" className="icone" aria-label="Nova conversa" title="Nova conversa">
             <Icone nome="compose" />
           </a>

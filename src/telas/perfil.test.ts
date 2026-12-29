@@ -25,8 +25,11 @@ const equipe: Equipe = {
 };
 
 describe('perfilDoOrcamento', () => {
-  it('sem equipe, vale o perfil guardado', () => {
-    expect(perfilDoOrcamento(PERFIL_INICIAL, undefined)).toBe(PERFIL_INICIAL);
+  it('sem equipe, vale o perfil guardado, menos a equipe de uma versão antiga', () => {
+    const antigo = { ...PERFIL_INICIAL, diariaAjudante: 9000, ajudantes: 2, diariasAjudantes: [9000, 8000] };
+    expect(perfilDoOrcamento(antigo, undefined)).toEqual({
+      ...PERFIL_INICIAL, diariaAjudante: 9000, ajudantes: 0, diariasAjudantes: [],
+    });
   });
 
   it('com equipe, as respostas partem do que está no orçamento', () => {
@@ -62,12 +65,11 @@ describe('diária do ajudante', () => {
   });
 });
 
-it('pede uma diária por ajudante e permite alimentação em branco', () => {
-  const p = { ...PERFIL_INICIAL, modalidade: 'diaria' as const, equipeConfirmada: true,
-    diaria: 30000, ajudantes: 2, diariaAjudante: 15000, diariasAjudantes: [15000, null] };
-  expect(faltasDoPerfil(p)).toEqual(['diária de cada ajudante']);
-  const pronto = { ...p, diariasAjudantes: [15000, 18000] };
-  expect(faltasDoPerfil(pronto)).toEqual([]);
+it('a conversa só espera a diária e a jornada: equipe e cobrança se perguntam em cada obra', () => {
+  expect(faltasDoPerfil(null)).toEqual(['diária ou renda mensal', 'horas de trabalho por dia']);
+  expect(faltasDoPerfil({ ...PERFIL_INICIAL, diaria: 30000 })).toEqual([]);
+  const pronto = { ...PERFIL_INICIAL, diaria: 30000, ajudantes: 2, diariaAjudante: 15000,
+    diariasAjudantes: [15000, 18000] };
   expect(equipeComResposta(equipe, 'perfil-ajudante', pronto).outros.map(x => x.diaria)).toEqual([15000, 18000]);
   expect(faltasDoPerfil({ ...pronto, jornadaH: 0 })).toContain('horas de trabalho por dia');
 });

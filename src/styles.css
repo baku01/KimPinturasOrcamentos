@@ -33,7 +33,7 @@
   --selecao: color-mix(in srgb, var(--marinho) 7%, transparent);
 
   --laranja: #fb7a04;
-  --sobre-laranja: #14203a;
+  --sobre-laranja: #0e1f42; /* o marinho do logo: 6,1:1 sobre o laranja */
   --laranja-texto: #a84b00;
   --anel: #0e1f42;
   --halo: color-mix(in srgb, var(--marinho) 16%, transparent);
@@ -572,9 +572,9 @@ h3 {
     border-radius: var(--raio-sm);
     box-shadow: var(--sombra);
     font-size: var(--fs-sm);
+    /* Sem transição para sumir: ao recolher o menu, todos os nomes piscariam como etiqueta. */
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--t-toque) ease;
   }
 
   .app.recolhido .lado nav .nome::before {
@@ -586,12 +586,14 @@ h3 {
   .app.recolhido .lado nav a:focus-visible .nome {
     opacity: 1;
     pointer-events: auto;
+    transition: opacity var(--t-toque) ease;
   }
 
   @media (hover: hover) {
     .app.recolhido .lado nav a:hover .nome {
       opacity: 1;
       pointer-events: auto;
+      transition: opacity var(--t-toque) ease;
     }
   }
 
@@ -820,6 +822,14 @@ button:disabled {
 .largo {
   width: 100%;
   margin-bottom: var(--esp-3);
+}
+
+/* Na tela larga, um botão laranja de ponta a ponta pesa mais que o conteúdo. */
+@media (width >= 40rem) {
+  .largo.ajustado {
+    width: fit-content;
+    min-width: 14rem;
+  }
 }
 
 @media (width < 40rem) {
@@ -1164,12 +1174,15 @@ legend {
     transform var(--t-toque) var(--mola);
 }
 
+/* Ocupa o rótulo inteiro: é o alvo que o leitor de tela mostra e toca. */
 .segmentado > label input[type='radio'] {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .segmentado > button[aria-pressed='true'],
@@ -1800,7 +1813,7 @@ progress {
 .privacidade-na-conversa a {
   display: inline-flex;
   align-items: center;
-  min-height: 2rem;
+  min-height: 44px;
   min-width: 0;
   color: var(--suave);
   text-decoration: underline;
@@ -3374,6 +3387,68 @@ dialog.dialogo[data-saindo]::backdrop {
 
   dialog.dialogo[data-saindo] {
     transform: translateY(24px);
+  }
+}
+
+/* A edição avançada por cima da conversa: cabeça e total fixos, só o corpo rola. */
+dialog.janela[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(54rem, calc(100vw - 2rem));
+  max-width: none;
+  height: min(56rem, calc(100dvh - 3rem));
+  max-height: none;
+  overflow: hidden;
+}
+
+:root:has(dialog.janela[open]) {
+  overflow: hidden;
+}
+
+.janela-cabeca,
+.janela-pe {
+  display: flex;
+  align-items: center;
+  gap: var(--intervalo-acoes);
+  padding: var(--esp-2) var(--recuo-card);
+}
+
+.janela-cabeca {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--borda);
+}
+
+.janela-cabeca h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.janela-corpo {
+  flex: 1;
+  min-height: 0;
+  padding: var(--recuo-card);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--esp-4);
+}
+
+.janela-pe {
+  flex-wrap: wrap;
+  border-top: 1px solid var(--borda);
+}
+
+.janela-pe p {
+  display: grid;
+  flex: 1 1 8rem;
+  margin: 0;
+  color: var(--suave);
+  font-size: var(--fs-sm);
+}
+
+@media (width < 40rem) {
+  dialog.janela[open] {
+    width: 100%;
+    height: calc(100dvh - 2rem);
   }
 }
 

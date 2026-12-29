@@ -86,7 +86,7 @@ export function Lista() {
   return (
     <>
       <h1 id="titulo-lista" tabIndex={-1}>Orçamentos</h1>
-      <button type="button" className="principal largo" onClick={() => navegar('/orcamento/novo')}>
+      <button type="button" className="principal largo ajustado" onClick={() => navegar('/orcamento/novo')}>
         Novo orçamento
       </button>
 

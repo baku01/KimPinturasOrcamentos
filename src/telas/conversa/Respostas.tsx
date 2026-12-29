@@ -68,6 +68,8 @@ function marcadasDe(p: Pergunta, g: RespostasGuia): string[] {
       return g.protegerPiso === null ? [] : [g.protegerPiso ? 'sim' : 'nao'];
     case 'execucao':
       return um(g.execucao);
+    case 'modalidade':
+      return um(g.modalidade);
     case 'materiais':
       return um(g.materiais);
     case 'conserto-umidade':

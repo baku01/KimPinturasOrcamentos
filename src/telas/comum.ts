@@ -365,7 +365,9 @@ export function revelarCampo(): void {
   // Caixa de marcar, opção e arquivo ficam fora: o mousedown já dá o foco, e rolar no meio
   // do clique faz o mouseup cair em outro elemento, perdendo a marcação (visto no WebKit).
   const seletor = 'textarea, select, input:not([type="checkbox"], [type="radio"], [type="file"])';
-  if (campo instanceof HTMLElement && campo.matches(seletor)) {
+  // O campo da conversa mora na própria barra, sempre à vista: rolar por ele tiraria a tela da
+  // resposta que acabou de chegar.
+  if (campo instanceof HTMLElement && campo.matches(seletor) && !campo.closest('.rodape')) {
     campo.scrollIntoView({ block: 'nearest' });
   }
 }

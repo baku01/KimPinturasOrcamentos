@@ -71,6 +71,7 @@ const obra: ObraParaIA = {
   horasMoveis: null,
   execucao: null,
   andaime: null,
+  modalidade: null,
   materiais: null,
   tintasDoCliente: false,
 };

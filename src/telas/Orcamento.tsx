@@ -12,7 +12,7 @@ import {
 import { calcular } from '../calculo';
 import { novoOrcamento } from '../padroes';
 import { ehIosNaoInstalado } from '../pwa';
-import type { Coordenadas, Loja, Orcamento } from '../tipos';
+import type { Orcamento } from '../tipos';
 import {
   AVISO_IOS,
   anunciar,
@@ -30,14 +30,7 @@ import {
 import { confirmar } from './Dialogo';
 import { encerrarPesquisa } from './conversa/pesquisas';
 import { ValorAnimado } from './ValorAnimado';
-import type { OrigemDaPosicao } from './Localizar';
-import { Ambientes } from './orcamento/Ambientes';
-import { ClienteRegiao } from './orcamento/ClienteRegiao';
-import { Custos } from './orcamento/Custos';
-import { Ia } from './orcamento/Ia';
-import { Lojas } from './orcamento/Lojas';
-import { Resumo } from './orcamento/Resumo';
-import { Servicos } from './orcamento/Servicos';
+import { SecoesDaEdicao } from './orcamento/Edicao';
 
 interface Inicial {
   o: Orcamento;
@@ -82,14 +75,6 @@ export function adotarEndereco(id: string): void {
   if (window.location.hash.startsWith('#/orcamento/')) trocarEndereco(enderecoDeEdicao(id));
 }
 
-const ETAPAS = [
-  ['sec-regiao', 'Região'],
-  ['sec-ambientes', 'Ambientes'],
-  ['sec-servicos', 'Serviços'],
-  ['sec-custos', 'Custos'],
-  ['sec-resumo', 'Resumo'],
-] as const;
-
 function Editor({ inicial }: { inicial: Inicial }) {
   // `atualizadoEm` só muda ao salvar: indica em que versão guardada a edição se baseia.
   const [o, setO] = useState(inicial.o);
@@ -99,8 +84,6 @@ function Editor({ inicial }: { inicial: Inicial }) {
   const [semRascunho, setSemRascunho] = useState(false);
   // Aberto já com alterações de um orçamento salvo: avisa até salvar ou descartar.
   const [vindoDoRascunho, setVindoDoRascunho] = useState(inicial.salvo && inicial.alterado);
-  const [achadas, setAchadas] = useState<{ de: Coordenadas | null; lojas: Loja[] } | null>(null);
-  const [posicao, setPosicao] = useState<{ de: Coordenadas | null; origem: OrigemDaPosicao } | null>(null);
   const r = useMemo(() => calcular(o), [o]);
   // Depois de uma confirmação, vale o orçamento de agora: a IA ou o GPS podem ter respondido.
   const atual = useRef(o);
@@ -126,11 +109,6 @@ function Editor({ inicial }: { inicial: Inicial }) {
     setAlterado(true);
     avisar('');
   };
-
-  // Lojas buscadas para outra posição não valem mais.
-  const coords = o.regiao?.coords ?? null;
-  const lojas = achadas && achadas.de === coords ? achadas.lojas : null;
-  const origemDaPosicao = posicao && posicao.de === coords ? posicao.origem : null;
 
   const temValor = r.total !== null || r.parcial > 0;
 
@@ -229,19 +207,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
           no Resumo antes de sair. O PDF só sai com o orçamento completo.
         </p>
       ) : null}
-      <nav className="etapas" aria-label="Etapas">
-        {ETAPAS.map(([secao, nome]) => (
-          <button key={secao} type="button" onClick={() => irAte(secao)}>{nome}</button>
-        ))}
-      </nav>
-
-      <ClienteRegiao o={o} mudar={mudar} aoLocalizar={(de, origem) => setPosicao({ de, origem })} />
-      <Ambientes o={o} mudar={mudar} />
-      <Servicos o={o} r={r} mudar={mudar} />
-      <Custos o={o} r={r} mudar={mudar} />
-      <Lojas o={o} lojas={lojas} origem={origemDaPosicao} aoAchar={(novas) => setAchadas({ de: coords, lojas: novas })} />
-      <Ia o={o} lojas={lojas ?? []} mudar={mudar} />
-      <Resumo o={o} r={r} mudar={mudar} />
+      <SecoesDaEdicao o={o} r={r} mudar={mudar} />
 
       <div className="acoes">
         <button type="button" className="principal" onClick={() => void gravar()}>Salvar orçamento</button>

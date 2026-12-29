@@ -25,6 +25,7 @@
 //   proteger          'sim' | 'nao'
 //   execucao          'normal' | 'dificil' | 'muito-dificil'
 //   andaime           'nao' | { alturaM, meses }
+//   modalidade        'empreita' | 'diaria'
 //   materiais         'profissional' | 'cliente'
 //   regiao            qualquer: quem grava a cidade é a tela
 import type { PerfilProfissional } from '../tipos';
@@ -330,21 +331,15 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     lista.push({ id, grupo, tipo, texto, opcoes: [], opcional: false, ...resto });
   };
 
-  // Depois da primeira resposta o perfil já existe, mas as três continuam neste orçamento.
+  // Depois da primeira resposta o perfil já existe, mas as duas continuam neste orçamento.
   const soNeste = (id: string): boolean => r.respondidas.includes(`${EQUIPE_DITA}:${id}`);
-  const confirmarEquipe = c.perfil?.equipeConfirmada === true;
   const perfilNovo =
     c.perfil === null ||
-    r.respondidas.some((id) => id.startsWith('perfil-') && !soNeste(id) &&
-      !(confirmarEquipe && id === 'perfil-ajudante'));
+    r.respondidas.some(
+      (id) => id.startsWith('perfil-') && id !== 'perfil-ajudante' && !soNeste(id),
+    );
   if (perfilNovo || soNeste('perfil-diaria')) {
     perguntar('perfil-diaria', 'voce', 'dinheiro', 'Quanto você quer ganhar por dia?');
-  }
-  if (!confirmarEquipe && (perfilNovo || soNeste('perfil-ajudante'))) {
-    perguntar('perfil-ajudante', 'voce', 'contadores', 'Trabalha com ajudante?', {
-      ajuda: 'Quantos, e a diária de cada um.',
-      opcoes: [opcao('ajudante', 'Ajudante', 'pintor')],
-    });
   }
   if (perfilNovo || soNeste('perfil-gastos')) {
     const gastos = 'Quanto gasta por dia com transporte e alimentação?';
@@ -558,10 +553,22 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     });
   }
 
-  if (confirmarEquipe) {
+  // A equipe e o jeito de cobrar dependem da obra: só se perguntam depois de descrevê-la. Um
+  // orçamento terminado antes de existirem estas perguntas reabre terminado.
+  const terminadoAntes = r.modalidade === undefined && r.respondidas.includes('materiais');
+  if (!terminadoAntes || r.respondidas.includes('perfil-ajudante')) {
     perguntar('perfil-ajudante', 'voce', 'contadores', 'Quantos ajudantes vão com você nesta obra?', {
-      ajuda: 'Confira a equipe para estimar o prazo. A mudança vale só para esta obra.',
+      ajuda: 'A equipe define o prazo. A resposta vale só para esta obra.',
       opcoes: [opcao('ajudante', 'Ajudante', 'pintor')],
+    });
+  }
+  if (!terminadoAntes) {
+    perguntar('modalidade', 'final', 'uma', 'Vai cobrar por empreita ou por diária?', {
+      ajuda: 'Muda como o preço aparece para o cliente. O total é o mesmo.',
+      opcoes: [
+        opcao('empreita', 'Empreita', 'sim', 'Um preço pelo serviço completo.'),
+        opcao('diaria', 'Diária', 'pintor', 'Mostra o valor por dia de trabalho.'),
+      ],
     });
   }
 
@@ -609,6 +616,7 @@ export function novasRespostas(): RespostasGuia {
     execucao: null,
     andaime: null,
     materiais: null,
+    modalidade: null,
     respondidas: [],
     descartados: [],
   };
@@ -841,6 +849,8 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       return { ...r, execucao: valor as RespostasGuia['execucao'] };
     case 'andaime':
       return { ...r, andaime: valor as RespostasGuia['andaime'] };
+    case 'modalidade':
+      return { ...r, modalidade: valor as RespostasGuia['modalidade'] };
     case 'materiais':
       return {
         ...r,
@@ -1250,6 +1260,8 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
     case 'andaime':
       if (r.andaime === null) return '';
       return r.andaime === 'nao' ? 'Não' : `Sim, ${decimal(r.andaime.meses)} mês(es)`;
+    case 'modalidade':
+      return escolha(r.modalidade ?? null);
     case 'materiais':
       if (r.respondidas.includes(TINTA_CLIENTE)) return 'O cliente compra tintas, vernizes e esmaltes';
       if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'Eu compro tintas, vernizes e esmaltes';

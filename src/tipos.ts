@@ -169,7 +169,7 @@ export interface Pessoa {
 }
 
 export interface Equipe {
-  modalidade?: 'empreita' | 'diaria';
+  modalidade?: 'empreita' | 'diaria'; // como cobra nesta obra; só muda a apresentação do preço
   voce: Centavos | null; // quanto o profissional quer ganhar por dia
   outros: Pessoa[];
   transporteDia: Centavos; // gasto do dia, da equipe toda
@@ -182,14 +182,12 @@ export interface Equipe {
 
 /** Custo do profissional, guardado na configuração. */
 export interface PerfilProfissional {
-  modalidade?: 'empreita' | 'diaria';
-  equipeConfirmada?: boolean;
   diaria: Centavos | null;
   rendaMensal: Centavos | null;
   diasMes: number; // 20 (hipótese)
   transporteDia: Centavos;
   alimentacaoDia: Centavos;
-  ajudantes: number;
+  ajudantes: number; // só leva a resposta de um orçamento: a equipe é perguntada em cada obra
   diariaAjudante: Centavos | null;
   diariasAjudantes?: (Centavos | null)[];
   jornadaH: number; // 8

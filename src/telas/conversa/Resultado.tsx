@@ -25,7 +25,6 @@ import {
   dinheiro,
   focar,
   hojeIso,
-  irPara,
   mensagemDeErro,
   navegar,
   numero,
@@ -44,7 +43,6 @@ import {
   resolvidos,
 } from '../orcamento/regras';
 import { comAjudantes, precoDaEquipe, quantosAjudantes } from '../perfil';
-import { enderecoDeEdicao } from '../rotas';
 import { Amostras, Contador, Formulario } from './Controles';
 import { NOMES_DAS_TINTAS, tintaDe } from './cores';
 import { Desenho } from './Desenho';
@@ -76,6 +74,7 @@ export function ResultadoDaConversa({
   aoEscolherCor,
   abrirPergunta,
   aoSalvar,
+  aoEditar,
   aviso,
 }: {
   o: Orcamento;
@@ -86,6 +85,8 @@ export function ResultadoDaConversa({
   aoEscolherCor: (nome: string) => void;
   abrirPergunta: (id: string) => boolean; // false: a pergunta não faz parte desta conversa
   aoSalvar: () => void;
+  /** Abre a edição avançada no item indicado; ausente enquanto a IA responde. */
+  aoEditar: ((item: string) => void) | undefined;
   aviso: string;
   pdf: EstadoPdf;
 }) {
@@ -112,6 +113,7 @@ export function ResultadoDaConversa({
         perfil={perfil}
         mudar={mudar}
         abrirPergunta={abrirPergunta}
+        aoEditar={aoEditar}
       />
       <Resolvidos o={o} r={r} mudar={mudar} />
 
@@ -151,9 +153,9 @@ export function ResultadoDaConversa({
       </div>
 
       <div className="acoes">
-        <a className="botao" href={`#${enderecoDeEdicao(o.id)}`}>
-          Abrir na edição avançada
-        </a>
+        <button type="button" disabled={!aoEditar} onClick={() => aoEditar?.('')}>
+          Abrir edição avançada
+        </button>
       </div>
       <details className="dados-opcionais">
         <summary>Versão para exportar</summary>
@@ -237,6 +239,7 @@ function Alertas({
   perfil,
   mudar,
   abrirPergunta,
+  aoEditar,
 }: {
   alertas: Alerta[];
   o: Orcamento;
@@ -244,6 +247,7 @@ function Alertas({
   perfil: PerfilProfissional;
   mudar: Mudar;
   abrirPergunta: (id: string) => boolean;
+  aoEditar: ((item: string) => void) | undefined;
 }) {
   const semPreco = new Set(
     r.pendencias.filter((p) => p.motivo === 'preco').map((p) => p.itemId),
@@ -263,7 +267,8 @@ function Alertas({
       if (alvo === 'perfil-ajudante' && document.getElementById('campo-diaria-ajudante')) {
         focar('campo-diaria-ajudante');
       } else if (!abrirPergunta(alvo)) {
-        navegar(alvo.startsWith('perfil-') ? '/config' : enderecoDeEdicao(o.id));
+        if (alvo.startsWith('perfil-')) navegar('/config');
+        else aoEditar?.('');
       }
     } else if (alvo === 'valor') {
       focar('campo-valor');
@@ -272,9 +277,7 @@ function Alertas({
       anunciar('Prazo recalculado.');
       focar('titulo-resultado');
     } else {
-      navegar(enderecoDeEdicao(o.id));
-      // A edição avançada só existe depois da troca de endereço.
-      setTimeout(() => irPara(`item-${alvo}`), 200);
+      aoEditar?.(`item-${alvo}`);
     }
   };
 

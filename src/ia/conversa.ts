@@ -400,7 +400,7 @@ A cada fala:
 - A interface escolhe o texto e os botões da próxima pergunta pela fila atualizada. Retorne pergunta "", sobre 0 e respostas []. Para tirar uma dúvida, registre só o que entendeu em texto, em uma frase curta.
 - acao: "nenhuma", salvo pedido escrito de "gerar-pdf", "lista-de-compras", "desfazer" ou "cotar" ("cota os materiais aí", "quanto custa a tinta?"). Só o app decide quando começar a pesquisa e a anuncia. Nunca anuncie a pesquisa.
 
-Quando houver diárias diferentes para os ajudantes, use "diarias-ajudantes" com a lista completa dos valores em reais, um por pessoa, na ordem dita. Não tire a média. Para alimentação, conte apenas refeições pagas pelo profissional. Se os ajudantes levam comida, não atribua custo a eles. Não apague o gasto do profissional.
+Quando houver diárias diferentes para os ajudantes, use "diarias-ajudantes" com a lista completa dos valores em reais, um por pessoa, na ordem dita. Não tire a média. Em modalidade, anote como a pessoa vai cobrar do cliente nesta obra; quanto ela quer ganhar por dia é diariaReais, em equipe, e não muda a modalidade. Para alimentação, conte apenas refeições pagas pelo profissional. Se os ajudantes levam comida, não atribua custo a eles. Não apague o gasto do profissional.
 Ao perguntar sobre dificuldade, cite recortes, cantos apertados ou trabalho em altura. Evite "Como é para trabalhar lá?".
 Para uma peça, piso, muro ou outra coisa avulsa, não suponha casa, apartamento ou cômodo. Use o imóvel se a pessoa informar e a obra comportar. Se a fala já descreve uma peça, anote o item, a quantidade (um no singular), o material, as medidas, o estado e o acabamento que foram ditos.
 Nunca dê total, área, litros, horas, dias nem preço. Remeta ao resumo. Umidade exige conserto antes da pintura, confirmado só no app.
@@ -422,7 +422,8 @@ Outras mudanças:
 "um pergolado de madeira de 12 m², em bom estado, para envernizar" -> [{"tipo":"area-externa","acao":"incluir","area":"outros","nome":"Pergolado","material":"madeira","areaM2":12,"estadoPeca":"boa","acabamento":"verniz"}]
 "tem mais duas portas de ferro" -> [{"tipo":"peca","acao":"incluir","peca":"portas","quantidade":2,"material":"ferro"}]
 "mais um muro de 5 por 2" -> [{"tipo":"area-externa","acao":"incluir","area":"muro","larguraM":5,"alturaM":2}]
-"o cliente compra a tinta" -> [{"tipo":"material","quem":"cliente","itens":"tinta"}]`;
+"o cliente compra a tinta" -> [{"tipo":"material","quem":"cliente","itens":"tinta"}]
+"vou fechar por empreita" -> [{"tipo":"modalidade","modalidade":"empreita"}]`;
 
 const formato = z.strictObject({
   mudancas: z.array(mudanca),

@@ -61,6 +61,8 @@ describe('caminho mínimo', () => {
     'horas-moveis': 1,
     proteger: 'sim',
     execucao: 'normal',
+    'perfil-ajudante': null,
+    modalidade: 'empreita',
     materiais: 'profissional',
     regiao: null,
   };
@@ -78,7 +80,7 @@ describe('caminho mínimo', () => {
     return feitas;
   };
 
-  it('repintura simples de um quarto: 12 perguntas depois do perfil', () => {
+  it('repintura simples de um quarto: 14 perguntas depois do perfil', () => {
     expect(percorrer()).toEqual([
       'elementos',
       'imovel',
@@ -90,6 +92,8 @@ describe('caminho mínimo', () => {
       'moveis',
       'proteger',
       'execucao',
+      'perfil-ajudante',
+      'modalidade',
       'materiais',
       'regiao',
     ]);
@@ -101,7 +105,7 @@ describe('caminho mínimo', () => {
     ['com móveis', { moveis: 'poucos' }, 'horas-moveis'],
   ])('%s: uma a mais', (_, mudancas, aMais) => {
     const feitas = percorrer(mudancas);
-    expect(feitas).toHaveLength(13);
+    expect(feitas).toHaveLength(15);
     expect(feitas).toContain(aMais);
   });
 });
@@ -195,14 +199,14 @@ describe('perguntas que aparecem conforme as respostas', () => {
     for (const id of ausentes) expect(lista).not.toContain(id);
   });
 
-  it('o perfil vem primeiro, com o ajudante antes dos gastos', () => {
+  it('o perfil vem primeiro; os ajudantes, só depois de descrever a obra', () => {
     const lista = perguntas(novasRespostas(), { perfil: null, temRegiao: false });
-    expect(lista.slice(0, 3).map((p) => p.id)).toEqual([
-      'perfil-diaria',
-      'perfil-ajudante',
-      'perfil-gastos',
+    expect(lista.slice(0, 2).map((p) => p.id)).toEqual(['perfil-diaria', 'perfil-gastos']);
+    const ordem = lista.map((p) => p.id);
+    expect(ordem.slice(ordem.indexOf('execucao'))).toEqual([
+      'execucao', 'perfil-ajudante', 'modalidade', 'materiais',
     ]);
-    expect(lista[2]).toMatchObject({
+    expect(lista[1]).toMatchObject({
       texto: 'Quanto gasta por dia com transporte e alimentação?',
       ajuda: 'Somando todos que vão à obra.',
     });
@@ -284,20 +288,46 @@ describe('escopo antes do tipo de imóvel', () => {
     expect(responder(r, 'imovel', 'casa').elementos).toEqual(escopo);
   });
 
-  it('G4: um portão tem só o cartão da peça, execução, comprador e cidade quando necessária', () => {
+  it('G4: um portão tem só o cartão da peça, execução, equipe, cobrança, comprador e cidade quando necessária', () => {
     const portao = conversar([['elementos', ['portoes']]]);
-    expect(ids(portao)).toEqual(['elementos', 'peca:portoes', 'execucao', 'materiais']);
+    expect(ids(portao)).toEqual([
+      'elementos', 'peca:portoes', 'execucao', 'perfil-ajudante', 'modalidade', 'materiais',
+    ]);
     const r = conversar([
       ['peca:portoes', {
         quantidade: 1, larguraM: 3, alturaM: 2, material: 'ferro',
         forma: 'chapa', estado: 'ferrugem', acabamento: 'esmalte',
       }],
       ['execucao', 'normal'],
+      ['perfil-ajudante', null],
+      ['modalidade', 'empreita'],
       ['materiais', 'profissional'],
     ], portao);
-    expect(ids(r)).toEqual(['elementos', 'peca:portoes', 'execucao', 'materiais', 'regiao']);
+    expect(ids(r)).toEqual([
+      'elementos', 'peca:portoes', 'execucao', 'perfil-ajudante', 'modalidade', 'materiais', 'regiao',
+    ]);
     expect(proxima(r, contexto)?.id).toBe('regiao');
     expect(proxima(responder(r, 'materiais', 'cliente'), contexto)).toBeNull();
+  });
+});
+
+describe('empreita ou diária', () => {
+  const cobrar = (r: RespostasGuia) => perguntas(r, contexto).find((p) => p.id === 'modalidade');
+
+  it('é pergunta de cada orçamento e guarda a resposta', () => {
+    const p = cobrar(novasRespostas());
+    expect(p?.opcoes.map((o) => o.valor)).toEqual(['empreita', 'diaria']);
+    const r = responder(novasRespostas(), 'modalidade', 'diaria');
+    expect(r.modalidade).toBe('diaria');
+    expect(p && respostaEmTexto(r, p)).toBe('Diária');
+  });
+
+  it('o orçamento terminado antes da pergunta reabre terminado; o que estava no meio pergunta', () => {
+    const antigo = { ...novasRespostas(), modalidade: undefined };
+    expect(cobrar(antigo)).toBeDefined();
+    const terminado = responder(antigo, 'materiais', 'cliente');
+    expect(ids(terminado)).not.toContain('modalidade');
+    expect(ids(terminado)).not.toContain('perfil-ajudante');
   });
 });
 

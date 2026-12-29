@@ -228,6 +228,10 @@ export const mudanca = z.union([
     ),
   }),
   z.strictObject({
+    tipo: z.literal('modalidade'),
+    modalidade: z.enum(['empreita', 'diaria']).describe('Como cobra do cliente nesta obra.'),
+  }),
+  z.strictObject({
     tipo: z.literal('cidade'),
     cidade: texto,
     uf: z
@@ -307,6 +311,7 @@ export interface ObraParaIA {
   horasMoveis: number | null;
   execucao: RespostasGuia['execucao'];
   andaime: RespostasGuia['andaime'];
+  modalidade: 'empreita' | 'diaria' | null;
   materiais: RespostasGuia['materiais'];
   tintasDoCliente: boolean;
 }
@@ -366,6 +371,7 @@ export function obraParaIA(r: RespostasGuia): ObraParaIA {
     horasMoveis: r.horasMoveis,
     execucao: r.execucao,
     andaime: r.andaime,
+    modalidade: r.modalidade ?? null,
     materiais: r.materiais,
     tintasDoCliente: quemCompraTinta(r) === 'cliente',
   };
@@ -1759,6 +1765,10 @@ export function aplicarMudancas(
       p.r = responder(p.r, 'materiais', m.quem);
       p.feitas.push(`${quem} compra todo o material.`);
     }
+  }
+  for (const m of de('modalidade')) {
+    gravar(p, 'modalidade', m.modalidade);
+    p.feitas.push(m.modalidade === 'empreita' ? 'Cobrança por empreita' : 'Cobrança por diária');
   }
   for (const m of de('andaime')) mudarAndaime(p, m);
 

@@ -42,7 +42,7 @@ export function perfilDoOrcamento(
   p: PerfilProfissional,
   e: Equipe | undefined,
 ): PerfilProfissional {
-  if (!e) return p;
+  if (!e) return { ...p, ajudantes: 0, diariasAjudantes: [] };
   const ajudante = e.outros.find((x) => x.funcao === 'ajudante');
   return {
     ...p,
@@ -80,14 +80,10 @@ export function precoDaEquipe(e: Equipe, v: Resultado): string {
   return `${dinheiro(v.recomendado)}${v.total === null ? ' (parcial)' : ''}`;
 }
 
+/** O que não muda de uma obra para outra. Equipe e jeito de cobrar são perguntas da conversa. */
 export function faltasDoPerfil(p: PerfilProfissional | null): string[] {
   const faltas: string[] = [];
-  if (!p?.modalidade) faltas.push('modalidade de cobrança');
   if (!p || !(Number(diariaDoPerfil(p)) > 0)) faltas.push('diária ou renda mensal');
   if (!p || !(p.jornadaH > 0 && p.jornadaH <= 24)) faltas.push('horas de trabalho por dia');
-  if (!p?.equipeConfirmada || !Number.isInteger(p.ajudantes) || p.ajudantes < 0 || p.ajudantes > 10) {
-    faltas.push('composição da equipe');
-  }
-  if (p && diariasDoPerfil(p).some(v => !v || v <= 0)) faltas.push('diária de cada ajudante');
   return faltas;
 }

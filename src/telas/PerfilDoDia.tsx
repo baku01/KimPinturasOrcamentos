@@ -1,4 +1,3 @@
-import { diariasDoPerfil } from '../ajudantes';
 // Configurações, "Quanto custa o seu dia": três perguntas à vista e o resto recolhido.
 import { useState } from 'react';
 import { diariaDoPerfil } from '../equipe';
@@ -70,17 +69,8 @@ export function PerfilDoDia({
       <h2 id="titulo-perfil">Quanto custa o seu dia</h2>
       <p className="nota">
         Vale para os próximos orçamentos. Fica só neste aparelho. A cópia de segurança leva os
-        valores usados em cada orçamento salvo. Na cotação, a IA recebe jornada e tamanho da equipe, sem os valores das diárias.
+        valores usados em cada orçamento salvo. Na cotação, a IA recebe jornada e tamanho da equipe, sem os valores das diárias. Empreita ou diária e o número de ajudantes se respondem em cada orçamento.
       </p>
-      <div className="campo">
-        <label htmlFor="modalidade">Como você cobra?</label>
-        <select id="modalidade" value={p.modalidade ?? ''}
-          onChange={e => mudar({ modalidade: e.target.value === 'diaria' ? 'diaria' : 'empreita' })}>
-          <option value="" disabled>Escolha a modalidade</option>
-          <option value="empreita">Empreita · preço pelo serviço</option>
-          <option value="diaria">Diária · preço por dia de trabalho</option>
-        </select>
-      </div>
       <div className="grade">
         <CampoNumero
           rotulo="Quanto quer ganhar por dia (R$)"
@@ -116,39 +106,20 @@ export function PerfilDoDia({
           descricao="Informe a jornada de trabalho, até 24 horas."
           aoMudar={(v) => mudar({ jornadaH: v ?? 0 })}
         />
-        <div className="campo">
-          <label htmlFor="equipe-perfil">Equipe</label>
-          <select id="equipe-perfil" value={p.equipeConfirmada ? String(p.ajudantes) : ''}
-            onChange={e => {
-              const n = Number(e.target.value);
-              const valores = diariasDoPerfil(p).slice(0, n);
-              while (valores.length < n) valores.push(null);
-              mudar({ equipeConfirmada: true, ajudantes: n, diariasAjudantes: valores });
-            }}>
-            <option value="" disabled>Escolha sua equipe</option>
-            <option value="0">Trabalho sozinho</option>
-            {Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1} {i ? 'ajudantes' : 'ajudante'}</option>)}
-          </select>
-        </div>
-        {diariasDoPerfil(p).map((valor, i, valores) => (
-          <CampoNumero
-            key={i}
-            rotulo={p.ajudantes === 1 ? 'Diária de cada ajudante (R$)' : `Diária do ajudante ${i + 1} (R$)`}
-            valor={emReais(valor)}
-            casas={2}
-            reais
-            aoMudar={(v) => {
-              const diariasAjudantes = valores.map((x, j) => i === j ? emCentavos(v) : x);
-              mudar({ diariaAjudante: diariasAjudantes[0] ?? null, diariasAjudantes });
-            }}
-          />
-        ))}
+        <CampoNumero
+          rotulo="Diária de um ajudante (R$)"
+          valor={emReais(p.diariaAjudante)}
+          casas={2}
+          reais
+          descricao="Opcional. Quantos vão, a conversa pergunta em cada obra."
+          aoMudar={(v) => mudar({ diariaAjudante: emCentavos(v), diariasAjudantes: [] })}
+        />
       </div>
 
       {faltasDoPerfil(p).length ? (
         <p className="aviso" role="status">Para liberar a conversa, informe {faltasDoPerfil(p).join(', ')}.</p>
       ) : (
-        <a className="botao principal largo" href="#/">Ir para a conversa</a>
+        <a className="botao principal largo ajustado" href="#/">Ir para a conversa</a>
       )}
       <h3>Gastos opcionais da equipe</h3>
       <div className="grade">

@@ -206,6 +206,7 @@ describe('entrevista', () => {
     ['perfil-diaria', equipe({ diariaReais: 200 })],
     ['perfil-ajudante', equipe({ ajudantes: 0 })],
     ['perfil-gastos', equipe({ transporteReais: 10, alimentacaoReais: 20 })],
+    ['modalidade', { tipo: 'modalidade', modalidade: 'diaria' }],
     ['materiais', profissional],
     ['regiao', cidade],
   ];
@@ -250,7 +251,7 @@ describe('entrevista', () => {
     const ids = filaDaEntrevista(o, perfil).map((p) => p.id);
     expect(ids).toEqual([
       'elementos', 'imovel', 'vaos:quarto-1', 'vaos:sala-1', 'parte', 'moveis', 'proteger',
-      'execucao', 'materiais',
+      'execucao', 'perfil-ajudante', 'modalidade', 'materiais',
     ]);
   });
 
@@ -395,7 +396,7 @@ describe('entrevista', () => {
     expect(gastos({ ...um, guia: responder(guia, 'perfil-gastos', null) })).toEqual([]);
   });
 
-  it('o pulo diz o ajudante e o gasto do perfil que a conta usa', () => {
+  it('o pulo não supõe ajudante guardado no perfil e diz o gasto que a conta usa', () => {
     const pulando = (p: PerfilProfissional) => {
       const o = aplicarMudancas(novo(), [medido('sala', 4, 3)], p).orcamento;
       const ids = filaDaEntrevista(o, p)
@@ -407,22 +408,22 @@ describe('entrevista', () => {
     };
     const zero = { transporteDia: 0, alimentacaoDia: 0, ajudantes: 1 };
 
-    // Perfil com a sua diária e um ajudante sem diária: só a dele é perguntada.
-    const semADele = pulando({ ...perfil, ...zero, diaria: 30000, diariaAjudante: null });
-    expect(semADele.equipe?.outros).toMatchObject([{ quantidade: 1, diaria: null }]);
-    expect(semADele.supostas).toEqual(['1 ajudante']);
+    // Um perfil antigo guardava quantos ajudantes: agora isso se responde em cada obra.
+    const comASua = pulando({ ...perfil, ...zero, diaria: 30000, diariaAjudante: null });
+    expect(comASua.equipe?.outros).toEqual([]);
+    expect(comASua.supostas).toEqual(['sem ajudante']);
 
     // Perfil sem a sua diária: o app pergunta tudo, mas a conta usa o que está guardado.
     const semASua = pulando({
       ...perfil, ...zero, diaria: null, transporteDia: 5000, diariaAjudante: 15000,
     });
     expect(semASua.equipe).toMatchObject({
-      transporteDia: 5000, alimentacaoDia: 0, outros: [{ quantidade: 1, diaria: 15000 }],
+      transporteDia: 5000, alimentacaoDia: 0, outros: [],
     });
     expect(semASua.supostas).toEqual([
-      '1 ajudante',
       'R$ 50,00 por dia de transporte',
       'sem gasto com alimentação',
+      'sem ajudante',
     ]);
   });
 
@@ -998,20 +999,20 @@ describe('a equipe dita na conversa', () => {
 
   it('sem perfil, a diária não é perguntada de novo; o resto sim', () => {
     const o = aplicarMudancas(vazio(), [diz300], semPerfil).orcamento;
-    expect(faltaDoPerfil(o, null)).toEqual(['perfil-ajudante', 'perfil-gastos']);
+    expect(faltaDoPerfil(o, null)).toEqual(['perfil-gastos', 'perfil-ajudante']);
     expect(proxima(o.guia ?? novasRespostas(), { perfil: null, temRegiao: true })?.id).toBe(
-      'perfil-ajudante',
+      'perfil-gastos',
     );
     // Depois que a tela guarda o perfil, as outras duas continuam neste orçamento.
-    expect(faltaDoPerfil(o, comPerfil)).toEqual(['perfil-ajudante', 'perfil-gastos']);
+    expect(faltaDoPerfil(o, comPerfil)).toEqual(['perfil-gastos', 'perfil-ajudante']);
   });
 
-  it('com perfil, dizer uma coisa não faz o guia perguntar as outras', () => {
+  it('com perfil, dizer uma coisa não faz o guia perguntar as outras, só os ajudantes da obra', () => {
     const dito = aplicarMudancas(vazio(), [diz300], comPerfil).orcamento;
     const o = pelosBotoes(dito, comPerfil);
-    expect(faltaDoPerfil(o, comPerfil)).toEqual([]);
+    expect(faltaDoPerfil(o, comPerfil)).toEqual(['perfil-ajudante']);
     const reaberta = tocar(o, comPerfil, 'perfil-diaria', null);
-    expect(faltaDoPerfil(reaberta, comPerfil)).toEqual([]);
+    expect(faltaDoPerfil(reaberta, comPerfil)).toEqual(['perfil-ajudante']);
     // O valor que o botão grava na equipe é o que as próximas montagens respeitam.
     const trocada = reaberta.equipe && { ...reaberta.equipe, voce: 35000 };
     const depois = tocar({ ...reaberta, equipe: trocada }, comPerfil, 'proteger', 'sim');
@@ -1471,7 +1472,7 @@ describe('correções na mesma obra', () => {
 describe('o que vai e o que volta da IA', () => {
   it('os exemplos das instruções passam com os campos omitidos', () => {
     const listas = [...INSTRUCOES_CONVERSA.matchAll(/-> (?:mudancas: )?(\[\{.*?\}\])/g)];
-    expect(listas).toHaveLength(8);
+    expect(listas).toHaveLength(9);
     const itens = listas.flatMap(
       (achado) => JSON.parse(achado[1] ?? '[]') as unknown[],
     );
@@ -1587,6 +1588,7 @@ describe('outra coisa por área', () => {
         },
       ],
       execucao: 'normal', materiais: 'cliente', andaime: 'nao',
+      modalidade: undefined, // ainda não existia
       respondidas: [
         'imovel', 'elementos', 'area:outros', 'estado:outros', 'parte:outros', 'cor:outros',
         'execucao', 'andaime', 'materiais',

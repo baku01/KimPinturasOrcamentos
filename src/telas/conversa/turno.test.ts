@@ -73,9 +73,9 @@ const perfil: PerfilProfissional = {
   rendimentoExtraPct: 80,
 };
 
-it('codifica o id no link da proposta para a edição avançada', () => {
-  const o = { ...novoOrcamento('2026-12-29'), id: 'sala / café?#' };
-  function Proposta() {
+it('a edição avançada abre por botão, sem trocar de tela, e espera a IA responder', () => {
+  const o = novoOrcamento('2026-12-29');
+  function Proposta({ livre }: { livre: boolean }) {
     const pdf = usePdf();
     return createElement(ResultadoDaConversa, {
       o,
@@ -87,11 +87,14 @@ it('codifica o id no link da proposta para a edição avançada', () => {
       aoEscolherCor: () => {},
       abrirPergunta: () => false,
       aoSalvar: () => {},
+      aoEditar: livre ? () => {} : undefined,
       aviso: '',
     });
   }
-  const html = renderToStaticMarkup(createElement(Proposta));
-  expect(html).toContain('href="#/orcamento/sala%20%2F%20caf%C3%A9%3F%23"');
+  const html = (livre: boolean) => renderToStaticMarkup(createElement(Proposta, { livre }));
+  expect(html(true)).toContain('<button type="button">Abrir edição avançada</button>');
+  expect(html(false)).toContain('<button type="button" disabled="">Abrir edição avançada</button>');
+  expect(html(true)).not.toContain('#/orcamento/');
 });
 
 const comodo = (tipo: 'quarto' | 'sala', comprimentoM: number, larguraM: number): Mudanca => ({
@@ -684,9 +687,9 @@ describe('a IA conduz sem se perder', () => {
     expect(pedidoDaConversa(antiga, 'x', null).ultima?.texto).toBe(alimentacao);
 
     const ajudante = sobrando('perfil-ajudante');
-    expect(ultima(ajudante)?.pergunta).toBe('Trabalha com ajudante?');
+    expect(ultima(ajudante)?.pergunta).toBe('Quantos ajudantes vão com você nesta obra?');
     const um = diz(ajudante, { mudancas: [equipe({ ajudantes: 1 })] }, 'um').orcamento;
-    const velha = aposPergunta(um, 'perfil-ajudante', 'Trabalha com ajudante?');
+    const velha = aposPergunta(um, 'perfil-ajudante', 'Quantos ajudantes vão com você nesta obra?');
     expect(pedidoDaConversa(velha, 'x', null).ultima?.texto).toBe('Qual a diária do ajudante?');
   });
 
@@ -764,7 +767,7 @@ describe('a IA conduz sem se perder', () => {
     expect(t.anuncio).toContain('preciso de internet');
   });
 
-  it('N1: "Supus" não nega o ajudante nem os gastos que a conta usa', () => {
+  it('N1: "Supus" diz a equipe e os gastos que a conta usa', () => {
     const semDiariaDoAjudante = { ...perfil, ajudantes: 1, diariaAjudante: null };
     const semASua = {
       ...perfil, diaria: null, transporteDia: 5000, ajudantes: 1, diariaAjudante: 15000,
@@ -775,9 +778,9 @@ describe('a IA conduz sem se perder', () => {
         o: montar(comCidade(), guiaDoQuarto(), meu), perfil: meu, mensagem: FECHAR,
         resposta: null, passo: null, ids: ['p2', 'i2'],
       });
-      expect(t.orcamento.equipe?.outros.find((x) => x.funcao === 'ajudante')?.quantidade).toBe(1);
+      expect(t.orcamento.equipe?.outros.filter((x) => x.funcao === 'ajudante')).toEqual([]);
       const supus = ultima(t.orcamento)?.supostos?.join('; ') ?? '';
-      expect(supus).not.toContain('sem ajudante');
+      expect(supus).toContain('sem ajudante');
       expect(supus).not.toContain('sem gasto');
     }
   });
@@ -1474,14 +1477,13 @@ describe('Enter', () => {
   });
 });
 
-it('confirma a equipe da obra depois do acesso e antes da compra de materiais', () => {
-  const cadastrado = { ...perfil, equipeConfirmada: true };
+it('pergunta a equipe e a cobrança depois do acesso e antes da compra de materiais', () => {
   const o = novoOrcamento('2026-12-29');
-  const ids = filaDaEntrevista(o, cadastrado).map(p => p.id);
+  const ids = filaDaEntrevista(o, perfil).map(p => p.id);
   expect(ids.slice(ids.indexOf('execucao'), ids.indexOf('materiais') + 1))
-    .toEqual(['execucao', 'perfil-ajudante', 'materiais']);
+    .toEqual(['execucao', 'perfil-ajudante', 'modalidade', 'materiais']);
   const guia = responder(novasRespostas(), 'perfil-ajudante', null);
-  expect(filaDaEntrevista({ ...o, guia }, cadastrado).some(p => p.grupo === 'voce')).toBe(false);
+  expect(filaDaEntrevista({ ...o, guia }, perfil).some(p => p.grupo === 'voce')).toBe(false);
 });
 
 it('reabre o diagnóstico de um muro com respostas de alvenaria', () => {

@@ -204,7 +204,7 @@ function doLugar(nome: string): string {
 // [sem lugar, antes do nome do lugar]
 const ROTULOS: Record<string, [string, string?]> = {
   'perfil-diaria': ['Sua diária'],
-  'perfil-ajudante': ['Ajudante'],
+  'perfil-ajudante': ['Ajudantes'],
   'perfil-gastos': ['Condução e comida'],
   imovel: ['Tipo de imóvel'],
   elementos: ['O que pintar'],
@@ -229,6 +229,7 @@ const ROTULOS: Record<string, [string, string?]> = {
   proteger: ['Proteger o piso'],
   execucao: ['Como é trabalhar lá'],
   andaime: ['Andaime'],
+  modalidade: ['Empreita ou diária'],
   materiais: ['Quem compra o material'],
   regiao: ['Cidade'],
 };
