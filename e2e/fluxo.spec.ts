@@ -506,6 +506,7 @@ test('preço digitado como "1.500" vale mil e quinhentos reais', async ({ page }
   await campo(page, 'Lucro (% sobre o custo)').fill('0');
   const preco = campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)');
   await preco.pressSequentially('1.500'); // tecla a tecla, como no celular
+  await expect(preco).toHaveValue('1.500');
   await expect(doResumo(page, 'Total')).toHaveText('R$ 1.500,00');
   await expect(barra(page)).toContainText('R$ 1.500,00');
   await salvar(page);

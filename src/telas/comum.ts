@@ -67,6 +67,72 @@ export function paraCampo(valor: number, casas: number, dinheiroComCentavos = fa
   });
 }
 
+/** Pontos só de milhar, em grupos completos: num texto assim eles são do app. */
+const AGRUPADO = /^(\d{1,3}(\.\d{3})+|\d*)(,\d*)?$/;
+/** Ponto que a pessoa digitou e que ainda pode virar milhar. */
+const PONTO_DA_PESSOA = /^[1-9]\d{0,2}\.\d{0,2}$/;
+
+const semPontos = (texto: string) => texto.replace(/\./g, '');
+
+/**
+ * Formata um campo em reais a cada mudança: ponto no milhar, vírgula com até dois centavos.
+ * O ponto digitado fica como está enquanto puder ser de milhar ("1.50" vale 1,5 e "1.500",
+ * mil e quinhentos). `cursor` é a posição no texto novo, logo depois do que entrou;
+ * `paraFrente`, se o que se apagou foi com a tecla Delete. O que não é número volta como veio.
+ */
+export function formatarDigitacao(
+  anterior: string,
+  novo: string,
+  cursor: number,
+  paraFrente = false,
+): { texto: string; cursor: number } {
+  const resto = novo.slice(cursor);
+  const limite = Math.min(cursor, anterior.length - resto.length);
+  let inicio = 0;
+  while (inicio < limite && anterior[inicio] === novo[inicio]) inicio++;
+  let entrou = novo.slice(inicio, cursor);
+  let junto = novo;
+  // Os pontos do app que já estavam saem da conta.
+  const soDigitos = entrou.length <= 1 || /^\d+$/.test(entrou);
+  if (soDigitos && AGRUPADO.test(anterior) && anterior.endsWith(resto)) {
+    const antes = anterior.slice(0, inicio);
+    // O ponto digitado vira vírgula quando não pode ser de milhar.
+    if (entrou === '.' && (anterior.includes('.') || !/^[1-9]\d{0,2}$/.test(antes))) entrou = ',';
+    junto = semPontos(antes) + entrou + semPontos(resto);
+  }
+
+  if (entrou.length > 1) {
+    // Colado ou preenchido de uma vez: vale o que `lerNumero` lê, em centavos.
+    const valor = lerNumero(junto);
+    if (valor === null) return { texto: novo, cursor };
+    junto = paraCampo(Math.round(valor * 100) / 100, 2, true);
+  } else if (PONTO_DA_PESSOA.test(junto)) {
+    return { texto: junto, cursor };
+  }
+
+  // Fora do agrupamento, o ponto que sobrou é o decimal.
+  const milhar = AGRUPADO.test(junto);
+  const limpar = (t: string) => (milhar ? semPontos(t) : t.replace('.', ','));
+  const limpo = limpar(junto);
+  if (!/^\d*(,\d*)?$/.test(limpo)) return { texto: novo, cursor };
+  let adiante = limpo.length - limpar(resto).length;
+
+  const [inteiro = '', centavos] = limpo.split(',');
+  // Ao apagar, os zeros ficam: tirar o "1" de "1.000" para pôr "2" tem de dar 2.000.
+  const semZeros = entrou ? inteiro.replace(/^0+(?=\d)/, '') : inteiro;
+  adiante -= Math.min(adiante, inteiro.length - semZeros.length);
+  const comPontos = semZeros.startsWith('0') ? semZeros : semZeros.replace(/\B(?=(\d{3})+$)/g, '.');
+  const texto = centavos === undefined ? comPontos : `${comPontos},${centavos.slice(0, 2)}`;
+
+  let posicao = 0;
+  for (let contados = 0; contados < adiante && posicao < texto.length; posicao++) {
+    if (texto[posicao] !== '.') contados++;
+  }
+  // Delete em cima de um ponto do milhar passa por ele, para a próxima tecla pegar o dígito.
+  if (paraFrente && texto[posicao] === '.') posicao++;
+  return { texto, cursor: posicao };
+}
+
 /** Data local em AAAA-MM-DD. */
 export function hojeIso(agora = new Date()): string {
   const doisDigitos = (n: number) => String(n).padStart(2, '0');

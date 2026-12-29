@@ -6,6 +6,7 @@ import {
   anunciar,
   descreverOrigem,
   dominio,
+  formatarDigitacao,
   hojeIso,
   lerNumero,
   linkSeguro,
@@ -78,6 +79,7 @@ export function CampoEscolha({
  * ("4" de "4O") não é o que a pessoa quis. Quem guarda mais que o número usa `aoFocar` e
  * `aoRestaurar`.
  * Com `zeroVazio`, o zero recebido aparece como campo em branco.
+ * Com `reais`, o texto é formatado enquanto se digita (`formatarDigitacao`).
  */
 export function CampoNumero({
   rotulo,
@@ -152,7 +154,25 @@ export function CampoNumero({
           }
         }}
         onChange={(e) => {
-          const digitado = e.target.value;
+          const entrada = e.target;
+          let digitado = entrada.value;
+          if (reais) {
+            const { inputType } = e.nativeEvent as InputEvent;
+            const feito = formatarDigitacao(
+              texto,
+              digitado,
+              entrada.selectionStart ?? digitado.length,
+              inputType?.endsWith('Forward'),
+            );
+            if (feito.texto !== digitado) {
+              // Escrito já no campo: assim o React não joga o cursor para o fim.
+              entrada.value = feito.texto;
+              entrada.setSelectionRange(feito.cursor, feito.cursor);
+            }
+            // Só mudou ponto ou terceira casa: não reenvia, para não marcar como digitado.
+            if (feito.texto === texto) return;
+            digitado = feito.texto;
+          }
           setTexto(digitado);
           const lido = lerNumero(digitado);
           if (lido !== null || digitado.trim() === '' || vazioSeRecusado) {
