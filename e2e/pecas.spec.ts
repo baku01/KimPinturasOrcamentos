@@ -49,8 +49,10 @@ test('um portão de ferro de 3 × 2 vai do começo ao PDF sem chave nem imóvel'
   const perguntas = await conversar(page, PORTAO);
   expect(perguntas).toEqual([
     PRIMEIRA_PERGUNTA_DA_OBRA,
-    expect.stringMatching(/^Port(?:ão|ões): como /i),
+    expect.stringMatching(/^Port(?:ão|ões): quantas peças/i),
     'Há cantos apertados, muitos recortes ou locais altos para pintar?',
+    'Quantos ajudantes vão com você nesta obra?',
+    'Vai cobrar por empreita ou por diária?',
     'Quem compra o material?',
   ]);
   await expect(page.locator('main')).not.toContainText(IMOVEL_OU_COMODO);
@@ -250,9 +252,9 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
 test('grades, portas, janelas, muro e piso avulsos dispensam o imóvel', async ({ page }) => {
   await comPerfil(page);
   const pecas = [
-    ['Grades', /^Grades: como /i],
-    ['Portas', /^Portas: como /i],
-    ['Janelas', /^Janelas: como /i],
+    ['Grades', /^Grades: quantas peças/i],
+    ['Portas', /^Portas: quantas peças/i],
+    ['Janelas', /^Janelas: quantas peças/i],
     ['Muro', /^Muro: qual o tamanho/i],
     ['Pisos', /quantos metros quadrados de piso/i],
   ] as const;

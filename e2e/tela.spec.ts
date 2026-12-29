@@ -11,6 +11,7 @@ import {
   barra,
   botao,
   campo,
+  cartaoDoProvedor,
   confirmacao,
   expect,
   grupo,
@@ -29,6 +30,7 @@ import {
   test,
   titulo,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 
 test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede, isMobile }) => {
@@ -55,9 +57,7 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
     const topo = page.locator('header.topo');
     if (isMobile || nome === TITULO_CONVERSA) {
       await expect(topo).toBeVisible();
-      if (nome === TITULO_CONVERSA) {
-        await expect(topo.getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
-      } else await expect(topo).toContainText('Kim Pinturas');
+      await expect(topo.getByRole('img', { name: 'Kim Pinturas' })).toBeVisible();
       await expect(topo.getByRole('heading', { level: 1 })).toHaveCount(0);
       await expect(topo.getByRole('link', { name: 'Nova conversa', exact: true }))
         .toHaveAttribute('href', '#/nova');
@@ -87,7 +87,7 @@ async function percorrerTelas(page: Page, verificar: (tela: string) => Promise<v
   await guardarChave(page, 'anthropic'); // mostra o formulário da IA
 
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill(NOME_LONGO);
+  await preencherOpcional(page, 'Nome do cliente', NOME_LONGO);
   await usarCidade(page);
   await adicionarComodo(page);
   await adicionarServico(page, 'Parede interna nova');
@@ -264,7 +264,7 @@ for (const width of [320, 1440]) {
 
       await encher(comAviso);
       const nome = campo(page, 'Nome do cliente');
-      await nome.fill('Cliente com alterações');
+      await preencherOpcional(page, 'Nome do cliente', 'Cliente com alterações');
       const mensagens = barra(page).getByRole('status').filter({ hasText: /\S/ });
       if (comAviso) {
         await expect(mensagens).toHaveText(['Rascunho não guardado. Gere o PDF antes de sair.']);
@@ -319,8 +319,6 @@ test('dá para montar e salvar só com o teclado', async ({ page }, info) => {
   expect(await novo.evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe('none');
   await page.keyboard.press('Enter');
 
-  await tabAte(page, campo(page, 'Nome do cliente'));
-  await page.keyboard.type('Cliente Teclado');
   await tabAte(page, campo(page, 'Cidade'));
   await page.keyboard.type('Cidade de Teste');
   await tabAte(page, campo(page, 'Estado (UF)'));
@@ -328,7 +326,11 @@ test('dá para montar e salvar só com o teclado', async ({ page }, info) => {
   await expect(campo(page, 'Estado (UF)')).toHaveValue('SP');
   await tabAte(page, botao(page, 'Usar cidade'));
   await page.keyboard.press('Enter');
-  await expect(secao(page, 'Cliente e região')).toContainText('Região: Cidade de Teste - SP.');
+  await expect(secao(page, 'Região da obra')).toContainText('Região: Cidade de Teste - SP.');
+  await tabAte(page, page.locator('summary').filter({ hasText: 'Dados do cliente (opcional)' }));
+  await page.keyboard.press('Enter');
+  await tabAte(page, campo(page, 'Nome do cliente'));
+  await page.keyboard.type('Cliente Teclado');
 
   await tabAte(page, botao(page, 'Adicionar ambiente'));
   await page.keyboard.press('Space');
@@ -369,8 +371,8 @@ test('no iPhone, explica como instalar; nos outros, não', async ({ page }, info
 // Sem estilo próprio, o WebKit desenha o <select> baixo e com a aparência do sistema.
 test('campos de escolha têm a aparência e o tamanho dos campos de texto', async ({ page }) => {
   await page.goto('./#/config');
-  await campo(page, 'Provedor de IA').selectOption('openai');
-  await expect(campo(page, 'Modelo')).toBeDisabled(); // o travado entra na conta
+  await cartaoDoProvedor(page, 'openai').click();
+  await expect(campo(page, 'Modelo de pesquisa')).toBeDisabled(); // o travado entra na conta
 
   const medir = (alvo: Locator) =>
     alvo.evaluate((e) => {
@@ -648,8 +650,8 @@ test('no celular não existe o botão de recolher o menu', async ({ page, isMobi
 
 test('com cores forçadas, o seletor usa a seta do sistema', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'a emulação de cores forçadas é testada no Chromium');
-  await page.goto('./#/config');
-  const seletor = campo(page, 'Provedor de IA');
+  await novoOrcamento(page);
+  const seletor = campo(page, 'Estado (UF)');
   await expect(seletor).toHaveCSS('appearance', 'none');
   await expect(seletor).toHaveCSS('background-image', /^url\(/);
 

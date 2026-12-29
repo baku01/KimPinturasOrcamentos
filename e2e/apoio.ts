@@ -151,7 +151,48 @@ const PADRAO: [string, Responder][] = [
   [ORIGEM.openai, () => json({ erro: 'sem simulação neste teste' }, 500)],
 ];
 
-export const test = base.extend<{ rede: Rede }>({
+/**
+ * Diária 200, condução 12 e comida 25, como o app grava: sem a diária a conversa não abre.
+ */
+export const configComPerfil = (diaria: number) => JSON.stringify({
+  provedor: null,
+  // Modelos de uma versão anterior, de propósito: o app tem de ignorá-los.
+  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.2-sol' },
+  prestador: { nome: '', documento: '', contato: '' },
+  perfil: {
+    diaria,
+    rendaMensal: null,
+    diasMes: 20,
+    transporteDia: 1200,
+    alimentacaoDia: 2500,
+    ajudantes: 0,
+    diariaAjudante: null,
+    jornadaH: 8,
+    despesasMes: { ferramentas: 0, equipamentos: 0, outras: 0 },
+    reservaPct: 10,
+    lucroPct: 7.4,
+    impostoPct: 0,
+    rendimentoExtraPct: 80,
+  },
+});
+
+export const test = base.extend<{ rede: Rede; primeiraVisita: boolean; comecar: void }>({
+  /** `test.use({ primeiraVisita: true })`: aparelho sem nada nas Configurações. */
+  primeiraVisita: [false, { option: true }],
+  comecar: [
+    async ({ context, primeiraVisita }, use) => {
+      if (!primeiraVisita) {
+        await context.addInitScript((texto) => {
+          // about:blank não tem armazenamento.
+          if (location.protocol === 'http:' && localStorage.getItem('orc:v1:config') === null) {
+            localStorage.setItem('orc:v1:config', texto);
+          }
+        }, configComPerfil(20000));
+      }
+      await use();
+    },
+    { auto: true },
+  ],
   rede: [
     async ({ context }, use) => {
       const respostas = new Map(PADRAO);
@@ -278,6 +319,18 @@ export const grupo = (page: Page, nome: string) =>
   page.getByRole('group', { name: nome, exact: true });
 export const campo = (escopo: Page | Locator, rotulo: string) =>
   escopo.getByLabel(rotulo, { exact: true });
+/** Preenche um campo que pode estar num bloco "(opcional)" recolhido, abrindo o bloco antes. */
+export async function preencherOpcional(
+  escopo: Page | Locator,
+  rotulo: string,
+  valor: string,
+): Promise<void> {
+  const alvo = campo(escopo, rotulo);
+  await expect(alvo).toBeAttached();
+  const fechado = alvo.locator('xpath=ancestor::details[not(@open)]');
+  if ((await fechado.count()) > 0) await fechado.locator('> summary').click();
+  await alvo.fill(valor);
+}
 export const botao = (escopo: Page | Locator, nome: string) =>
   escopo.getByRole('button', { name: nome, exact: true });
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
@@ -356,7 +409,7 @@ export async function novoOrcamento(page: Page, inicio = './'): Promise<void> {
 }
 
 export async function usarCidade(page: Page): Promise<void> {
-  const regiao = secao(page, 'Cliente e região');
+  const regiao = secao(page, 'Região da obra');
   await campo(regiao, 'Cidade').fill('Cidade de Teste');
   await campo(regiao, 'Estado (UF)').selectOption('SP');
   await botao(regiao, 'Usar cidade').click();
@@ -412,7 +465,7 @@ export async function salvar(page: Page): Promise<void> {
 /** Orçamento mínimo, só com um extra de R$ 100,00: total R$ 111,70 (4% e 7,4%). */
 export async function salvarSimples(page: Page, cliente: string): Promise<void> {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill(cliente);
+  await preencherOpcional(page, 'Nome do cliente', cliente);
   await adicionarExtra(page);
   await campo(grupo(page, 'Extra 1'), 'Preço unitário do extra (R$)').fill('100');
   await expect(barra(page)).toContainText('R$ 111,70');
@@ -613,6 +666,12 @@ export function fluxoOpenAI(final?: {
   };
 }
 
+const NOME_DO_PROVEDOR = { anthropic: 'Anthropic', openai: 'OpenAI' } as const;
+/** O cartão do provedor nas Configurações; null = sem IA. */
+export const cartaoDoProvedor = (page: Page, provedor: Provedor | null) =>
+  page.getByRole('radiogroup', { name: 'Provedor de IA', exact: true })
+    .getByRole('radio', { name: new RegExp(`^${provedor ? NOME_DO_PROVEDOR[provedor] : 'Sem IA'}`) });
+
 export async function guardarChave(
   page: Page,
   provedor: Provedor,
@@ -620,7 +679,7 @@ export async function guardarChave(
   inicio = './',
 ): Promise<void> {
   await irParaTela(page, `${inicio}#/config`, 'Configurações');
-  await campo(page, 'Provedor de IA').selectOption(provedor);
+  await cartaoDoProvedor(page, provedor).click();
   await campo(page, ROTULO_CHAVE[provedor]).fill(CHAVE[provedor]);
   await page.getByLabel('Lembrar neste aparelho').setChecked(lembrar);
   await botao(page, 'Guardar chave').click();

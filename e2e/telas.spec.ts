@@ -12,6 +12,7 @@ import {
   barra,
   botao,
   campo,
+  cartaoDoProvedor,
   expect,
   fluxoOpenAI,
   guardarChave,
@@ -39,6 +40,7 @@ import {
   preencher,
   resultado,
   tocar,
+  abrirEdicao,
 } from './conversa';
 import type { Roteiro } from './conversa';
 import { paginasDoPdf, textoDoPdf } from './pdf';
@@ -155,8 +157,8 @@ for (const width of LARGURAS) {
       await (await espera).saveAs(arquivo(info, 'lista-de-compras.pdf'));
     }
 
-    await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-    await expect(secao(page, 'Cliente e região')).toBeVisible();
+    await abrirEdicao(page);
+    await expect(secao(page, 'Região da obra')).toBeVisible();
     await fotografar(page, info, '05-edicao-avancada', { inteira: true });
 
     await page.goto('./#/config');
@@ -294,8 +296,8 @@ for (const width of LARGURAS) {
     test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
     await page.setViewportSize({ width, height: 844 });
     await page.goto('./#/config');
-    await campo(page, 'Provedor de IA').selectOption('openai');
-    await expect(campo(page, 'Modelo')).toBeDisabled();
+    await cartaoDoProvedor(page, 'openai').click();
+    await expect(campo(page, 'Modelo de pesquisa')).toBeDisabled();
     await fotografar(page, info, '09-configuracoes-ia', { inteira: true });
   });
 }

@@ -18,6 +18,7 @@ import {
   barra,
   botao,
   campo,
+  cartaoDoProvedor,
   comoFoiPedido,
   confirmacao,
   dialogo,
@@ -35,6 +36,7 @@ import {
   semCustosInternos,
   test,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import type { Pedido, Provedor, Rede, Resposta } from './apoio';
 import { comPerfil } from './conversa';
@@ -161,9 +163,9 @@ function simularProvedores(rede: Rede): void {
 
 async function prepararPedido(page: Page, descricao: string): Promise<void> {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('João Conceição (teste)');
-  await campo(page, 'Contato do cliente').fill('(00) 00000-0000');
-  await campo(page, 'Endereço da obra').fill('Rua Fictícia, 123');
+  await preencherOpcional(page, 'Nome do cliente', 'João Conceição (teste)');
+  await preencherOpcional(page, 'Contato do cliente', '(00) 00000-0000');
+  await preencherOpcional(page, 'Endereço da obra', 'Rua Fictícia, 123');
   await usarCidade(page);
   await adicionarComodo(page);
   await campo(page, 'Descrição do serviço para a IA').fill(descricao);
@@ -330,10 +332,11 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     await comPerfil(page);
     await guardarChave(page, provedor);
 
-    await expect(campo(page, 'Provedor de IA').getByRole('option')).toHaveText([
-      'Não usar', NOME.anthropic, NOME.openai,
-    ]);
-    const modelo = campo(page, 'Modelo');
+    const cartoes = page.getByRole('radiogroup', { name: 'Provedor de IA', exact: true });
+    await expect(cartoes.getByRole('radio')).toHaveCount(3);
+    await expect(cartaoDoProvedor(page, null)).not.toBeChecked();
+    await expect(cartaoDoProvedor(page, provedor)).toBeChecked();
+    const modelo = campo(page, provedor === 'openai' ? 'Modelo de pesquisa' : 'Modelo');
     await expect(modelo).toBeDisabled();
     await expect(modelo.getByRole('option')).toHaveText([OPCAO_DO_MODELO[provedor]]);
     await expect(page.locator('body')).not.toContainText(/codex/i);
@@ -385,7 +388,7 @@ test('trocar de região com a prévia aberta impede aplicar', async ({ page, red
   await botao(page, 'Pedir sugestão à IA').click();
   await expect(page.getByRole('group', { name: 'Prévia da sugestão' })).toBeVisible();
 
-  const regiao = secao(page, 'Cliente e região');
+  const regiao = secao(page, 'Região da obra');
   await campo(regiao, 'Cidade').fill('Outra Cidade de Teste');
   await campo(regiao, 'Estado (UF)').selectOption('RJ');
   await botao(regiao, 'Usar cidade').click();

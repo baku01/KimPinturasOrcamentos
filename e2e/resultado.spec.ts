@@ -18,7 +18,6 @@ import {
   secao,
   semCustosInternos,
   test,
-  titulo,
 } from './apoio';
 import {
   BASE,
@@ -34,6 +33,8 @@ import {
   semVaos,
   tocar,
   total,
+  abrirEdicao,
+  concluirEdicao,
 } from './conversa';
 import { textoDoPdf } from './pdf';
 
@@ -179,11 +180,10 @@ test('o que foi resolvido no aviso pode ser desfeito', async ({ page }) => {
   const resolvidos = page.getByRole('heading', { name: 'Resolvido por você' });
   await expect(resolvidos).toHaveCount(0);
 
-  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
-  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
+  await abrirEdicao(page);
   await campo(grupo(page, TINTA), PRECO_POR_LITRO).fill('');
   await expect(barra(page)).toContainText('Total parcial');
-  await page.goto('./#/');
+  await concluirEdicao(page);
 
   const falta = grupo(page, TINTA);
   const preco = campo(falta, 'Preço de 1 L (R$)');

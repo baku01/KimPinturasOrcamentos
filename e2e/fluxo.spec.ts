@@ -56,6 +56,7 @@ import {
   test,
   titulo,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 import { paginasDoPdf, textoDoPdf } from './pdf';
 
@@ -68,9 +69,9 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   context,
 }, info) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill(CLIENTE);
-  await campo(page, 'Contato do cliente').fill('(00) 00000-0000');
-  await campo(page, 'Endereço da obra').fill('Rua Fictícia, 123');
+  await preencherOpcional(page, 'Nome do cliente', CLIENTE);
+  await preencherOpcional(page, 'Contato do cliente', '(00) 00000-0000');
+  await preencherOpcional(page, 'Endereço da obra', 'Rua Fictícia, 123');
   await adicionarComodo(page);
   await adicionarServico(page);
   await expect(secao(page, 'Serviços')).toContainText('Área calculada: 33,11 m²');
@@ -148,7 +149,7 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
     `50% no início (teste). Pix: ${chavePix} | E-mail: ${email}`,
   );
   await secao(page, 'Resumo').getByText('Seus dados no PDF').click();
-  await campo(secao(page, 'Resumo'), 'Seu nome ou empresa').fill('Prestador Fictício');
+  await preencherOpcional(secao(page, 'Resumo'), 'Seu nome ou empresa', 'Prestador Fictício');
 
   await salvar(page);
   await expect(page).toHaveURL(ENDERECO_COM_ID);
@@ -320,10 +321,10 @@ test('sem espaço no aparelho, o orçamento em edição não se perde', async ({
   const nome = campo(page, 'Nome do cliente');
 
   await novoOrcamento(page);
-  await nome.fill('Cliente Antes');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Antes');
   await expect(page).toHaveURL(ENDERECO_COM_ID); // o rascunho foi gravado
   await encher(true);
-  await nome.fill('Cliente Sem Espaço');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Sem Espaço');
   await expect(aviso).toBeVisible();
 
   const pergunta = confirmacao(page, false);
@@ -375,7 +376,7 @@ test('serviço em todos os ambientes só entra depois de confirmado', async ({ p
 
 test('descartar e excluir pedem confirmação', async ({ page }) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('Cliente Descartável');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Descartável');
 
   let pergunta = confirmacao(page, false);
   await botao(page, 'Descartar orçamento').click();
@@ -388,7 +389,7 @@ test('descartar e excluir pedem confirmação', async ({ page }) => {
   await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
 
   await salvarSimples(page, 'Cliente Original');
-  await campo(page, 'Nome do cliente').fill('Cliente Alterado');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Alterado');
   pergunta = confirmacao(page, true);
   await botao(page, 'Descartar alterações').click();
   expect(await pergunta).toBe('Descartar as alterações? O orçamento volta ao último estado salvo.');
@@ -432,10 +433,10 @@ test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page })
   const nome = campo(page, 'Nome do cliente');
 
   await irParaTela(page, enderecoA, 'Orçamento');
-  await nome.fill('A em edição');
+  await preencherOpcional(page, 'Nome do cliente', 'A em edição');
   await irParaTela(page, enderecoB, 'Orçamento');
   await expect(nome).toHaveValue('Cliente B');
-  await nome.fill('B em edição');
+  await preencherOpcional(page, 'Nome do cliente', 'B em edição');
 
   await page.goBack();
   await expect(page).toHaveURL(enderecoA);
@@ -450,7 +451,7 @@ test('dois rascunhos não se misturam ao usar o botão voltar', async ({ page })
 test('rascunho de orçamento salvo sobrevive a fechar a aba', async ({ page, context }) => {
   await salvarSimples(page, 'Cliente A');
   const endereco = page.url();
-  await campo(page, 'Nome do cliente').fill('A em edição');
+  await preencherOpcional(page, 'Nome do cliente', 'A em edição');
   await page.close();
 
   const outra = await context.newPage();
@@ -468,7 +469,7 @@ test('orçamento não salvo vira rascunho na lista: retomar, abrir outro em bran
 }) => {
   await novoOrcamento(page);
   await expect(page).toHaveURL(/#\/orcamento\/novo$/);
-  await campo(page, 'Nome do cliente').fill('Cliente Rascunho');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Rascunho');
   // Depois da primeira edição o endereço é o do orçamento: recarregar reabre este.
   await expect(page).toHaveURL(ENDERECO_COM_ID);
   await page.reload();
@@ -577,7 +578,7 @@ test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async 
 
 test('preço digitado como "1.500" vale mil e quinhentos reais', async ({ page }) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('Cliente Milhar');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Milhar');
   await adicionarExtra(page);
   await campo(page, 'Despesas (% sobre o custo)').fill('0');
   await campo(page, 'Lucro (% sobre o custo)').fill('0');
@@ -694,7 +695,7 @@ test('andaime sugerido nasce sem quantidade, traz a referência e oferece a mont
   page,
 }, info) => {
   await novoOrcamento(page);
-  await campo(page, 'Nome do cliente').fill('Cliente Andaime');
+  await preencherOpcional(page, 'Nome do cliente', 'Cliente Andaime');
   await usarCidade(page);
   await adicionarComodo(page);
   await adicionarServico(page);

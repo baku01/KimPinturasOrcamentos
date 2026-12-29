@@ -21,6 +21,7 @@ import {
   test,
   titulo,
   usarCidade,
+  preencherOpcional,
 } from './apoio';
 
 const item = (page: Page, nome: string | RegExp) =>
@@ -47,7 +48,7 @@ test('histórico ignora o vazio, mostra a data e cidade e acompanha edição, de
   if (await fechar.isVisible()) await fechar.click();
 
   const nome = 'Cliente Fictício com um nome longo para conferir as reticências no menu';
-  await campo(page, 'Nome do cliente').fill(nome);
+  await preencherOpcional(page, 'Nome do cliente', nome);
   await abrirHistorico(page);
   await expect(item(page, nome)).toHaveAttribute('title', nome);
   await expect(item(page, nome)).toHaveAttribute('href', endereco);
@@ -89,7 +90,7 @@ test('histórico reage ao armazenamento de outra aba com o menu à vista', async
   await expect(item(page, 'Cliente da outra aba')).toBeVisible();
 
   const nome = 'Cliente renomeado na outra aba';
-  await campo(outra, 'Nome do cliente').fill(nome);
+  await preencherOpcional(outra, 'Nome do cliente', nome);
   await salvar(outra);
   await expect(item(page, nome)).toBeVisible();
   await expect(item(page, 'Cliente da outra aba')).toHaveCount(0);
@@ -133,7 +134,7 @@ test('histórico limita a 20, preserva a ordem e rola com o pé do menu à vista
   await expect(page.getByText(/Importados: 22\. Ignorados/)).toBeVisible();
   await abrirHistorico(page);
   const recentes = historico(page);
-  await expect(recentes.getByText('Recentes', { exact: true })).toBeVisible();
+  await expect(recentes.getByText('Orçamentos recentes', { exact: true })).toBeVisible();
   const orcamentos = recentes.getByRole('list').getByRole('link').filter({
     hasNotText: 'Ver todos',
   });

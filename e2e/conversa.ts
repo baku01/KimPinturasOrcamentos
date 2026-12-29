@@ -1,7 +1,9 @@
 // Passos da conversa guiada. A ordem das perguntas não importa: responde-se pela que está na
 // tela, a partir de um roteiro "pergunta -> resposta".
 import type { Locator, Page } from '@playwright/test';
-import { PRIMEIRA_PERGUNTA_DA_OBRA, barra, botao, campo, expect, grupo, secao } from './apoio';
+import {
+  PRIMEIRA_PERGUNTA_DA_OBRA, barra, botao, campo, configComPerfil, expect, grupo, secao,
+} from './apoio';
 
 export type Responder = (turno: Locator) => Promise<void>;
 /** Vale a primeira entrada que casar com o texto: a troca de um teste vem antes da base. */
@@ -82,20 +84,20 @@ export const BASE: Roteiro = [
   [/qual o tamanho/, tocar('Quarto médio')],
   [/portas e janelas/, continuar],
   [/azulejo/, tocar('Não tem')],
-  // "Quanto do teto está assim?" vem antes de "Como está o teto?": os textos se parecem.
-  [/quanto .*assim/i, umQuartoDeCada],
-  [/como está o teto/i, tocar('Bom')],
+  [/qual parte da superfície|quanto .*assim/i, umQuartoDeCada],
+  [/como está o teto/i, tocar('Pintura em bom estado')],
   [ESTADO, marcar('Pintura em bom estado')],
   [/como a cor vai mudar/, tocar('Parecida')],
   [/qual a cor nova/i, continuar],
-  [/diferente/i, (turno) => botao(turno, 'Todos iguais').click()],
-  [/como são/, continuar],
+  [/diferente|em outro estado/i, (turno) => botao(turno, 'Todos iguais').click()],
+  [/como são|quantas peças/, continuar],
   [/consertada/, tocar('Sim')],
   [/tem móveis/, tocar('Está vazio')],
   [/quantas horas/i, preencher({ Horas: '3' })],
   [/proteger o piso/, tocar('Sim')],
-  [/trabalhar lá/, tocar('Normal')],
+  [/cantos apertados/, tocar('Normal')],
   [/andaime/i, tocar('Não')],
+  [/empreita ou por diária/, tocar('Empreita')],
   [/compra o material/, tocar('O cliente compra')],
   [/cidade/i, cidade],
 ];
@@ -143,8 +145,10 @@ const portaoDeFerro: Responder = async (turno) => {
 
 export const PORTAO: Roteiro = [
   [/O que vai pintar/, marcar('Portões')],
-  [/^Port(?:ão|ões): como /i, portaoDeFerro],
+  [/^Port(?:ão|ões): quantas peças/i, portaoDeFerro],
   [/Há cantos apertados, muitos recortes ou locais altos para pintar/, tocar('Normal')],
+  [/ajudante/i, (turno) => botao(turno, 'Trabalho sozinho').click()],
+  [/empreita ou por diária/, tocar('Empreita')],
   [/Quem compra o material/, tocar('O cliente compra')],
 ];
 
@@ -186,8 +190,29 @@ export async function mudar(page: Page, pergunta: string): Promise<void> {
   await expect(perguntaAtiva(page)).toBeVisible();
 }
 
-/** O valor da barra fixa. */
-export const total = (page: Page) => barra(page).locator('strong');
+/** A edição avançada abre por cima da conversa e muda o mesmo orçamento. */
+export async function abrirEdicao(page: Page): Promise<Locator> {
+  await botao(page, 'Abrir edição avançada').click();
+  const janela = page.getByRole('dialog', { name: 'Edição avançada' });
+  await expect(janela.getByRole('heading', { name: 'Edição avançada' })).toBeFocused();
+  return janela;
+}
+
+export async function concluirEdicao(page: Page): Promise<void> {
+  const janela = page.getByRole('dialog', { name: 'Edição avançada' });
+  await botao(janela, 'Concluir').click();
+  await expect(janela).toHaveCount(0);
+}
+
+/** Inclui a conversa na cópia de segurança das Configurações. */
+export async function guardarVersao(page: Page): Promise<void> {
+  await page.locator('summary').filter({ hasText: 'Versão para exportar' }).click();
+  await botao(page, 'Guardar versão para exportar').click();
+  await expect(page.getByText('Versão guardada para exportar nas Configurações.')).toBeVisible();
+}
+
+/** O valor da barra fixa: o texto final, e não o que se anima ao lado. */
+export const total = (page: Page) => barra(page).locator('strong.so-leitor');
 
 /** Um número do resultado, pelo nome que o acompanha. */
 export const medida = (page: Page, nome: string) =>
@@ -200,34 +225,11 @@ export const medida = (page: Page, nome: string) =>
 export const servico = (page: Page, nome: string, superficie: 'paredes' | 'teto' | 'piso') =>
   grupo(page, `${nome}: Quarto, ${superficie}`);
 
-/** Perfil já respondido (diária 200, condução 12, comida 25, sem ajudante), como o app grava. */
-const config = (diaria: number) => JSON.stringify({
-  provedor: null,
-  // Modelos de uma versão anterior, de propósito: o app tem de ignorá-los.
-  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.2-sol' },
-  prestador: { nome: '', documento: '', contato: '' },
-  perfil: {
-    diaria,
-    rendaMensal: null,
-    diasMes: 20,
-    transporteDia: 1200,
-    alimentacaoDia: 2500,
-    ajudantes: 0,
-    diariaAjudante: null,
-    jornadaH: 8,
-    despesasMes: { ferramentas: 0, equipamentos: 0, outras: 0 },
-    reservaPct: 10,
-    lucroPct: 7.4,
-    impostoPct: 0,
-    rendimentoExtraPct: 80,
-  },
-});
-
-/** Para não repetir as perguntas do perfil. Chamar antes de abrir a página. */
+/** Outra diária guardada nas Configurações. Chamar antes de abrir a página. */
 export async function comPerfil(page: Page, diaria = 20000): Promise<void> {
-  await page.addInitScript((texto) => {
-    if (localStorage.getItem('orc:v1:config') === null) {
-      localStorage.setItem('orc:v1:config', texto);
-    }
-  }, config(diaria));
+  await page.addInitScript(([padrao, texto]) => {
+    if (location.protocol !== 'http:') return;
+    const guardada = localStorage.getItem('orc:v1:config');
+    if (guardada === null || guardada === padrao) localStorage.setItem('orc:v1:config', texto);
+  }, [configComPerfil(20000), configComPerfil(diaria)] as const);
 }

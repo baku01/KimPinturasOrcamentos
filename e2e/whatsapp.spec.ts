@@ -12,6 +12,7 @@ import {
   grupo,
   salvarSimples,
   test,
+  preencherOpcional,
 } from './apoio';
 
 const CONTATO = '(11) 90000-0000';
@@ -82,8 +83,8 @@ async function gerar(page: Page): Promise<void> {
 
 async function orcamentoPronto(page: Page, contato: string): Promise<void> {
   await salvarSimples(page, 'Cliente Envio');
-  await campo(page, 'Contato do cliente').fill(contato);
-  await campo(page, 'Endereço da obra').fill(ENDERECO);
+  await preencherOpcional(page, 'Contato do cliente', contato);
+  await preencherOpcional(page, 'Endereço da obra', ENDERECO);
   await gerar(page);
 }
 
@@ -163,11 +164,11 @@ test('sem compartilhar arquivo, baixa o PDF e oferece a conversa com total e val
   await folha(page, false);
   const visto = vigiar(page, context);
   await salvarSimples(page, 'Cliente Envio');
-  await campo(page, 'Contato do cliente').fill(CONTATO);
-  await campo(page, 'Endereço da obra').fill(ENDERECO);
+  await preencherOpcional(page, 'Contato do cliente', CONTATO);
+  await preencherOpcional(page, 'Endereço da obra', ENDERECO);
   await campo(page, 'Validade (dias)').fill('15');
   await page.getByText('Seus dados no PDF').click();
-  await campo(page, 'Seu nome ou empresa').fill('Pintor Fictício');
+  await preencherOpcional(page, 'Seu nome ou empresa', 'Pintor Fictício');
   await gerar(page);
   await expect(conversa(page)).toHaveCount(0);
   expect(visto).toEqual({ downloads: [], janelas: 0 });
@@ -212,7 +213,7 @@ test('telefone sem DDD, mesmo com outro número ao lado: conversa sem número e 
   await salvarSimples(page, 'Cliente Envio');
   // Os dígitos do apartamento não podem completar um número.
   for (const contato of ['9000-0000 ap 12', '98765-4321 ap 12']) {
-    await campo(page, 'Contato do cliente').fill(contato);
+    await preencherOpcional(page, 'Contato do cliente', contato);
     await gerar(page);
     await enviar(page).click();
 

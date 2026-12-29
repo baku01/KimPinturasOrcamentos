@@ -13,7 +13,6 @@ import {
   menoresQue44,
   menu,
   naoEncoberto,
-  salvar,
   semRolagemLateral,
   tabAte,
   test,
@@ -32,6 +31,7 @@ import {
   resultado,
   tocar,
   total,
+  guardarVersao,
 } from './conversa';
 import type { Responder, Roteiro } from './conversa';
 import { textoDoPdf } from './pdf';
@@ -83,7 +83,7 @@ test.describe('com o service worker', () => {
     await expect(total(page)).toHaveText('R$ 457,91');
     const pdf = await baixarPdf(page, artefato(info, 'proposta-sem-internet.pdf'));
     expect(textoDoPdf(pdf.bytes)).toContain('R$457,91');
-    await salvar(page);
+    await guardarVersao(page);
     expect(rede.pedidos).toEqual([]);
   });
 });
