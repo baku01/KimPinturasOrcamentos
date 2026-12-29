@@ -125,6 +125,7 @@ const muro: De<'area-externa'> = {
   alturaM: 2,
   areaM2: null,
   nome: null,
+  novoNome: null,
   material: null,
   estadoPeca: null,
   acabamento: null,
@@ -1556,6 +1557,123 @@ describe('o que vai e o que volta da IA', () => {
 });
 
 describe('outra coisa por área', () => {
+  const area = (mudancas: Partial<De<'area-externa'>>): De<'area-externa'> => ({
+    ...muro, area: 'outros', larguraM: null, alturaM: null, ...mudancas,
+  });
+
+  const duas = () => aplicar([
+    area({ nome: 'Pérgolado', material: 'madeira', areaM2: 12, acabamento: 'verniz' }),
+    area({ nome: 'Estrutura do telhado', material: 'ferro', areaM2: 8 }),
+  ]).orcamento;
+
+  it.each(['Pérgolado', 'Estrutura do telhado', '  peRGoLado  ', ' ESTRUTURA  DO   TELHADO '])(
+    'corrige só a área identificada por “%s”', (nome) => {
+      const o = duas();
+      const alvo = nome.toLowerCase().includes('estrutura') ? 'Estrutura do telhado' : 'Pérgolado';
+      const volta = aplicar([area({ acao: 'mudar', nome, areaM2: 15 })], o);
+      expect(volta.recusadas).toEqual([]);
+      expect(volta.orcamento.guia?.externas).toEqual(o.guia?.externas.map((a) =>
+        a.nome === alvo ? { ...a, areaM2: 15 } : a,
+      ));
+      expect(volta.orcamento.ambientes).toEqual(o.ambientes.map((a) =>
+        a.nome === alvo ? { ...a, medidas: { tipo: 'area', areaM2: 15 } } : a,
+      ));
+    },
+  );
+
+  it.each(['Pérgolado', 'Estrutura do telhado'])('retira só “%s”', (nome) => {
+    const o = duas();
+    const ficam = o.ambientes.filter((a) => a.nome !== nome);
+    const volta = aplicar([area({ acao: 'tirar', nome })], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.elementos).toEqual(['outros']);
+    expect(volta.orcamento.guia?.externas).toEqual(o.guia?.externas.filter((a) => a.nome !== nome));
+    expect(volta.orcamento.ambientes).toEqual(ficam);
+    expect(volta.orcamento.servicos).toEqual(o.servicos.filter((s) =>
+      ficam.some((a) => a.id === s.ambienteId),
+    ));
+  });
+
+  it.each(['mudar', 'tirar'] as const)('pede o nome para %s quando há mais de uma área', (acao) => {
+    const o = duas();
+    const volta = aplicar([area({ acao })], o);
+    expect(volta.orcamento).toBe(o);
+    expect(volta.recusadas).toEqual(['Qual área você quer alterar: Pérgolado ou Estrutura do telhado?']);
+  });
+
+  it('não corrige nem remove uma área quando o nome informado não existe', () => {
+    const o = duas();
+    for (const acao of ['mudar', 'tirar'] as const) {
+      const volta = aplicar([area({ acao, nome: 'Quadra' })], o);
+      expect(volta.orcamento).toBe(o);
+      expect(volta.recusadas[0]).toContain('Não encontrei “Quadra”');
+    }
+  });
+
+  it('não escolhe entre dois registros com o mesmo nome normalizado', () => {
+    const o = aplicar([
+      area({ nome: 'Pérgolado', material: 'madeira', areaM2: 12 }),
+      area({ nome: 'Pergolado', material: 'ferro', areaM2: 8 }),
+    ]).orcamento;
+    const volta = aplicar([area({ acao: 'tirar', nome: 'pergolado' })], o);
+    expect(volta.orcamento).toBe(o);
+    expect(volta.recusadas[0]).toContain('Mais de uma área tem esse nome');
+  });
+
+  it('uma área só pode ser corrigida, renomeada e retirada sem repetir o nome', () => {
+    const o = aplicar([area({ nome: 'Pérgolado', material: 'madeira', areaM2: 12 })]).orcamento;
+    const mudada = aplicar([area({ acao: 'mudar', novoNome: 'Cobertura', areaM2: 15 })], o).orcamento;
+    expect(mudada.guia?.externas).toEqual([expect.objectContaining({ nome: 'Cobertura', areaM2: 15 })]);
+    expect(aplicar([area({ acao: 'tirar' })], mudada).orcamento.guia?.externas).toEqual([]);
+  });
+
+  it('renomeia pelo nome atual e aceita uma terceira área independente', () => {
+    const o = duas();
+    const volta = aplicar([
+      area({ acao: 'mudar', nome: 'pergolado', novoNome: 'Cobertura' }),
+      area({ nome: 'Quadra', material: 'alvenaria', areaM2: 40 }),
+    ], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas.map((a) => [a.nome, a.areaM2])).toEqual([
+      ['Cobertura', 12], ['Estrutura do telhado', 8], ['Quadra', 40],
+    ]);
+  });
+
+  it('uma retirada por nome prevalece sobre a retirada redundante do grupo', () => {
+    const o = duas();
+    const volta = aplicar([
+      { ...ambos, incluir: [], tirar: ['outros'] },
+      area({ acao: 'tirar', nome: 'Pergolado' }),
+    ], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas.map((a) => a.nome)).toEqual(['Estrutura do telhado']);
+  });
+
+  it('diagnostica cada área de alvenaria e gera só o preparo que cabe a cada uma', () => {
+    const o = aplicar([
+      area({ nome: 'Banco', material: 'alvenaria', areaM2: 12 }),
+      area({ nome: 'Quadra', material: 'alvenaria', areaM2: 40 }),
+    ]).orcamento;
+    const [banco, quadra] = o.guia?.externas ?? [];
+    if (!banco || !quadra || !o.guia) throw new Error('Faltaram as duas áreas');
+    const perguntasDaObra = perguntas(o.guia, { perfil, temRegiao: true }).map((p) => p.id);
+    expect(perguntasDaObra).toEqual(expect.arrayContaining([
+      `estado:${banco.id}`, `cor:${banco.id}`, `estado:${quadra.id}`, `cor:${quadra.id}`,
+    ]));
+    const volta = aplicar([
+      estado(['descascando'], { onde: 'fora', area: 'outros', nome: 'Banco', parte: '25' }),
+      estado(['umidade'], { onde: 'fora', area: 'outros', nome: 'Quadra' }),
+    ], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas.map((a) => a.diagnostico?.condicoes)).toEqual([
+      [{ condicao: 'descascando', parte: 25 }],
+      [{ condicao: 'umidade', parte: 100 }],
+    ]);
+    expect(doLugar(volta.orcamento, banco.id, 'raspagem')?.parteArea).toBe(0.25);
+    expect(doLugar(volta.orcamento, banco.id, 'pintura-parede-externa')).toBeDefined();
+    expect(volta.orcamento.servicos.some((s) => s.ambienteId === quadra.id)).toBe(false);
+  });
+
   it.each([
     ['alvenaria', 'Quadra', 'boa', 'esmalte', ['pintura-parede-externa']],
     ['ferro', 'Estrutura do telhado', 'ferrugem', 'esmalte',

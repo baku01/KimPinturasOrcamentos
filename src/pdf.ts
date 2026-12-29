@@ -2,6 +2,7 @@ import type { Content, ContentText, TableCell, TDocumentDefinitions, TVirtualFil
 import { calcular, materiaisPorCor, type MaterialPorCor } from './calculo';
 import {
   GRUPOS_DA_LISTA,
+  detalhesDasPecas,
   enumerar,
   listaDeCompras,
   nomeSemCor,
@@ -327,20 +328,6 @@ function linhasDetalhadas(r: Resultado, servicos: Servico[]): string[] {
     });
 }
 
-/** Material e acabamento das peças e áreas nomeadas que entram na proposta e nas compras. */
-function detalhesDasPecas(o: Orcamento): Map<string, string> {
-  const detalhes = new Map<string, string>();
-  const registrar = (id: string, material: string, acabamento?: string) => {
-    detalhes.set(id, juntar([`Material: ${material}`, acabamento ? `Acabamento: ${acabamento}` : '']));
-  };
-  for (const p of o.guia?.pecas ?? []) registrar(p.id, p.material, p.acabamento);
-  for (const a of o.guia?.externas ?? []) {
-    if (a.elemento !== 'outros' || !a.material) continue;
-    registrar(a.id, a.material, a.material === 'alvenaria' ? undefined : a.acabamento);
-  }
-  return detalhes;
-}
-
 /**
  * Ambientes com serviço. Na proposta, os de mesmo serviço e mesma cor saem numa entrada só;
  * no detalhado, cada um com as suas medidas.
@@ -353,7 +340,7 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     cor: string;
     detalhes: string;
   }
-  const pecas = detalhesDasPecas(o);
+  const pecas = new Map(detalhesDasPecas(o).map((p) => [p.id, p.detalhes]));
   const entradas = new Map<string, Entrada>();
   for (const a of o.ambientes) {
     const servicos = o.servicos.filter((s) => s.ambienteId === a.id);
@@ -810,14 +797,10 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
     o.prestador.nome && `Prestador: ${o.prestador.nome}`,
     o.cliente.nome && `Cliente: ${o.cliente.nome}`,
   ]);
-  const pecas = detalhesDasPecas(o);
-  const comServico = new Set(o.servicos.map((s) => s.ambienteId));
-  const areas = o.ambientes.flatMap((a): Content[] => {
-    const detalhes = pecas.get(a.id);
-    return detalhes && comServico.has(a.id)
-      ? [{ text: a.nome }, { text: detalhes, style: 'detalhe' }]
-      : [];
-  });
+  const areas = detalhesDasPecas(o).flatMap(({ nome, detalhes }): Content[] => [
+    { text: nome },
+    { text: detalhes, style: 'detalhe' },
+  ]);
   return pagina('Lista de compras', o.id.slice(0, 8), [
     pincelada(),
     { text: 'Lista de compras', style: 'titulo' },

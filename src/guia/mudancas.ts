@@ -141,6 +141,7 @@ export const mudanca = z.union([
     tipo: z.literal('estado'),
     onde: z.enum(['paredes', 'teto', 'fora']),
     ...qualComodo,
+    nome: nomeDoComodo.describe('Nome do cômodo ou, com area "outros", o nome da área de alvenaria.'),
     area: areaDeFora.nullable().describe('Só com onde "fora".'),
     condicoes: z.array(condicao).describe('O que passa a estar marcado.'),
     tirar: z.array(condicao).describe('O que a pessoa disse que não tem.'),
@@ -154,6 +155,7 @@ export const mudanca = z.union([
   z.strictObject({
     tipo: z.literal('cor'),
     ...qualComodo,
+    nome: nomeDoComodo.describe('Nome do cômodo ou, com area "outros", o nome da área de alvenaria.'),
     area: areaDeFora.nullable(),
     corNova: texto.nullable().describe('Nome da cor como a pessoa disse.'),
     transicao: z
@@ -170,7 +172,10 @@ export const mudanca = z.union([
     larguraM: metros.describe('Largura ou comprimento.'),
     alturaM: metros,
     areaM2: area,
-    nome: texto.nullable().describe('Nome curto para outra coisa, somente com area "outros".'),
+    nome: texto.nullable().describe(
+      'Em "outros": nome curto na inclusão, ou nome atual do alvo ao mudar ou tirar. Se a pessoa não disser, envie null para o app pedir qual área quando houver mais de uma.',
+    ),
+    novoNome: texto.nullable().describe('Só para renomear "outros": preserve o nome atual em nome e informe aqui o novo.'),
     material: z.enum(['alvenaria', 'madeira', 'ferro']).nullable(),
     estadoPeca: z.enum(['nova', 'boa', 'ruim', 'ferrugem']).nullable(),
     acabamento: z.enum(['esmalte', 'verniz']).nullable(),
@@ -884,7 +889,42 @@ function tirarPedidos(p: Passo, pedidos: De<'comodo'>[]): Map<string, string> {
   return ids;
 }
 
+const normalizarNomeDaArea = (nome: string): string =>
+  nome.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\s+/g, '');
+
+function acharOutraArea(p: Passo, nome: string | null): AreaExterna | undefined {
+  const areas = p.r.externas.filter((a) => a.elemento === 'outros');
+  if (!areas.length) {
+    p.recusadas.push('Não há outra coisa no orçamento.');
+    return;
+  }
+  const dito = normalizarNomeDaArea(nome ?? '');
+  const alvos = dito ? areas.filter((a) => normalizarNomeDaArea(a.nome) === dito) : areas;
+  if (alvos.length === 1) return alvos[0];
+  if (dito && alvos.length > 1) {
+    p.recusadas.push('Mais de uma área tem esse nome. Dê nomes diferentes em “Responder por botões”.');
+    return;
+  }
+  const opcoes = listaOu(areas.map((a) => a.nome || 'a área ainda sem nome'));
+  const naoAchou = dito && !alvos.length ? `Não encontrei “${nome?.trim()}”. ` : '';
+  p.recusadas.push(`${naoAchou}Qual área você quer alterar: ${opcoes}?`);
+}
+
 function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): void {
+  if (m.area === 'outros' && m.acao !== 'incluir') {
+    const alvo = acharOutraArea(p, m.nome);
+    if (!alvo) return;
+    if (m.acao === 'mudar') {
+      ajustarArea(p, m, alvo, m.novoNome?.trim());
+    } else {
+      const externas = p.r.externas.filter((a) => a.id !== alvo.id);
+      p.r = { ...p.r, externas };
+      const sobrouOutra = externas.some((a) => a.elemento === 'outros');
+      gravar(p, 'elementos', sobrouOutra ? p.r.elementos : p.r.elementos.filter((e) => e !== 'outros'));
+      p.feitas.push(`Sem ${alvo.nome || 'outra coisa'}`);
+    }
+    return;
+  }
   if (m.acao === 'tirar') {
     if (!p.r.elementos.includes(m.area)) {
       p.recusadas.push(`Não há ${ELEMENTO[m.area]} no orçamento.`);
@@ -906,15 +946,15 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
   const [atual, outra] = p.r.externas.filter((a) => a.elemento === m.area);
   if (!atual) return;
   const anterior = p.o.guia?.externas.find((a) => a.id === atual.id);
-  let alvo = outra && areaExterna(atual) > 0 ? outra : atual;
+  let alvo = m.area !== 'outros' && outra && areaExterna(atual) > 0 ? outra : atual;
   if (m.acao === 'incluir' && existe) {
-    if (outra) {
+    if (outra && m.area !== 'outros') {
       p.recusadas.push(`${alvo.nome}: complete a medida antes de incluir outra área.`);
       return;
     }
     alvo = {
       ...atual,
-      id: `${m.area}-2`,
+      id: m.area === 'outros' ? `outros-${crypto.randomUUID()}` : `${m.area}-2`,
       nome: m.area === 'outros' ? '' : `${atual.nome} 2`,
       ...(m.area === 'outros' ? { material: null, estadoPeca: undefined, acabamento: undefined } : {}),
       larguraM: null,
@@ -925,7 +965,7 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     p.r = { ...p.r, externas: [...p.r.externas, alvo] };
   }
   // O primeiro muro pode ter sido medido de novo na edição avançada.
-  if (alvo !== atual && anterior && Object.is(areaExterna(anterior), areaExterna(atual))) {
+  if (m.area !== 'outros' && alvo !== atual && anterior && Object.is(areaExterna(anterior), areaExterna(atual))) {
     const medida = p.o.ambientes.find((a) => a.id === atual.id)?.medidas;
     if (medida?.tipo === 'area' && medida.areaM2 > 0 && medida.areaM2 !== areaExterna(atual)) {
       p.r = {
@@ -936,8 +976,11 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
       };
     }
   }
+  ajustarArea(p, m, alvo, m.nome?.trim());
+}
+
+function ajustarArea(p: Passo, m: De<'area-externa'>, alvo: AreaExterna, nome?: string): void {
   const id = `area:${alvo.id}`;
-  const nome = m.nome?.trim();
   if (m.area === 'outros' && (nome || m.material || m.estadoPeca || m.acabamento)) {
     const material = m.material ?? (alvo.material === undefined ? 'alvenaria' : alvo.material);
     const estado = m.estadoPeca ?? alvo.estadoPeca ?? 'boa';
@@ -946,7 +989,7 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
       material,
       estadoPeca: material === 'madeira' && estado === 'ferrugem' ? 'ruim' : estado,
       acabamento: material === 'ferro' ? 'esmalte' : m.acabamento ?? alvo.acabamento ?? 'esmalte',
-    });
+    }, []);
   }
   if (m.areaM2 !== null) {
     p.r = responder(p.r, id, { larguraM: null, alturaM: null, areaM2: m.areaM2 });
@@ -1108,7 +1151,8 @@ function alvosDoComodo(
   return achado.comodos.map((c) => c.id);
 }
 
-function alvoDeFora(p: Passo, area: AreaExterna['elemento'] | null): string | null {
+function alvoDeFora(p: Passo, area: AreaExterna['elemento'] | null, nome: string | null): string | null {
+  if (area === 'outros') return acharOutraArea(p, nome)?.id ?? null;
   const lista = p.r.externas.filter((a) => area === null || a.elemento === area);
   const [unica, outra] = lista;
   if (unica && !outra) return unica.id;
@@ -1221,7 +1265,7 @@ function mudarEstado(p: Passo, m: De<'estado'>): void {
     return;
   }
   if (m.onde === 'fora') {
-    const alvo = alvoDeFora(p, m.area);
+    const alvo = alvoDeFora(p, m.area, m.nome);
     if (alvo !== null) marcar(p, alvo, m, 'Fora');
     return;
   }
@@ -1307,7 +1351,7 @@ function mudarCor(p: Passo, m: De<'cor'>): void {
   if (!texto) return;
 
   if (m.area !== null) {
-    const alvo = alvoDeFora(p, m.area);
+    const alvo = alvoDeFora(p, m.area, m.nome);
     if (alvo === null) return;
     corDeFora(p, alvo, m);
     p.feitas.push(`${nomeDoAlvo(p.r, alvo, 'Fora')}: ${texto}`);
@@ -1524,15 +1568,13 @@ export function aplicarMudancas(
   const comodos = de('comodo');
   for (const m of de('cidade')) mudarCidade(p, m);
   const elementos = de('elementos');
+  const mudancasDeArea = de('area-externa');
+  const alteraOutraArea = mudancasDeArea.some((m) => m.area === 'outros' && m.acao !== 'incluir');
   // Uma troca em dois itens não pode apagar o cômodo entre tirar as paredes e incluir o teto.
-  if (elementos.length > 0) {
-    mudarElementos(p, {
-      tipo: 'elementos',
-      comodo: null,
-      nome: null,
-      incluir: elementos.flatMap((m) => m.incluir),
-      tirar: elementos.flatMap((m) => m.tirar),
-    });
+  const incluir = elementos.flatMap((m) => m.incluir);
+  const tirar = elementos.flatMap((m) => m.tirar).filter((e) => e !== 'outros' || !alteraOutraArea);
+  if (elementos.length > 0 && (incluir.length > 0 || tirar.length > 0 || !alteraOutraArea)) {
+    mudarElementos(p, { tipo: 'elementos', comodo: null, nome: null, incluir, tirar });
   }
 
   // Primeiro o que muda o que já está na obra; depois o que entra, com número antes dos sem.
@@ -1560,7 +1602,7 @@ export function aplicarMudancas(
   }
   // Marcar "muro" em elementos e dar a medida na mesma fala é uma única inclusão.
   const areas = new Set(inicial.externas.map((a) => a.elemento));
-  for (const m of de('area-externa')) {
+  for (const m of mudancasDeArea) {
     mudarAreaExterna(p, m, areas.has(m.area));
     if (p.r.elementos.includes(m.area)) areas.add(m.area);
     else areas.delete(m.area);

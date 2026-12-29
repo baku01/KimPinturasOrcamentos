@@ -2,6 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { calcular, materiaisPorCor } from './calculo';
 import { listaDeCompras, textoDaLista } from './compras';
+import { montar } from './guia/montar';
+import { novasRespostas, responder } from './guia/perguntas';
+import { novoOrcamento } from './padroes';
+import { PERFIL_INICIAL } from './telas/perfil';
 import type { Embalagem, Insumo, Orcamento, Servico, Unidade } from './tipos';
 
 const digitado = (centavos: number) => ({
@@ -297,6 +301,26 @@ describe('lista de compras', () => {
   it('só preparo sem tinta não pede rolo', () => {
     const o = orcamento([pintura([], { catalogoId: 'raspagem' })], []);
     expect(lista(o).conferir).toEqual([]);
+  });
+
+  it('associa material e acabamento a cada peça no WhatsApp', () => {
+    const base = responder(novasRespostas(), 'elementos', ['portas', 'portoes', 'outros']);
+    const portas = responder(base, 'peca:portas', {
+      quantidade: 1, larguraM: 0.8, alturaM: 2.1, material: 'madeira',
+      forma: 'com-batente', estado: 'boa', acabamento: 'verniz',
+    });
+    const portoes = responder(portas, 'peca:portoes', {
+      quantidade: 1, larguraM: 3, alturaM: 2, material: 'ferro',
+      forma: 'chapa', estado: 'boa', acabamento: 'esmalte',
+    });
+    const guia = responder(portoes, 'area:outros', { nome: 'Quadra', material: 'alvenaria', areaM2: 20 });
+    const o = montar(novoOrcamento('2000-01-02'), guia, { ...PERFIL_INICIAL, diaria: 20_000 });
+    const linhas = textoDaLista(o, calcular(o)).split('\n');
+    expect(linhas).toEqual(expect.arrayContaining([
+      '- Portas — Material: madeira · Acabamento: verniz',
+      '- Portões — Material: ferro · Acabamento: esmalte',
+      '- Quadra — Material: alvenaria',
+    ]));
   });
 
   it('o texto para o WhatsApp não leva preço, endereço nem telefone', () => {

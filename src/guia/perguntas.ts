@@ -479,7 +479,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       alvo: area.id,
       ajuda: 'Largura e altura, ou os metros quadrados.',
     });
-    if (area.id === area.elemento && areaDeAlvenaria(area)) {
+    if ((area.elemento === 'outros' || area.id === area.elemento) && areaDeAlvenaria(area)) {
       diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
     }
   }
@@ -751,12 +751,9 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       const externas = r.externas.map((x) => (x.id === alvo ? { ...x, ...dados } : x));
       // A segunda área só se junta à primeira quando conhecemos as duas medidas.
       const elemento = externas.find((x) => x.id === alvo)?.elemento;
-      const areasDoTipo = externas.filter((x) => x.elemento === elemento);
       // Por exemplo, um pergolado e uma quadra têm nomes e preparos próprios.
-      if (elemento === 'outros' && areasDoTipo.some((x) => x.material !== undefined)) {
-        return { ...r, externas };
-      }
-      const [primeira, outra] = areasDoTipo;
+      if (elemento === 'outros') return { ...r, externas };
+      const [primeira, outra] = externas.filter((x) => x.elemento === elemento);
       if (!primeira || !outra || !(areaExterna(primeira) > 0 && areaExterna(outra) > 0)) {
         return { ...r, externas };
       }
