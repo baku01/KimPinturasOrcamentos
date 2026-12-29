@@ -127,7 +127,12 @@ export function areaLiquida(ambiente: Ambiente, superficie: Superficie): number 
 
   if (m.tipo === 'direto') {
     if (superficie === 'area') return null;
-    const informada = superficie === 'paredes' ? m.paredesM2 : m.tetoM2;
+    const informada =
+      superficie === 'paredes'
+        ? m.paredesM2
+        : superficie === 'piso'
+          ? (m.pisoM2 ?? m.tetoM2)
+          : m.tetoM2;
     if (informada === null || !positivo(informada, MAX_AREA_M2)) return null;
     return emM2(fracao(informada));
   }

@@ -22,7 +22,7 @@ nunca aparece na tela como dado oficial e sempre pode ser editada.
 ```ts
 type Superficie = 'paredes' | 'teto' | 'area' | 'piso';     // piso = comprimento × largura
 type Medidas = ...                                            // as duas atuais, mais:
-  | { tipo: 'direto'; paredesM2: number | null; tetoM2: number | null }; // já líquida: vãos não descontam; piso = tetoM2
+  | { tipo: 'direto'; paredesM2: number | null; tetoM2: number | null; pisoM2?: number | null }; // já líquida: vãos não descontam; piso = pisoM2 ou tetoM2
 interface Ambiente { ...; incerteza?: { paredesPct: number; tetoPct: number } } // só na estimativa visual; 'area' usa paredesPct; piso usa tetoPct
 interface Servico { ...;
   parteArea?: number;      // 0 < x <= 1; ausente = 1. Multiplica a área (material e horas)
@@ -217,9 +217,11 @@ type Teto = 'bom' | 'igual' | 'mofo' | 'descascando' | 'umidade';   // 'igual' =
 interface Diagnostico { condicoes: { condicao: Condicao; parte: Parte }[]; brilho: boolean; liso: boolean; cor: Cor; corNova?: string }
 type TipoComodo = 'quarto' | 'sala' | 'cozinha' | 'banheiro' | 'corredor' | 'garagem' | 'outro';
 type Tamanho =
-  | { modo: 'medidas'; comprimentoM: number | null; larguraM: number | null; alturaM: number | null }
+  | { modo: 'medidas'; comprimentoM: number | null; larguraM: number | null; alturaM: number | null;
+      alturaSuposta?: true }                            // a altura comum que ninguém mediu
   | { modo: 'direto'; paredesM2: number | null; tetoM2: number | null }
-  | { modo: 'olho'; referencia: string; ajuste?: { comprimentoM: number; larguraM: number; alturaM: number } };
+  | { modo: 'olho'; referencia: string; ajuste?: { comprimentoM: number; larguraM: number; alturaM: number;
+      alturaSuposta?: true } };
 interface Vaos { quantidade: number; larguraM: number; alturaM: number }
 interface Comodo { id: string; tipo: TipoComodo; nome: string; tamanho: Tamanho | null;
   portas: Vaos; janelas: Vaos; azulejoAteM: number | null; diagnostico?: Diagnostico;  // diagnostico só se diferente do geral
@@ -240,7 +242,8 @@ interface RespostasGuia {
   externas: AreaExterna[]; pecas: Peca[];
   pisoM2: number | null;                                // sem cômodos
   moveis: 'vazio' | 'poucos' | 'muitos' | null; horasMoveis: number | null;   // informada pelo pintor
-  consertoAntes: boolean;                               // umidade: o conserto será feito antes
+  consertoAntes: boolean;                               // umidade: tudo será consertado antes
+  consertos?: string[];                                 // ou só estas superfícies: 'cômodo:superfície'
   horasBuracos: number | null;                          // idem, só com 'buracos'
   protegerPiso: boolean | null;
   execucao: 'normal' | 'dificil' | 'muito-dificil' | null;                    // 1 / 1,3 / 1,6 (hipótese)
@@ -359,7 +362,14 @@ insumo, inclusive para vernizes e esmaltes. Item removido não volta (fica em `d
 - `umidade` gera alerta indispensável e impede serviços automáticos na superfície afetada.
   Trocar o que pintar mantém a umidade no diagnóstico que passa a valer. Só pelos botões a pessoa
   pode corrigir o estado ou confirmar que o conserto será feito antes da pintura.
-  A proposta avisa que o conserto não está incluído.
+  A proposta avisa que o conserto não está incluído. Com mais de uma superfície úmida, a pessoa
+  marca quais serão consertadas; só essas recebem pintura. Umidade nova volta a perguntar.
+- Altura: sem **Medi a altura**, vale o pé-direito comum de 2,6 m, com sugestão para conferir e
+  orçamento preliminar. Mudar a altura conta como medida.
+- Área externa separada (`separada`): não soma com a outra do mesmo tipo, porque o estado ou a cor
+  é outra. Tem diagnóstico, serviços e nome próprios.
+- Proteção de piso pedida num cômodo medido só pelas paredes: o guia pergunta a área do chão
+  (`piso:<cômodo>`). Até responder, a proteção fica pendente; pular tira a proteção daquele cômodo.
 - `nao-sei`: como conservada, orçamento preliminar.
 - Demãos: 2; `escura-clara` e `viva` 3; `clara-escura` 2.
 - Externa usa massa acrílica, selador e pintura externos. Altura acima de 6 m (hipótese):
@@ -385,7 +395,7 @@ respondeu que não protege o piso não recebe aviso de proteção. "Prazo incomp
 rápido). "Mobiliado sem proteção" = há móveis, sem as horas de móveis e sem `protecao-piso`.
 "Consumíveis" = pintura interna sem fita ou sem proteção de piso (não conta o que o guia não
 consegue incluir: a fita em cômodo medido só pela área, sem perímetro, e a proteção onde a área do
-piso não é conhecida). "Distante sem
+piso não é conhecida, a não ser que a pessoa tenha pedido a proteção). "Distante sem
 deslocamento" só com posição da base e da obra, acima de 30 km em linha reta (hipótese).
 
 ## 7. Telas

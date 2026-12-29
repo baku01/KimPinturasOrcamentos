@@ -1,8 +1,9 @@
 import { Cobranca } from '../Cobranca';
 import { AvisoPesquisa } from '../AvisoPesquisa';
 // O modo "Com IA": o campo de texto, as mensagens, a conta e o cartão da cotação.
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import { calcular } from '../../calculo';
+import { PARTES_POR_COMODO } from '../../guia/mudancas';
 import type { Pergunta } from '../../guia/perguntas';
 import { ETAPA_DA_VISITA } from './Controles';
 import { aplicarPrecos, type Cotacao, type MaterialCotado, type Opcao } from '../../ia/cotacao';
@@ -150,13 +151,14 @@ export function Compositor({
   );
 }
 
-export function Falas({ o, ia, fila, editando }: {
+export function Falas({ o, ia, fila, editando, aoEditar }: {
   o: Orcamento;
   ia: Pick<IA, 'passo' | 'podeDesfazer' | 'desfazer' | 'esperando' | 'enviar' | 'fechar'> & {
     pensamentoDe?: (id: string) => string | undefined;
   };
   fila: Pergunta[];
   editando: boolean;
+  aoEditar?: () => void;
 }) {
   const online = useOnline();
   const conversa = editando ? (o.conversa ?? []) : falasDaEntrevista(o, fila);
@@ -212,9 +214,14 @@ export function Falas({ o, ia, fila, editando }: {
             {m.anotado?.length ? anotei(m, m.anotado) : null}
             {m.supostos?.length ? <p className="suposto">{linhaDoSuposto(m.supostos)}</p> : null}
             {m.recusados?.map((r, i) => (
-              <p key={`${i}:${r}`} className="aviso">
-                {r}
-              </p>
+              <Fragment key={`${i}:${r}`}>
+                <p className="aviso">{r}</p>
+                {r === PARTES_POR_COMODO && aoEditar ? (
+                  <div>
+                    <button type="button" onClick={aoEditar}>Abrir edição avançada</button>
+                  </div>
+                ) : null}
+              </Fragment>
             ))}
             {ia.podeDesfazer && ia.passo?.id === m.id ? (
               <div>

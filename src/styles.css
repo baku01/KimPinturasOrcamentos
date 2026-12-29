@@ -1156,6 +1156,13 @@ legend {
   cursor: pointer;
 }
 
+.partes-por-comodo {
+  display: grid;
+  justify-items: start;
+  gap: var(--esp-2);
+  margin-top: var(--esp-2);
+}
+
 /* --- seletor segmentado (2 ou 3 opções curtas) -------------------------------------- */
 
 .segmentado,

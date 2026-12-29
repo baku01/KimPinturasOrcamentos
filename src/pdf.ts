@@ -11,9 +11,8 @@ import {
 } from './compras';
 import logo from '../docs/marca/icone.svg?raw';
 import { exclusoesPorUmidade } from './guia/consistencia';
-import { pinturaDoComodo } from './guia/diagnostico';
-import { tudoAzulejado } from './guia/medidas';
-import { alvosDoGuia } from './guia/montar';
+import { alvosDoGuia, alvosUmidos, pinturaDoComodo, vaiConsertar } from './guia/diagnostico';
+import { comAlturaSuposta, tudoAzulejado } from './guia/medidas';
 import { perguntarImovel } from './guia/perguntas';
 import type { Condicao, Imovel } from './guia/tipos';
 import { tintaDe } from './telas/conversa/cores';
@@ -318,6 +317,7 @@ function medidas(o: Orcamento, a: Ambiente): string {
     const areas = [
       m.paredesM2 === null ? '' : `paredes ${comUnidade(m.paredesM2, 'm²')}`,
       m.tetoM2 === null ? '' : `teto e piso ${comUnidade(m.tetoM2, 'm²')}`,
+      m.tetoM2 === null && m.pisoM2 ? `piso ${comUnidade(m.pisoM2, 'm²')}` : '',
     ];
     return `Área informada: ${juntar(areas, ', ')}`;
   }
@@ -782,6 +782,8 @@ export function montarDocumento(
     juntar([o.cliente.enderecoObra, local], ' - '),
   ].filter(Boolean);
   const exclusoes = exclusoesPorUmidade(o);
+  const { guia } = o;
+  const temConserto = guia !== undefined && alvosUmidos(guia).some((a) => vaiConsertar(guia, a));
   const tituloDoArquivo = 'Orçamento de pintura';
   const contatoDoPrestador: Content = { ...copiavel(contato, LARGURA_AO_LADO_DO_LOGO, DETALHE), style: 'detalhe' };
   const cabecalho: Content[] = prestador ? [
@@ -802,7 +804,7 @@ export function montarDocumento(
     comLogo([...cabecalho, { text: `Nº ${id} · ${data(hoje)}`, style: 'detalhe' }]),
     resumo(o, r, prazo, validade, detalhado),
     ...(r.total === null ? [aviso('ORÇAMENTO INCOMPLETO: há itens pendentes.', true)] : []),
-    ...(r.incertezaPct > 0 || vistas.has('nao-sei')
+    ...(r.incertezaPct > 0 || vistas.has('nao-sei') || comAlturaSuposta(o).length > 0
       ? [aviso('Orçamento preliminar, sujeito à confirmação das medidas no local.')]
       : []),
     ...(cliente.length ? [{
@@ -812,11 +814,10 @@ export function montarDocumento(
     secao('Ambientes e serviços'),
     ...ambientes(o, r, detalhado),
     ...tambemIncluido(o, !detalhado),
-    ...(exclusoes.length > 0
-      ? exclusoes
-      : vistas.has('umidade')
-        ? ['O conserto da umidade não está incluído e precisa ser feito antes da pintura.']
-        : []),
+    ...exclusoes,
+    ...(temConserto
+      ? ['O conserto da umidade não está incluído e precisa ser feito antes da pintura.']
+      : []),
     ...materiaisDaProposta(o, r),
     ...(detalhado ? custosDetalhados(o, r) : []),
     ...informacoes(o),

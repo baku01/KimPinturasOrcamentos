@@ -117,12 +117,17 @@ cartão "Anotei". A pessoa vê sempre o que o app gravou, não o que a IA disse 
   o material distingue os lotes. Se ainda houver dúvida, o app pergunta qual.
 - Em áreas externas, incluir soma as áreas do mesmo tipo assim que as medidas estiverem completas.
   Dois muros de 24 m² e 10 m² aparecem em "Anotei" como 34 m². Mudar corrige a medida e tirar
-  remove toda a área daquele tipo.
+  remove toda a área daquele tipo. Com estado ou cor próprios, a segunda área entra separada, com
+  nome próprio ("Muro 2"): não soma, tem o próprio preparo e pode ser mudada ou tirada pelo nome.
+- `estado` recebe `horasBuracos`: o tempo de fechar os buracos entra sem repetir o estado, e só
+  onde há buraco. `comodo` recebe `pisoM2`, a área do chão a proteger quando só se sabe a das paredes.
+- Altura que ninguém disse volta como `null`: o app usa 2,6 m, avisa e deixa o orçamento preliminar.
 - `material` recebe `quem` e `itens`. Com `tudo`, a escolha vale para todo o material. Com `tinta`,
   o cliente pode assumir só tintas, vernizes e esmaltes. Fundo, massa, lixa e fita ficam de fora.
 - `elementos` recebe `comodo` e `nome` além de `incluir` e `tirar`. Com `comodo` e `nome` nulos,
   a escolha vale para todos. O guia usa a mesma escolha de paredes e tetos em todos os cômodos.
-  Se o pedido exigir escolhas diferentes, o app recusa a mensagem inteira e indica a edição avançada.
+  Se o pedido exigir escolhas diferentes, o app recusa a mensagem inteira e indica a edição avançada,
+  com um botão que a abre ali mesmo.
 - O app identifica os cômodos antes de renumerá-los, inclusive para as demãos. Um problema
   informado para um cômodo se soma ao diagnóstico que vale ali e continua local ao entrar outro.
 
@@ -161,7 +166,8 @@ lojas da região. Começa sozinha no fim da entrevista e também atende ao botã
    20 km). Falha do mapa não impede a cotação: segue só com a cidade.
 3. A IA pesquisa os materiais com consumo positivo que não ficam por conta do cliente. Procura
    primeiro nessas lojas e depois em outras que atendam a cidade. Pede-se um preço por tamanho
-   que sirva para todas as cores. Só vale preço lido na página, sem estimativa. O link precisa
+   que sirva para todas as cores, e a IA diz quais cores a página confirma. A oferta que não confirma
+   todas aparece desmarcada, com o motivo. Só vale preço lido na página, sem estimativa. O link precisa
    constar da busca. A finalidade precisa bater com a do material. Tinta de parede, tinta de piso,
    esmalte, verniz, selador e fundo não se substituem. A pessoa confere o preço na página.
 4. O app compara preços por litro, quilo ou unidade. Marca a oferta mais barata de cada tamanho.

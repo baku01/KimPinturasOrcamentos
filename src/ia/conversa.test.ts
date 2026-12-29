@@ -686,7 +686,9 @@ describe('resposta', () => {
       suposicoes: ['altura de 2,60 m', '2.60m de altura', 'pé-direito da sala de 2,6 metros', ...outras],
     })));
     const r = await falar(provedor, { ...pedido, historico: [{ de: 'pessoa', texto: 'sala 5 por 4' }] });
-    expect(r.suposicoes).toEqual(['sala com 2,6 m de altura', ...outras]);
+    // A altura comum volta em branco: quem diz que supôs é o app, uma vez só.
+    expect(r.mudancas).toMatchObject([{ comodo: 'sala', alturaM: null }]);
+    expect(r.suposicoes).toEqual(outras);
   });
 
   it.each(PROVEDORES)('%s: devolve texto, mudanças, ação e consumo', async (provedor) => {

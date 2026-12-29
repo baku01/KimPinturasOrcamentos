@@ -8,9 +8,15 @@ import { calcular, materiaisPorCor } from '../calculo';
 import { estimarKmIdaVolta } from '../deslocamento';
 import { CATALOGO, jaTemServico } from '../padroes';
 import type { Coordenadas, Orcamento, Resultado, Superficie } from '../tipos';
-import { DEMAOS_POR_COR } from './diagnostico';
-import { areaDoPiso } from './medidas';
-import { alvosDoGuia, servicosDoAlvo, type Alvo } from './montar';
+import {
+  DEMAOS_POR_COR,
+  alvosDoGuia,
+  alvosUmidos,
+  servicosDoAlvo,
+  vaiConsertar,
+  type Alvo,
+} from './diagnostico';
+import { PE_DIREITO_M, areaDoPiso, comAlturaSuposta } from './medidas';
 import type { Condicao } from './tipos';
 
 export interface Alerta {
@@ -44,9 +50,9 @@ const decimal = (dias: number): string => dias.toLocaleString('pt-BR');
 
 export function exclusoesPorUmidade(o: Orcamento): string[] {
   const g = o.guia;
-  if (!g || g.consertoAntes) return [];
-  return alvosDoGuia(g)
-    .filter((a) => a.diagnostico.condicoes.some((c) => c.condicao === 'umidade'))
+  if (!g) return [];
+  return alvosUmidos(g)
+    .filter((a) => !vaiConsertar(g, a))
     .map(({ ambienteId, onde }) => {
       const comodo = g.comodos.find((c) => c.id === ambienteId);
       const externa = g.externas.find((a) => a.id === ambienteId);
@@ -100,8 +106,8 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
   const com = (condicao: Condicao): Alvo[] =>
     alvos.filter((a) => a.diagnostico.condicoes.some((c) => c.condicao === condicao));
 
-  const molhados = com('umidade');
-  if (g && !g.consertoAntes && molhados.length > 0) {
+  const molhados = g ? alvosUmidos(g).filter((a) => !vaiConsertar(g, a)) : [];
+  if (molhados.length > 0) {
     const nomes = [...new Set(molhados.map(onde))].join(', ');
     exigir(
       'umidade',
@@ -119,7 +125,7 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
         PINTURAS.includes(s.catalogoId ?? ''),
     );
     if (!pintura) continue;
-    for (const s of servicosDoAlvo(alvo, g?.consertoAntes ?? false)) {
+    for (const s of g ? servicosDoAlvo(alvo, g) : []) {
       const { catalogoId } = s;
       if (!PREPAROS.includes(catalogoId)) continue;
       if (jaTemServico(o, catalogoId, ambienteId, superficie)) continue;
@@ -164,6 +170,17 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
     sugerir('nao-sei', 'Você marcou "não sei": confira a parede no local antes de fechar o preço.');
   }
 
+  const semAltura = comAlturaSuposta(o);
+  const [primeiraAltura] = semAltura;
+  if (primeiraAltura) {
+    const nomes = semAltura.map((c) => c.nome).join(', ');
+    sugerir(
+      'altura',
+      `Usei ${decimal(PE_DIREITO_M)} m de altura sem medida (${nomes}). Confira antes de fechar o preço.`,
+      abrir('Informar', `tamanho:${primeiraAltura.id}`),
+    );
+  }
+
   const protegido = (ambienteId: string): boolean =>
     o.servicos.some((s) => s.ambienteId === ambienteId && s.catalogoId === 'protecao-piso');
 
@@ -183,7 +200,7 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
   }
 
   const comBuracos = com('buracos').some(
-    (a) => servicosDoAlvo(a, g?.consertoAntes ?? false).length > 0,
+    (a) => g && servicosDoAlvo(a, g).length > 0,
   );
   const horasDeBuracos = (o.horasFixas ?? []).some(
     (h) => h.guia === 'horas:buracos' || /buraco/i.test(h.descricao),
@@ -200,14 +217,15 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
     if (s.catalogoId !== 'pintura-parede-interna' && s.catalogoId !== 'pintura-teto') return false;
     const ambiente = o.ambientes.find((a) => a.id === s.ambienteId);
     if (!ambiente || ambiente.medidas.tipo === 'area') return false;
-    // Não cobrar o que o guia não consegue incluir: sem perímetro não há fita; sem a área do
-    // piso não há proteção.
+    // Não cobrar o que o guia não consegue incluir: sem perímetro não há fita. Sem a área do
+    // piso só se cobra a proteção que a pessoa pediu.
     const semFita =
       s.superficie === 'paredes' &&
       ambiente.medidas.tipo === 'comodo' &&
       !s.consumos.some((c) => c.insumoId === FITA);
     const semProtecao =
-      g?.protegerPiso !== false && areaDoPiso(ambiente) !== null && !protegido(s.ambienteId);
+      (g?.protegerPiso || (g?.protegerPiso !== false && areaDoPiso(ambiente) !== null)) &&
+      !protegido(s.ambienteId);
     return semFita || semProtecao;
   });
   if (semConsumivel) {
@@ -281,7 +299,7 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
   if (colorida) {
     sugerir(
       'tinta-colorida',
-      'O preço é de tinta branca. Tinta colorida pode custar mais: confira na loja.',
+      `Confirme na loja o preço da tinta na cor ${colorida.cor ?? ''}: a cor pode mudar o valor.`,
       { rotulo: 'Ver preço', tipo: 'abrir-item', alvo: colorida.insumoId },
     );
   }

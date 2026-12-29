@@ -307,11 +307,12 @@ export function novoExtra(extraId: string, uf: string | null): Extra {
 }
 
 // Cômodo tem paredes, teto e piso; ambiente medido por área, só a área; no 'direto', só o que
-// foi informado (o piso tem a área do teto).
+// foi informado (o piso sem área própria tem a do teto).
 function aceita({ medidas }: Ambiente, superficie: Superficie): boolean {
   if (medidas.tipo === 'comodo') return superficie !== 'area';
   if (medidas.tipo === 'area') return superficie === 'area';
   if (superficie === 'paredes') return medidas.paredesM2 !== null;
+  if (superficie === 'piso') return (medidas.pisoM2 ?? medidas.tetoM2) !== null;
   return superficie !== 'area' && medidas.tetoM2 !== null;
 }
 

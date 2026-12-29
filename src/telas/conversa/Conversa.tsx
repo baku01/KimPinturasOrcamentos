@@ -559,7 +559,8 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
 
       {modo !== 'botoes' ? (
         <>
-          <Falas o={o} ia={ia} fila={fila} editando={ativa !== null} />
+          <Falas o={o} ia={ia} fila={fila} editando={ativa !== null}
+            aoEditar={ia.esperando ? undefined : () => setItemEmEdicao('')} />
           <Espera ia={ia} />
           <CartaoCotacao ia={ia} o={o} r={r} />
         </>
@@ -587,6 +588,15 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
                     aoPerfil={(mudanca) => aoPerfil(p, mudanca)}
                     aoRegiao={(regiao) => aoRegiao(p, regiao)}
                   />
+                  {/* A escolha de paredes e tetos é uma só para todos os cômodos. */}
+                  {(p.id === 'elementos' || p.id === 'diferente') && haConta && g.comodos.length > 1 ? (
+                    <div className="partes-por-comodo">
+                      <p className="nota">Vai pintar partes diferentes em cada cômodo?</p>
+                      <button type="button" className="discreto" onClick={() => setItemEmEdicao('')}>
+                        Escolher na edição avançada
+                      </button>
+                    </div>
+                  ) : null}
                   {feita || (modo !== 'botoes' && !confirmarEquipe) ? (
                     <div>
                       <button type="button" className="discreto" onClick={() => setEditando(null)}>

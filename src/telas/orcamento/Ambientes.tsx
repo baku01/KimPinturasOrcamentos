@@ -61,7 +61,7 @@ function CartaoAmbiente({
   const medida = (
     parte: Partial<
       Record<'comprimentoM' | 'larguraM' | 'peDireitoM' | 'areaM2', number> &
-        Record<'paredesM2' | 'tetoM2', number | null>
+        Record<'paredesM2' | 'tetoM2' | 'pisoM2', number | null>
     >,
   ) =>
     alterar((a) => ({ ...a, medidas: { ...a.medidas, ...parte } as Medidas }));
@@ -157,6 +157,9 @@ function CartaoAmbiente({
           <div className="grade-curta">
             <CampoNumero rotulo="Paredes (m²)" valor={medidas.paredesM2} zeroVazio aoMudar={(v) => medida({ paredesM2: v })} />
             <CampoNumero rotulo="Teto (m²)" valor={medidas.tetoM2} zeroVazio aoMudar={(v) => medida({ tetoM2: v })} />
+            {medidas.tetoM2 === null ? (
+              <CampoNumero rotulo="Piso (m²)" valor={medidas.pisoM2 ?? null} zeroVazio aoMudar={(v) => medida({ pisoM2: v })} />
+            ) : null}
           </div>
           <p className="nota">Informe a área já sem portas e janelas.</p>
         </>

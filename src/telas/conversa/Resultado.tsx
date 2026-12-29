@@ -7,6 +7,7 @@ import type { CSSProperties } from 'react';
 import { lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { verificar, type Alerta } from '../../guia/consistencia';
+import { comAlturaSuposta } from '../../guia/medidas';
 import { CATALOGO } from '../../padroes';
 import { avisosDoValor, efeitoDoValor } from '../../preco';
 import type {
@@ -177,6 +178,7 @@ export function ResultadoDaConversa({
 function Preco({ o, r, cor }: { o: Orcamento; r: Resultado; cor: string | undefined }) {
   const preliminar =
     r.incertezaPct > 0 ||
+    comAlturaSuposta(o).length > 0 ||
     [o.guia?.paredes, ...(o.guia?.comodos ?? []).map((c) => c.diagnostico)]
       .concat((o.guia?.externas ?? []).map((a) => a.diagnostico))
       .some((d) => d?.condicoes.some((c) => c.condicao === 'nao-sei'));
@@ -713,7 +715,7 @@ function Lugares({
             <ul>
               {feitos.map(([feito, motivos]) => (
                 <li key={feito}>
-                  {feito}
+                  <span>{feito}</span>
                   {motivos.size > 0 ? <span className="nota motivo">{[...motivos].join(' ')}</span> : null}
                 </li>
               ))}

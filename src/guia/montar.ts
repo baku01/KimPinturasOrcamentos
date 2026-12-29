@@ -23,27 +23,20 @@ import type {
   Servico,
   Superficie,
 } from '../tipos';
-import {
-  SEM_DIAGNOSTICO,
-  servicosDaParede,
-  tetoDoComodo,
-  type Onde,
-  type ServicoPlanejado,
-} from './diagnostico';
+import { alvosDoGuia, servicosDoAlvo, type ServicoPlanejado } from './diagnostico';
 import {
   ambienteDoComodo,
   areaComMedidaAvancada,
   areaDaPeca,
-  areaDeAlvenaria,
   areaDoPiso,
   areaExterna,
+  faltaAreaDoPiso,
   faltaIdentificarArea,
   rolosDeFita,
   somarMedidasDeArea,
-  tudoAzulejado,
 } from './medidas';
-import { EQUIPE_DITA, GERADO, MEDIDA_DITA, quemCompraTinta, somaDaArea } from './perguntas';
-import type { Diagnostico, Peca, RespostasGuia } from './tipos';
+import { EQUIPE_DITA, GERADO, MEDIDA_DITA, PULADA, quemCompraTinta, somaDaArea } from './perguntas';
+import type { Peca, RespostasGuia } from './tipos';
 
 const FITA = 'sinapi:12815';
 const FATOR_DA_EXECUCAO = { normal: 1, dificil: 1.3, 'muito-dificil': 1.6 }; // hipótese
@@ -54,45 +47,6 @@ const SEM_DIFICULDADE = new Set([
   'tratamento-mofo',
 ]);
 // --- O que cada superfície pede -----------------------------------------------------------
-
-export interface Alvo {
-  ambienteId: string;
-  superficie: Superficie;
-  onde: Onde;
-  diagnostico: Diagnostico; // o teto já com a sua regra
-}
-
-export function alvosDoGuia(r: RespostasGuia): Alvo[] {
-  const paredes = r.elementos.includes('paredes-internas');
-  const comodos = r.comodos.flatMap((c): Alvo[] => {
-    const d = c.diagnostico ?? r.paredes ?? SEM_DIAGNOSTICO;
-    const alvos: Alvo[] = [];
-    if (paredes && !tudoAzulejado(c)) {
-      alvos.push({ ambienteId: c.id, superficie: 'paredes', onde: 'parede', diagnostico: d });
-    }
-    if (r.elementos.includes('tetos')) {
-      // Sem pintar as paredes, o diagnóstico geral já é o do teto.
-      const doTeto = paredes ? tetoDoComodo(r, c) : d;
-      alvos.push({ ambienteId: c.id, superficie: 'teto', onde: 'teto', diagnostico: doTeto });
-    }
-    return alvos;
-  });
-  const externas = r.externas
-    .filter(areaDeAlvenaria)
-    .map((a): Alvo => ({
-      ambienteId: a.id, superficie: 'area', onde: 'externa',
-      diagnostico: a.diagnostico ?? SEM_DIAGNOSTICO,
-    }));
-  return [...comodos, ...externas];
-}
-
-/** Com umidade, nada até a pessoa confirmar que o conserto será feito antes. */
-export function servicosDoAlvo(alvo: Alvo, consertoAntes: boolean): ServicoPlanejado[] {
-  const d = alvo.diagnostico;
-  if (!consertoAntes) return servicosDaParede(d, alvo.onde);
-  const condicoes = d.condicoes.filter((c) => c.condicao !== 'umidade');
-  return servicosDaParede({ ...d, condicoes }, alvo.onde);
-}
 
 const MADEIRA_E_FERRO: Record<string, string> = {
   'lixamento-madeira': 'Lixar para a tinta pegar.',
@@ -193,7 +147,7 @@ function planejar(r: RespostasGuia): Plano {
     alvos
       .filter((a) => a.ambienteId === id)
       .flatMap((a) =>
-        servicosDoAlvo(a, r.consertoAntes).map(
+        servicosDoAlvo(a, r).map(
           (s): [Superficie, ServicoPlanejado] => [a.superficie, s],
         ),
       );
@@ -241,11 +195,14 @@ function planejar(r: RespostasGuia): Plano {
       servicos.push(['piso', inteiro('pintura-piso', 'Pintura do piso.')]);
     }
     // Cômodo sem serviço (azulejo até o teto, umidade) não ganha nem proteção nem limpeza.
-    if (temPiso && servicos.length > 0) {
-      if (r.protegerPiso) {
+    // Pedida sem a área do chão, a proteção entra pendente até a pessoa dizer ou pular.
+    const pisoPendente =
+      !temPiso && faltaAreaDoPiso(c) && !r.respondidas.includes(`${PULADA}piso:${c.id}`);
+    if (servicos.length > 0) {
+      if (r.protegerPiso && (temPiso || pisoPendente)) {
         incluir(c.id, 'piso', inteiro('protecao-piso', 'O piso fica coberto contra respingos.'));
       }
-      servicos.push(['piso', limpezaFinal]);
+      if (temPiso) servicos.push(['piso', limpezaFinal]);
     }
     for (const [superficie, s] of servicos) incluir(c.id, superficie, s);
   }
@@ -307,7 +264,7 @@ function planejar(r: RespostasGuia): Plano {
   const temBuracos = alvos.some(
     (a) =>
       a.diagnostico.condicoes.some((c) => c.condicao === 'buracos') &&
-      servicosDoAlvo(a, r.consertoAntes).length > 0,
+      servicosDoAlvo(a, r).length > 0,
   );
   if (temBuracos) {
     horaFixa('horas:buracos', 'Fechar buracos', r.horasBuracos, 'Fechar antes de passar a massa.');
@@ -320,8 +277,11 @@ function planejar(r: RespostasGuia): Plano {
 function andaimes(r: RespostasGuia): ExtraDoGuia[] {
   const andaime = r.andaime;
   if (andaime === null || andaime === 'nao') return [];
-  const fachada = r.externas.find((a) => a.elemento === 'fachada');
-  const informado = fachada ? areaExterna(fachada) : (andaime.alturaM ?? 0);
+  const fachadas = r.externas.filter((a) => a.elemento === 'fachada');
+  const fachada = fachadas.length > 0;
+  const informado = fachada
+    ? fachadas.reduce((total, a) => total + (areaExterna(a) || 0), 0)
+    : (andaime.alturaM ?? 0);
   const tamanho = informado > 0 ? informado : 0; // zero fica pendente, à vista
   const extra = (catalogoId: string, quantidade: number): ExtraDoGuia => ({
     guia: `extra:${catalogoId}`,
@@ -466,10 +426,12 @@ function mesclarAmbiente(atual: Ambiente, antes: Ambiente, novo: Ambiente, r: Re
       peDireitoM: !dita('alturaM') && a.peDireitoM === n.peDireitoM ? m.peDireitoM : n.peDireitoM,
     };
   } else if (a.tipo === 'direto' && m.tipo === 'direto' && n.tipo === 'direto') {
+    const pisoM2 = a.pisoM2 === n.pisoM2 ? m.pisoM2 : n.pisoM2;
     pronto.medidas = {
       tipo: 'direto',
       paredesM2: !dita('paredesM2') && a.paredesM2 === n.paredesM2 ? m.paredesM2 : n.paredesM2,
       tetoM2: !dita('tetoM2') && a.tetoM2 === n.tetoM2 ? m.tetoM2 : n.tetoM2,
+      ...(pisoM2 === undefined ? {} : { pisoM2 }),
     };
   } else if (JSON.stringify(a) === JSON.stringify(n)) pronto.medidas = m;
   return pronto;
@@ -480,8 +442,10 @@ function incluirServico(o: Orcamento, item: Item): Orcamento {
   const { ambienteId, superficie, catalogoId } = item;
   const ambientes = o.ambientes.map((a): Ambiente => {
     if (a.id !== ambienteId || a.medidas.tipo !== 'direto') return a;
-    const campo = superficie === 'paredes' ? 'paredesM2' : 'tetoM2';
-    if (a.medidas[campo] !== null) return a;
+    const campo =
+      superficie === 'paredes' ? 'paredesM2' : superficie === 'piso' ? 'pisoM2' : 'tetoM2';
+    const area = campo === 'pisoM2' ? (a.medidas.pisoM2 ?? a.medidas.tetoM2) : a.medidas[campo];
+    if (area !== null) return a;
     return { ...a, medidas: { ...a.medidas, [campo]: NaN } };
   });
   const base = { ...o, ambientes };

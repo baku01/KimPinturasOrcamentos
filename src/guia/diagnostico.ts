@@ -1,6 +1,7 @@
 // Estado da superfície -> serviços. Regras: docs/orcamento-guiado.md, seção 6, sobre a
 // tabela da seção 8 de docs/pesquisa/diagnostico-superficies.md.
-import type { Orcamento } from '../tipos';
+import type { Orcamento, Superficie } from '../tipos';
+import { areaDeAlvenaria, tudoAzulejado } from './medidas';
 import type { Comodo, Condicao, Cor, Diagnostico, Parte, RespostasGuia, Teto } from './tipos';
 
 export type Onde = 'parede' | 'teto' | 'externa';
@@ -185,4 +186,56 @@ export function servicosDaParede(d: Diagnostico, onde: Onde): ServicoPlanejado[]
       demaos > 2 ? 'Mudança forte de cor: uma demão a mais.' : 'Acabamento na cor escolhida.',
   };
   return [...preparo, pintura];
+}
+
+// --- As superfícies da obra ---------------------------------------------------------------
+
+export interface Alvo {
+  ambienteId: string;
+  superficie: Superficie;
+  onde: Onde;
+  diagnostico: Diagnostico; // o teto já com a sua regra
+}
+
+export function alvosDoGuia(r: RespostasGuia): Alvo[] {
+  const paredes = r.elementos.includes('paredes-internas');
+  const comodos = r.comodos.flatMap((c): Alvo[] => {
+    const d = c.diagnostico ?? r.paredes ?? SEM_DIAGNOSTICO;
+    const alvos: Alvo[] = [];
+    if (paredes && !tudoAzulejado(c)) {
+      alvos.push({ ambienteId: c.id, superficie: 'paredes', onde: 'parede', diagnostico: d });
+    }
+    if (r.elementos.includes('tetos')) {
+      // Sem pintar as paredes, o diagnóstico geral já é o do teto.
+      const doTeto = paredes ? tetoDoComodo(r, c) : d;
+      alvos.push({ ambienteId: c.id, superficie: 'teto', onde: 'teto', diagnostico: doTeto });
+    }
+    return alvos;
+  });
+  const externas = r.externas
+    .filter(areaDeAlvenaria)
+    .map((a): Alvo => ({
+      ambienteId: a.id, superficie: 'area', onde: 'externa',
+      diagnostico: a.diagnostico ?? SEM_DIAGNOSTICO,
+    }));
+  return [...comodos, ...externas];
+}
+
+/** Quarto com parede e teto úmidos são dois consertos: um pode ser feito e o outro não. */
+export const chaveDoAlvo = (a: Pick<Alvo, 'ambienteId' | 'superficie'>): string =>
+  `${a.ambienteId}:${a.superficie}`;
+
+export const alvosUmidos = (r: RespostasGuia): Alvo[] =>
+  alvosDoGuia(r).filter((a) => a.diagnostico.condicoes.some((c) => c.condicao === 'umidade'));
+
+/** `consertoAntes` vale para todas, como nos orçamentos de antes da escolha por superfície. */
+export const vaiConsertar = (r: RespostasGuia, a: Pick<Alvo, 'ambienteId' | 'superficie'>): boolean =>
+  r.consertoAntes || (r.consertos?.includes(chaveDoAlvo(a)) ?? false);
+
+/** Com umidade, nada até a pessoa confirmar que o conserto será feito antes. */
+export function servicosDoAlvo(alvo: Alvo, r: RespostasGuia): ServicoPlanejado[] {
+  const d = alvo.diagnostico;
+  if (!vaiConsertar(r, alvo)) return servicosDaParede(d, alvo.onde);
+  const condicoes = d.condicoes.filter((c) => c.condicao !== 'umidade');
+  return servicosDaParede({ ...d, condicoes }, alvo.onde);
 }

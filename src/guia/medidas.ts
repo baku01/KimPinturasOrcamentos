@@ -140,6 +140,10 @@ export function tudoAzulejado(c: Comodo): boolean {
   return c.azulejoAteM !== null && altura !== undefined && c.azulejoAteM >= altura;
 }
 
+/** Só se sabe a área das paredes: a do chão, para proteger, é preciso perguntar. */
+export const faltaAreaDoPiso = (c: Comodo): boolean =>
+  c.tamanho?.modo === 'direto' && c.tamanho.tetoM2 === null;
+
 /** Null enquanto o tamanho não foi informado. */
 export function ambienteDoComodo(c: Comodo): Ambiente | null {
   const t = c.tamanho;
@@ -147,7 +151,12 @@ export function ambienteDoComodo(c: Comodo): Ambiente | null {
   const base = { id: c.id, nome: c.nome };
   // A área digitada já é a líquida: nem vãos nem azulejo descontam.
   if (t.modo === 'direto') {
-    const medidas = { tipo: 'direto' as const, paredesM2: t.paredesM2, tetoM2: t.tetoM2 };
+    const medidas = {
+      tipo: 'direto' as const,
+      paredesM2: t.paredesM2,
+      tetoM2: t.tetoM2,
+      ...(faltaAreaDoPiso(c) && c.pisoM2 !== undefined ? { pisoM2: c.pisoM2 } : {}),
+    };
     return { ...base, medidas, vaos: [] };
   }
   const d = dimensoes(c);
@@ -184,7 +193,7 @@ export function areaDoPiso(a: Ambiente): number | null {
     m.tipo === 'comodo'
       ? duasCasas(m.comprimentoM * m.larguraM)
       : m.tipo === 'direto'
-        ? (m.tetoM2 ?? NaN)
+        ? (m.pisoM2 ?? m.tetoM2 ?? NaN)
         : m.areaM2;
   return area > 0 ? area : null;
 }
@@ -217,7 +226,7 @@ export function areaExterna(a: AreaExterna): number {
 export const somarMedidasDeArea = (a: number, b: number): number => duasCasas(a + b);
 
 export function areasSomaveis(externas: readonly AreaExterna[], elemento: AreaExterna['elemento']): AreaExterna[] {
-  return externas.filter((a) => a.elemento === elemento &&
+  return externas.filter((a) => a.elemento === elemento && !a.separada &&
     (elemento !== 'outros' || a.material === undefined));
 }
 
@@ -234,3 +243,17 @@ export function areaComMedidaAvancada(o: Orcamento, a: AreaExterna): AreaExterna
 
 export const areaDaPeca = (p: Peca): number =>
   duasCasas(p.quantidade * p.larguraM * p.alturaM * MULTIPLICADOR[p.forma]);
+
+/** Cômodos com parede na conta e a altura comum que ninguém mediu nem corrigiu. */
+export function comAlturaSuposta(o: Orcamento): Comodo[] {
+  const g = o.guia;
+  if (!g?.elementos.includes('paredes-internas')) return [];
+  return g.comodos.filter((c) => {
+    if (c.tamanho?.modo !== 'medidas' || !c.tamanho.alturaSuposta || tudoAzulejado(c)) return false;
+    const gerada = ambienteDoComodo(c)?.medidas;
+    const atual = o.ambientes.find((a) => a.id === c.id)?.medidas;
+    // Mudada na edição avançada, a altura já é da pessoa.
+    return gerada?.tipo === 'comodo' && atual?.tipo === 'comodo' &&
+      gerada.peDireitoM === atual.peDireitoM;
+  });
+}

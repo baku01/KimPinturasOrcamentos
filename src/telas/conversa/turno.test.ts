@@ -108,7 +108,7 @@ const comodo = (tipo: 'quarto' | 'sala', comprimentoM: number, larguraM: number)
   larguraM,
   alturaM: null,
   paredesM2: null,
-  tetoM2: null,
+  tetoM2: null, pisoM2: null,
   porte: null,
   portas: null,
   janelas: null,
@@ -708,7 +708,7 @@ describe('a IA conduz sem se perder', () => {
     const n = filaDaEntrevista(o, perfil).findIndex((p) => p.id === 'tamanho:quarto-2') + 1;
     const tirar: Mudanca = {
       tipo: 'comodo', acao: 'tirar', comodo: 'quarto', nome: 'Quarto 1', quantidade: null,
-      comprimentoM: null, larguraM: null, alturaM: null, paredesM2: null, tetoM2: null,
+      comprimentoM: null, larguraM: null, alturaM: null, paredesM2: null, tetoM2: null, pisoM2: null,
       porte: null, portas: null, janelas: null, azulejoAteM: null,
     };
     const t = turno(o, resposta({ puladas: [n], mudancas: [tirar] }));
@@ -810,7 +810,7 @@ describe('a IA conduz sem se perder', () => {
     expect(conviteParaCotar(recusado)).toBe(cotar);
     const salaUmida: Mudanca = {
       tipo: 'estado', onde: 'paredes', comodo: 'sala', nome: null, area: null,
-      condicoes: ['umidade'], tirar: [], parte: null, brilho: null, liso: null,
+      condicoes: ['umidade'], tirar: [], parte: null, brilho: null, liso: null, horasBuracos: null,
     };
     const comSala = turno(
       comQuarto().orcamento, resposta({ mudancas: [comodo('sala', 5, 4), salaUmida] }),
@@ -832,7 +832,7 @@ describe('a IA conduz sem se perder', () => {
     const n = filaDaEntrevista(o, perfil).findIndex((p) => p.id === 'tamanho:quarto-2') + 1;
     const tirar: Mudanca = {
       tipo: 'comodo', acao: 'tirar', comodo: 'quarto', nome: 'Quarto 1', quantidade: null,
-      comprimentoM: null, larguraM: null, alturaM: null, paredesM2: null, tetoM2: null,
+      comprimentoM: null, larguraM: null, alturaM: null, paredesM2: null, tetoM2: null, pisoM2: null,
       porte: null, portas: null, janelas: null, azulejoAteM: null,
     };
     const t = turno(o, resposta({ puladas: [n], mudancas: [tirar] }));
@@ -850,7 +850,7 @@ describe('a IA conduz sem se perder', () => {
     const puladas = ['estado', 'cor'].map((id) => fila.findIndex((p) => p.id === id) + 1);
     const descascando: Mudanca = {
       tipo: 'estado', onde: 'paredes', comodo: 'quarto', nome: null, area: null,
-      condicoes: ['descascando'], tirar: [], parte: '25', brilho: null, liso: null,
+      condicoes: ['descascando'], tirar: [], parte: '25', brilho: null, liso: null, horasBuracos: null,
     };
     const t = turno(o, resposta({ puladas, mudancas: [descascando] }));
     const supostos = ultima(t.orcamento)?.supostos ?? [];

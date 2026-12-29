@@ -18,7 +18,8 @@
 //   diferente         ids dos cômodos diferentes; [] = nenhum
 //   horas-buracos, horas-moveis   número, ou null em "Não sei agora"
 //   piso              número
-//   conserto-umidade  'sim' | 'nao'
+//   piso:<cômodo>     número, só para proteger o chão de quem só sabe a área das paredes
+//   conserto-umidade  'sim' | 'nao', ou as superfícies que vão ser consertadas (chaveDoAlvo)
 //   area:<id>         medidas, e para 'outros' também nome, material, estadoPeca e acabamento
 //   peca:<elemento>   Peca sem `id` e `elemento`, ou uma lista delas
 //   moveis            'vazio' | 'poucos' | 'muitos'
@@ -32,9 +33,12 @@ import type { PerfilProfissional } from '../tipos';
 import {
   CONDICOES_COM_PARTE,
   TETO_GERAL,
+  alvosUmidos,
+  chaveDoAlvo,
   corDoComodo,
   diagnosticoDoTeto,
   tetoDoComodo,
+  vaiConsertar,
 } from './diagnostico';
 import {
   AZULEJO_ATE_O_TETO,
@@ -44,6 +48,7 @@ import {
   areaExterna,
   areasSomaveis,
   dimensoes,
+  faltaAreaDoPiso,
   faltaIdentificarArea,
   somarMedidasDeArea,
   vaosPadrao,
@@ -316,6 +321,18 @@ const tem = (r: RespostasGuia, condicao: Condicao): boolean =>
 const peDireitoAlto = (r: RespostasGuia): boolean =>
   r.comodos.some((c) => (dimensoes(c)?.alturaM ?? 0) > 3);
 
+/** Cada parede, teto ou área com umidade, com o nome que a pessoa reconhece. */
+export function superficiesUmidas(r: RespostasGuia): { chave: string; nome: string; vai: boolean }[] {
+  return alvosUmidos(r).map((a) => {
+    const lugar = [...r.comodos, ...r.externas].find((x) => x.id === a.ambienteId)?.nome ?? '';
+    return {
+      chave: chaveDoAlvo(a),
+      nome: a.superficie === 'area' ? lugar : `${lugar}: ${a.superficie}`,
+      vai: vaiConsertar(r, a),
+    };
+  });
+}
+
 type Contexto = { perfil: PerfilProfissional | null; temRegiao: boolean };
 
 /** Só as perguntas que valem para as respostas dadas, na ordem. */
@@ -493,7 +510,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     });
     const diagnosticoProprio = area.elemento === 'outros'
       ? area.material !== undefined || area === primeiraOutraLegada
-      : area.id === area.elemento;
+      : area.separada || area === areasSomaveis(r.externas, area.elemento)[0];
     if (diagnosticoProprio && areaDeAlvenaria(area)) {
       diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
     }
@@ -504,11 +521,19 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       opcional: true,
     });
   }
-  if (tem(r, 'umidade')) {
-    perguntar('conserto-umidade', 'estado', 'uma', 'A umidade vai ser consertada antes?', {
-      ajuda: 'Sem o conserto a tinta nova estraga. Ele não entra neste orçamento.',
-      opcoes: SIM_NAO,
-    });
+  const umidas = superficiesUmidas(r);
+  if (umidas.length > 0) {
+    const varias = umidas.length > 1;
+    perguntar(
+      'conserto-umidade',
+      'estado',
+      varias ? 'varias' : 'uma',
+      varias ? 'Onde a umidade vai ser consertada antes?' : 'A umidade vai ser consertada antes?',
+      {
+        ajuda: 'Sem o conserto a tinta nova estraga. Ele não entra neste orçamento.',
+        opcoes: varias ? umidas.map((x) => opcao(x.chave, x.nome, 'gota-alerta')) : SIM_NAO,
+      },
+    );
   }
 
   for (const elemento of PECAS) {
@@ -538,6 +563,12 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       });
     }
     perguntar('proteger', 'execucao', 'uma', 'Precisa proteger o piso?', { opcoes: SIM_NAO });
+    for (const x of r.protegerPiso ? r.comodos.filter(faltaAreaDoPiso) : []) {
+      perguntar(`piso:${x.id}`, 'execucao', 'numero', `${x.nome}: quantos metros quadrados de chão?`, {
+        alvo: x.id,
+        ajuda: 'Para calcular a proteção do piso.',
+      });
+    }
   }
 
   perguntar('execucao', 'execucao', 'uma', 'Há cantos apertados, muitos recortes ou locais altos para pintar?', {
@@ -836,7 +867,9 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       };
     }
     case 'piso':
-      return { ...r, pisoM2: numero(valor) };
+      return alvo === undefined
+        ? { ...r, pisoM2: numero(valor) }
+        : noComodo((x) => ({ ...x, pisoM2: numero(valor) }));
     case 'moveis':
       return { ...r, moveis: valor as RespostasGuia['moveis'] };
     case 'horas-moveis':
@@ -858,7 +891,7 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
         respondidas: r.respondidas.filter((id) => id !== TINTA_CLIENTE && id !== TINTA_PROFISSIONAL),
       };
     case 'conserto-umidade':
-      return { ...r, consertoAntes: valor === 'sim' };
+      return { ...r, consertoAntes: valor === 'sim', consertos: lista(valor) };
     default:
       return r; // perfil e cidade são gravados pela tela
   }
@@ -984,7 +1017,7 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     },
   );
   const comodos = (interno ? r.comodos : []).map((x): Comodo => {
-    const { diagnostico, teto, tetoParte, ...comodo } = x;
+    const { diagnostico, teto, tetoParte, pisoM2, ...comodo } = x;
     const diferente =
       diagnostico && (r.comodos.length > 1 || anterior.comodos.length === 1 ||
         r.respondidas.includes(TETO_GERAL + x.id));
@@ -993,6 +1026,7 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
       azulejoAteM: r.elementos.includes('paredes-internas') ? x.azulejoAteM : null,
       ...(diferente ? { diagnostico } : {}),
       ...(diferente && teto ? { teto, tetoParte } : {}),
+      ...(pisoM2 && r.protegerPiso && faltaAreaDoPiso(x) ? { pisoM2 } : {}),
     };
   });
   r = {
@@ -1017,22 +1051,26 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     teto,
     tetoParte: teto === 'mofo' || teto === 'descascando' ? r.tetoParte : undefined,
   };
-  const entrouUmidade = INTERNOS.some((e) =>
-    r.elementos.includes(e) && !antes.elementos.includes(e) && r.comodos.some((c) =>
-      umida(e === 'tetos' && temParedesETetos(r) ? tetoDoComodo(r, c) : c.diagnostico ?? r.paredes),
-    ),
-  );
+  // O conserto confirmado vale só para a superfície em que foi confirmado: umidade nova espera.
+  const umidas = superficiesUmidas(r).map((x) => x.chave);
+  const jaUmidas = superficiesUmidas(anterior).map((x) => x.chave);
+  const confirmadas = !r.consertoAntes
+    ? (r.consertos ?? [])
+    : anterior.consertoAntes ? jaUmidas : umidas;
+  const consertos = umidas.filter((x) => confirmadas.includes(x));
+  const todas = umidas.length > 0 && consertos.length === umidas.length;
   r = {
     ...r,
     horasBuracos: tem(r, 'buracos') ? r.horasBuracos : null,
-    consertoAntes:
-      tem(r, 'umidade') && r.consertoAntes && (!temInterno(antes) || interno) && !entrouUmidade,
+    consertoAntes: todas,
+    consertos: todas || consertos.length === 0 ? undefined : consertos,
   };
 
   // Respostas que precisam ser dadas de novo.
   const refazer = new Set<string>(mudouFachada ? ['andaime'] : []);
   if (reverImovel) refazer.add('imovel');
-  if (antes.consertoAntes && !r.consertoAntes) refazer.add('conserto-umidade');
+  const confirmava = anterior.consertoAntes || !!anterior.consertos?.length;
+  if (confirmava && umidas.some((x) => !jaUmidas.includes(x))) refazer.add('conserto-umidade');
   for (const a of r.externas) {
     if (!(areaExterna(a) > 0) || faltaIdentificarArea(a)) refazer.add(`area:${a.id}`);
   }
@@ -1120,14 +1158,8 @@ export function responder(
     p.tipo === 'tamanho' || p.tipo === 'area'
       ? camposMedidos.map((campo) => `${MEDIDA_DITA}${p.alvo}:${campo}`)
       : [];
-  // O conserto confirmado antes de aparecer outro foco não cobre o novo.
-  const novaUmidade =
-    r.consertoAntes &&
-    (id.startsWith('estado') || id.startsWith('teto')) &&
-    diagnosticos(gravado).filter(umida).length > diagnosticos(r).filter(umida).length;
   return limpar(r, {
     ...gravado,
-    consertoAntes: gravado.consertoAntes && !novaUmidade,
     respondidas: [
       ...gravado.respondidas.filter(
         (x) =>
@@ -1136,7 +1168,6 @@ export function responder(
           !(id === 'perfil-gastos' && x.startsWith(GASTO_EM_ABERTO)) &&
           !((estadoInterno || id.startsWith('teto')) && x === ESTADO_PERDIDO + superficie) &&
           !(p.id.startsWith('teto:') && x === TETO_GERAL + p.alvo) &&
-          !(novaUmidade && x === 'conserto-umidade') &&
           !(p.tipo === 'tamanho' && x.startsWith(`${LADO_MEDIDO}${p.alvo}:`)),
       ),
       id,
@@ -1246,7 +1277,9 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
         .map((x) => `${String(x.quantidade)} de ${x.material}`)
         .join(', ');
     case 'piso':
-      return r.pisoM2 === null ? '' : `${decimal(r.pisoM2)} m²`;
+      return comodo?.pisoM2 || (!comodo && r.pisoM2 !== null)
+        ? `${decimal(comodo?.pisoM2 ?? r.pisoM2)} m²`
+        : '';
     case 'moveis':
       return escolha(r.moveis);
     case 'horas-moveis':
@@ -1267,7 +1300,8 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
       if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'Eu compro tintas, vernizes e esmaltes';
       return escolha(r.materiais);
     case 'conserto-umidade':
-      return r.consertoAntes ? 'Sim' : 'Não';
+      if (p.tipo === 'uma') return r.consertoAntes ? 'Sim' : 'Não';
+      return superficiesUmidas(r).filter((x) => x.vai).map((x) => x.nome).join(', ') || 'Nenhuma';
     default:
       return '';
   }

@@ -85,6 +85,7 @@ const medidas = z.discriminatedUnion('tipo', [
     tipo: z.literal('direto'),
     paredesM2: z.number().nullable(),
     tetoM2: z.number().nullable(),
+    pisoM2: z.number().nullable().optional(),
   }),
 ]);
 const prestador = z.object({ nome: texto, documento: texto, contato: texto });
@@ -141,12 +142,20 @@ const tamanho = z.discriminatedUnion('modo', [
     comprimentoM: medida,
     larguraM: medida,
     alturaM: medida,
+    alturaSuposta: z.literal(true).optional(),
   }),
   z.object({ modo: z.literal('direto'), paredesM2: medida, tetoM2: medida }),
   z.object({
     modo: z.literal('olho'),
     referencia: texto,
-    ajuste: z.object({ comprimentoM: numero, larguraM: numero, alturaM: numero }).optional(),
+    ajuste: z
+      .object({
+        comprimentoM: numero,
+        larguraM: numero,
+        alturaM: numero,
+        alturaSuposta: z.literal(true).optional(),
+      })
+      .optional(),
   }),
 ]);
 const vaos = z.object({ quantidade: numero, larguraM: numero, alturaM: numero });
@@ -183,6 +192,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
       diagnostico: diagnostico.optional(),
       teto: teto.optional(),
       tetoParte: parte.optional(),
+      pisoM2: medida.optional(),
       corNova: texto.optional(),
     }),
   ),
@@ -196,6 +206,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
       alturaM: medida,
       areaM2: medida,
       diagnostico: diagnostico.nullable(),
+      separada: z.literal(true).optional(),
       material: z.enum(['alvenaria', 'madeira', 'ferro']).nullable().optional(),
       estadoPeca: z.enum(['nova', 'boa', 'ruim', 'ferrugem']).optional(),
       acabamento: z.enum(['esmalte', 'verniz']).optional(),
@@ -218,6 +229,7 @@ const respostas: z.ZodType<RespostasGuia> = z.object({
   moveis: z.enum(['vazio', 'poucos', 'muitos']).nullable(),
   horasMoveis: medida,
   consertoAntes: z.boolean(),
+  consertos: z.array(texto).optional(),
   horasBuracos: medida,
   protegerPiso: z.boolean().nullable(),
   execucao: z.enum(['normal', 'dificil', 'muito-dificil']).nullable(),
