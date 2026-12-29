@@ -1285,7 +1285,9 @@ describe('correções na mesma obra', () => {
 
 describe('o que vai e o que volta da IA', () => {
   it('os exemplos das instruções passam com os campos omitidos', () => {
-    const itens = [...INSTRUCOES_CONVERSA.matchAll(/^-> (\[\{.*?\}\])/gm)].flatMap(
+    const listas = [...INSTRUCOES_CONVERSA.matchAll(/-> (?:mudancas: )?(\[\{.*?\}\])/g)];
+    expect(listas).toHaveLength(6);
+    const itens = listas.flatMap(
       (achado) => JSON.parse(achado[1] ?? '[]') as unknown[],
     );
     expect(itens.length).toBeGreaterThanOrEqual(10);
