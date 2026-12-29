@@ -13,6 +13,7 @@ import { pinturaDoComodo } from './guia/diagnostico';
 import { tudoAzulejado } from './guia/medidas';
 import { alvosDoGuia } from './guia/montar';
 import type { Condicao, Imovel } from './guia/tipos';
+import { tintaDe } from './telas/conversa/cores';
 import type {
   Ambiente,
   Centavos,
@@ -48,7 +49,8 @@ const juntar = (partes: string[], separador = ' · '): string =>
   partes.filter((p) => p.trim() !== '').join(separador);
 
 /** Palavra sem espaço, maior que a linha, sairia da página. */
-const caber = (texto: string): string => texto.replace(/\S{32}(?=\S)/gu, '$& ');
+const caber = (texto: string, limite = 32): string =>
+  texto.replace(new RegExp(`\\S{${String(limite)}}(?=\\S)`, 'gu'), '$& ');
 
 // --- Serviços na linguagem do cliente -------------------------------------------------
 
@@ -210,28 +212,52 @@ const PINTURA_DE: Record<Imovel, string> = {
 
 // --- Blocos ---------------------------------------------------------------------------
 
-const secao = (texto: string): Content => ({ text: texto, style: 'secao' });
-const titulo = (texto: string): Content => ({ text: texto, bold: true, margin: [0, 6, 0, 0] });
+const MARINHO = '#0E1F42';
+const LARANJA = '#FB7A04';
+const LARANJA_CLARO = '#FD9002';
+const PAPEL = '#FAF7F6';
+const CINZA = '#4B5563';
+const FIO = '#D8D3D0';
+const MARGEM = 24;
+const LARGURA = 419 - 2 * MARGEM; // A5, arredondado para dentro das margens.
 
-/**
- * Descrição e valor, separados só por fios finos: o `lightHorizontalLines` do pdfmake
- * engrossa a primeira linha, como se houvesse cabeçalho.
- */
+const secao = (texto: string): Content => ({ text: texto, style: 'secao', headlineLevel: 1 });
+const titulo = (texto: string): Content => ({ text: texto, style: 'ambiente', headlineLevel: 1 });
+
+const pincelada = (): Content => ({
+  canvas: [
+    { type: 'polyline', color: LARANJA, lineWidth: 0, closePath: true, points: [
+      { x: 0, y: 2 }, { x: 80, y: 1 }, { x: 284, y: 0 }, { x: LARGURA, y: 2 },
+      { x: 349, y: 3 }, { x: 361, y: 4 }, { x: 291, y: 5 }, { x: 34, y: 5 }, { x: 0, y: 4 },
+    ] },
+    { type: 'line', lineColor: LARANJA_CLARO, lineWidth: 0.8, x1: 268, y1: 6, x2: 347, y2: 6 },
+  ],
+  margin: [0, 0, 0, 7],
+});
+
+const layoutLinhas = {
+  hLineWidth: (i: number, no: { table: { body: unknown[] } }) =>
+    i === 0 || i === no.table.body.length ? 0 : 0.5,
+  vLineWidth: () => 0,
+  hLineColor: () => FIO,
+  paddingLeft: () => 6,
+  paddingRight: () => 6,
+  paddingTop: () => 3,
+  paddingBottom: () => 3,
+};
+
+const layoutAlternado = {
+  ...layoutLinhas,
+  fillColor: (i: number) => (i % 2 === 0 ? PAPEL : null),
+};
+
 function duasColunas(corpo: TableCell[][]): Content {
   return {
     table: { widths: ['*', 'auto'], body: corpo, dontBreakRows: true },
-    layout: {
-      hLineWidth: (i: number, no: { table: { body: unknown[] } }) =>
-        i === 0 || i === no.table.body.length ? 0 : 1,
-      vLineWidth: () => 0,
-      hLineColor: () => '#aaaaaa',
-      paddingLeft: (i: number) => (i === 0 ? 0 : 8),
-      paddingRight: (i: number) => (i === 1 ? 0 : 8),
-    },
+    layout: layoutAlternado,
   };
 }
 
-/** Duas colunas: legível na largura de um celular. */
 const tabela = (linhas: { descricao: Content[]; valor: string }[]): Content =>
   duasColunas(
     linhas.map((l) => [
@@ -311,18 +337,46 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     const externa = servicos.some((s) => s.catalogoId === 'pintura-parede-externa')
       ? o.guia?.externas.find((x) => x.id === a.id)?.diagnostico?.corNova
       : null;
-    const cor = caber(externa ?? pintura.paredes ?? pintura.teto ?? '');
+    const cor = externa ?? pintura.paredes ?? pintura.teto ?? '';
     const chave = detalhado ? a.id : JSON.stringify([linhas, cor]);
     const entrada = entradas.get(chave);
     if (entrada) entrada.nomes.push(a.nome);
     else entradas.set(chave, { ambiente: a, nomes: [a.nome], linhas, cor });
   }
-  return [...entradas.values()].flatMap(({ ambiente, nomes, linhas, cor }): Content[] => [
-    titulo(caber(enumerar(nomes))),
-    ...(detalhado ? [{ text: medidas(o, ambiente), style: 'detalhe' }] : []),
-    { ul: linhas },
-    ...(cor ? [`Cor: ${cor}`] : []),
-  ]);
+  return [...entradas.values()].map(({ ambiente, nomes, linhas, cor }): Content => {
+    const nome = caber(enumerar(nomes));
+    const medida = detalhado ? medidas(o, ambiente) : '';
+    // Blocos pequenos podem passar inteiros. Os maiores ocupam o espaço que sobra na página.
+    const curto = linhas.length <= 5 &&
+      nome.length + medida.length + cor.length + linhas.join('').length <= 390;
+    return {
+      unbreakable: curto,
+      stack: [
+        titulo(nome),
+        ...(medida ? [{ text: medida, style: 'detalhe' }] : []),
+        ...(cor ? [amostra(cor)] : []),
+        { ul: linhas },
+      ],
+    };
+  });
+}
+
+function amostra(cor: string): Content {
+  const texto: Content = { text: `Cor: ${caber(cor)}`, style: 'detalhe' };
+  const tinta = tintaDe(cor);
+  if (!tinta) return texto;
+  return {
+    columns: [
+      {
+        width: 11,
+        canvas: [{
+          type: 'ellipse', x: 4, y: 6, r1: 3.5, r2: 3.5,
+          color: tinta, lineColor: MARINHO, lineWidth: 0.65,
+        }],
+      },
+      texto,
+    ],
+  };
 }
 
 /**
@@ -337,10 +391,10 @@ function tambemIncluido(o: Orcamento, comExtras: boolean): Content[] {
     ...(o.horasFixas ?? []).map((h) => h.descricao),
     ...extras.map((x) => x.descricao),
   ].filter((d) => d.trim() !== '');
-  return itens.length === 0 ? [] : [titulo('Também incluído'), { ul: itens.map(caber) }];
+  return itens.length === 0 ? [] : [titulo('Também incluído'), { ul: itens.map((texto) => caber(texto)) }];
 }
 
-function materiaisEResponsabilidades(o: Orcamento, r: Resultado): Content[] {
+function materiaisDaProposta(o: Orcamento, r: Resultado): Content[] {
   const nomes = (cliente: boolean): string =>
     r.materiais
       .filter((m) => (m.fornecedor === 'cliente') === cliente)
@@ -360,18 +414,7 @@ function materiaisEResponsabilidades(o: Orcamento, r: Resultado): Content[] {
     if (doCliente) materiais.push(`São eles: ${doCliente}.`);
   }
 
-  const prestador = doPrestador ? ' e fornecer os materiais incluídos' : '';
-  const cliente = [
-    ...(clienteCompra ? ['comprar os materiais por sua conta'] : []),
-    'deixar os ambientes livres, retirando objetos pessoais e de valor',
-    'fornecer energia elétrica e água',
-  ];
-  return [
-    ...(materiais.length > 0 ? [secao('Materiais'), ...materiais] : []),
-    secao('Responsabilidades'),
-    `Do prestador: executar os serviços listados${prestador}.`,
-    `Do cliente: ${cliente.join('; ')}.`,
-  ];
+  return materiais.length ? [secao('Materiais'), ...materiais] : [];
 }
 
 function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | null): Content {
@@ -425,33 +468,51 @@ const maoDeObraDetalhada = (o: Orcamento, r: Resultado): Centavos | null =>
 export const podeDetalhar = (o: Orcamento, r: Resultado): boolean =>
   (maoDeObraDetalhada(o, r) ?? 1) > 0;
 
-function linhaMaterial(
-  o: Orcamento,
-  m: MaterialPorCor,
-): { descricao: Content[]; valor: string } {
+function linhaMaterial(o: Orcamento, m: MaterialPorCor): TableCell[] {
   const necessario = m.rotulo
     ? `${m.rotulo} – ${quantidadeDe(o, m)}`
     : `Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`;
-  const descricao: Content[] = [
-    { text: caber(nomeSemCor(o, m)), bold: true },
-    { text: caber(necessario), style: 'detalhe' },
-  ];
-  if (m.fornecedor === 'cliente') {
-    descricao.push('Comprado pelo cliente');
-    return { descricao, valor: '—' };
-  }
-  for (const e of m.embalagens) {
-    // A referência é um preço por unidade, não uma lata à venda.
-    const porUnidade = e.origem.tipo === 'referencia' && e.tamanho === 1;
-    descricao.push(
-      porUnidade
-        ? `${numero.format(e.quantidade)} ${m.unidade} × ${reais(e.precoUnitario)} por ${m.unidade}`
-        : `${numero.format(e.quantidade)} × embalagem de ${numero.format(e.tamanho)} ${m.unidade} a ${reais(e.precoUnitario)}`,
-    );
-  }
-  // O que já tem e não tem preço conta zero, mas não se mostra como R$ 0,00.
+  const doCliente = m.fornecedor === 'cliente';
   const semPreco = m.fornecedor === 'jatem' && m.embalagens.length === 0;
-  return { descricao, valor: semPreco ? '—' : reais(m.subtotal) };
+  const quantidades = doCliente
+    ? ['Comprado pelo cliente']
+    : m.embalagens.map((e) => {
+        // A referência é um preço por unidade, não uma lata à venda.
+        const porUnidade = e.origem.tipo === 'referencia' && e.tamanho === 1;
+        return porUnidade
+          ? `${numero.format(e.quantidade)} ${m.unidade} × ${reais(e.precoUnitario)} por ${m.unidade}`
+          : `${numero.format(e.quantidade)} × embalagem de ${numero.format(e.tamanho)} ${m.unidade} a ${reais(e.precoUnitario)}`;
+      });
+  return [
+    {
+      stack: [
+        { text: caber(nomeSemCor(o, m), 15), bold: true, fontSize: 10 },
+        { text: caber(necessario, 16), style: 'detalhe' },
+      ],
+    },
+    { stack: quantidades, fontSize: 9.5 },
+    { text: doCliente || semPreco ? '—' : reais(m.subtotal), alignment: 'right', noWrap: true, fontSize: 10 },
+  ];
+}
+
+function tabelaDeMateriais(o: Orcamento, r: Resultado): Content {
+  return {
+    table: {
+      widths: ['*', 112, 'auto'],
+      dontBreakRows: true,
+      headerRows: 1,
+      keepWithHeaderRows: 1,
+      body: [
+        [
+          { text: 'Material', style: 'cabecaTabela' },
+          { text: 'Quantidade e preço', style: 'cabecaTabela' },
+          { text: 'Valor', style: 'cabecaTabela', alignment: 'right' },
+        ],
+        ...materiaisPorCor(r).map((m) => linhaMaterial(o, m)),
+      ],
+    },
+    layout: layoutAlternado,
+  };
 }
 
 function linhaDeExtra(l: Linha): { descricao: Content[]; valor: string } {
@@ -479,7 +540,7 @@ function custosDetalhados(o: Orcamento, r: Resultado): Content[] {
 
   return [
     ...(r.materiais.length > 0
-      ? [secao('Materiais'), tabela(materiaisPorCor(r).map((m) => linhaMaterial(o, m)))]
+      ? [secao('Custo dos materiais'), tabelaDeMateriais(o, r)]
       : []),
     ...(extras.length > 0
       ? [secao('Equipamentos e outros'), tabela(extras.map(linhaDeExtra))]
@@ -490,25 +551,113 @@ function custosDetalhados(o: Orcamento, r: Resultado): Content[] {
 
 // --- Documentos -----------------------------------------------------------------------
 
-function pagina(tituloDoArquivo: string, content: Content[]): TDocumentDefinitions {
+function pagina(tituloDoArquivo: string, id: string, content: Content[]): TDocumentDefinitions {
   return {
     info: { title: tituloDoArquivo },
     // A5 com letra 11: lê-se na tela do celular e amplia bem na impressão em A4.
     pageSize: 'A5',
-    pageMargins: [24, 24, 24, 32],
-    defaultStyle: { fontSize: 11, lineHeight: 1.1 },
+    pageMargins: [MARGEM, 19, MARGEM, 32],
+    defaultStyle: { fontSize: 11, lineHeight: 1.1, color: '#242424' },
     styles: {
-      titulo: { fontSize: 18, bold: true },
-      secao: { fontSize: 13, bold: true, margin: [0, 10, 0, 3] },
-      detalhe: { fontSize: 9.5, color: '#444444' },
-      total: { fontSize: 15, bold: true },
+      titulo: { fontSize: 18, bold: true, color: MARINHO },
+      prestador: { fontSize: 17, bold: true, color: MARINHO },
+      secao: { fontSize: 12, bold: true, color: MARINHO, margin: [0, 8, 0, 3] },
+      ambiente: { bold: true, color: MARINHO, margin: [0, 5, 0, 1] },
+      detalhe: { fontSize: 9.5, color: CINZA },
+      total: { fontSize: 15, bold: true, color: MARINHO },
+      totalResumo: { fontSize: 22, bold: true, color: MARINHO },
+      cabecaTabela: { fontSize: 10, bold: true, color: MARINHO },
     },
-    footer: (atual: number, paginas: number): Content => ({
-      text: `Página ${String(atual)} de ${String(paginas)}`,
-      alignment: 'center',
-      fontSize: 9,
+    pageBreakBefore: (no, paginaAtual) =>
+      no.headlineLevel === 1 &&
+      paginaAtual.getFollowingNodesOnPage().every((seguinte) => seguinte.headlineLevel === 1),
+    footer: (atual, paginas): Content => ({
+      margin: [MARGEM, 3, MARGEM, 0],
+      style: 'detalhe',
+      stack: [
+        {
+          canvas: [{ type: 'line', x1: 0, y1: 0, x2: LARGURA, y2: 0, lineWidth: 0.5, lineColor: FIO }],
+          margin: [0, 0, 0, 5],
+        },
+        {
+          columns: [
+            { text: `Nº ${id}` },
+            { text: `Página ${String(atual)} de ${String(paginas)}`, alignment: 'right' },
+          ],
+        },
+      ],
     }),
     content,
+  };
+}
+
+function resumo(total: Centavos | null, prazo: string, validade: string): Content {
+  return {
+    margin: [0, 8, 0, 2],
+    table: {
+      widths: prazo ? ['*', 90, 67] : ['*', 79],
+      dontBreakRows: true,
+      body: [[
+        { stack: [{ text: 'Total', style: 'cabecaTabela' }, { text: reais(total), style: 'totalResumo' }] },
+        ...(prazo ? [{
+          stack: [{ text: 'Prazo estimado', style: 'cabecaTabela' }, { text: prazo }],
+        }] : []),
+        { stack: [{ text: 'Validade', style: 'cabecaTabela' }, { text: validade }] },
+      ]],
+    },
+    layout: {
+      ...layoutLinhas,
+      hLineWidth: (i: number) => (i === 0 ? 1 : 0),
+      hLineColor: () => LARANJA,
+      fillColor: () => PAPEL,
+      paddingTop: () => 5,
+      paddingBottom: () => 5,
+    },
+  };
+}
+
+function aviso(texto: string): Content {
+  return {
+    margin: [0, 3, 0, 0],
+    table: { widths: ['*'], body: [[{ text: texto, bold: true }]], dontBreakRows: true },
+    layout: {
+      ...layoutLinhas,
+      vLineWidth: (i: number) => (i === 0 ? 1.5 : 0),
+      vLineColor: () => LARANJA_CLARO,
+      fillColor: () => PAPEL,
+    },
+  };
+}
+
+const informado = (texto: string): string => {
+  const valor = texto.trim();
+  return valor.toLocaleLowerCase('pt-BR') === 'a combinar' ? '' : valor;
+};
+
+function informacoes(o: Orcamento, prazo: string, validade: string): Content {
+  const pares: [string, string][] = [
+    ['Prazo estimado:', prazo],
+    ['Condições de pagamento:', caber(informado(o.condicoesPagamento), 23)],
+    ['Início previsto:', caber(data(informado(o.inicioPrevisto)), 23)],
+    ['Término previsto:', caber(data(informado(o.terminoPrevisto)), 23)],
+    ['Validade:', `${validade} a contar do recebimento deste orçamento.`],
+    ['Observações:', caber(o.observacoes.trim(), 23)],
+  ];
+  return {
+    table: {
+      widths: [112, '*'],
+      headerRows: 1,
+      keepWithHeaderRows: 1,
+      dontBreakRows: true,
+      body: [
+        [{ text: 'Informações', style: 'secao', colSpan: 2 }, {}],
+        ...pares.filter(([, valor]) => valor).map(([rotulo, valor]): TableCell[] => [
+          { text: rotulo, bold: true, color: MARINHO, fontSize: 10 },
+          { text: valor },
+        ]),
+      ],
+    },
+    layout: layoutLinhas,
   };
 }
 
@@ -520,107 +669,89 @@ export function montarDocumento(
   opcoes: { detalhado?: boolean } = {},
 ): TDocumentDefinitions {
   const detalhado = opcoes.detalhado === true && podeDetalhar(o, r);
-  const validade = Number.isFinite(o.validadeDias) && o.validadeDias > 0 ? o.validadeDias : 10;
+  const dias = Number.isFinite(o.validadeDias) && o.validadeDias > 0 ? o.validadeDias : 10;
+  const validade = `${numero.format(dias)} dias`;
   const vistas = condicoesVistas(o);
   const visitas = r.prazo?.visitas ?? 0;
-  const termino = o.terminoPrevisto.trim();
+  const prazo = visitas > 0 ? `${String(visitas)} ${visitas === 1 ? 'dia' : 'dias'} de obra` : '';
   const imovel = o.guia?.imovel;
   const subtitulo = imovel ? PINTURA_DE[imovel] : '';
-
-  const content: Content[] = [
-    { text: 'Orçamento de pintura', style: 'titulo' },
-    ...(subtitulo ? [{ text: subtitulo, fontSize: 13 }] : []),
-    {
-      text: `Nº ${o.id.slice(0, 8)} · ${data(hoje)} · válido por ${numero.format(validade)} dias`,
-      style: 'detalhe',
-    },
-  ];
-  if (r.total === null) {
-    content.push({ text: 'ORÇAMENTO INCOMPLETO: há itens pendentes.', bold: true });
-  }
-  if (r.incertezaPct > 0 || vistas.has('nao-sei')) {
-    content.push({
-      text: 'Orçamento preliminar, sujeito à confirmação das medidas no local.',
-      bold: true,
-    });
-  }
-
-  // O que não foi informado não vira linha "não informado" na frente do cliente.
-  const prestador = caber(
-    juntar([o.prestador.nome, o.prestador.documento, o.prestador.contato]),
-  );
+  const id = caber(o.id.slice(0, 8));
+  const prestador = o.prestador.nome.trim();
+  const contato = caber(juntar([o.prestador.documento, o.prestador.contato]));
   const local = o.regiao ? `${o.regiao.cidade}/${o.regiao.uf}` : '';
   const cliente = [
     caber(juntar([o.cliente.nome, o.cliente.contato])),
     caber(juntar([o.cliente.enderecoObra, local], ' - ')),
   ].filter(Boolean);
+  const exclusoes = exclusoesPorUmidade(o);
+  const tituloDoArquivo = 'Orçamento de pintura';
 
-  content.push(
-    ...(prestador ? [secao('Prestador'), prestador] : []),
-    ...(cliente.length > 0 ? [secao('Cliente'), ...cliente] : []),
+  return pagina(tituloDoArquivo, id, [
+    pincelada(),
+    ...(prestador ? [{ text: caber(prestador, 20), style: 'prestador' }] : []),
+    ...(prestador && contato ? [{ text: contato, style: 'detalhe' }] : []),
+    { text: tituloDoArquivo, style: 'titulo' },
+    ...(!prestador && contato ? [{ text: contato, style: 'detalhe' }] : []),
+    ...(subtitulo ? [{ text: subtitulo, color: MARINHO }] : []),
+    { text: `Nº ${id} · ${caber(data(hoje))} · válido por ${validade}`, style: 'detalhe' },
+    resumo(r.total, prazo, validade),
+    ...(r.total === null ? [aviso('ORÇAMENTO INCOMPLETO: há itens pendentes.')] : []),
+    ...(r.incertezaPct > 0 || vistas.has('nao-sei')
+      ? [aviso('Orçamento preliminar, sujeito à confirmação das medidas no local.')]
+      : []),
+    ...(cliente.length ? [{
+      unbreakable: cliente.join('').length <= 180,
+      stack: [secao('Cliente'), ...cliente],
+    }] : []),
     secao('Ambientes e serviços'),
     ...ambientes(o, r, detalhado),
     ...tambemIncluido(o, !detalhado),
-  );
-  const exclusoes = exclusoesPorUmidade(o);
-  if (exclusoes.length > 0) content.push(...exclusoes);
-  else if (vistas.has('umidade')) {
-    content.push(
-      'O conserto da umidade não está incluído e precisa ser feito antes da pintura.',
-    );
-  }
-  content.push(
-    ...materiaisEResponsabilidades(o, r),
+    ...(exclusoes.length > 0
+      ? exclusoes
+      : vistas.has('umidade')
+        ? ['O conserto da umidade não está incluído e precisa ser feito antes da pintura.']
+        : []),
+    ...materiaisDaProposta(o, r),
     ...(detalhado ? custosDetalhados(o, r) : [valorDaProposta(r)]),
-    secao('Condições'),
-    ...(visitas > 0
-      ? [`Prazo estimado: ${String(visitas)} ${visitas === 1 ? 'dia' : 'dias'} de obra`]
-      : []),
-    `Condições de pagamento: ${caber(o.condicoesPagamento.trim()) || 'a combinar'}`,
-    `Início previsto: ${data(o.inicioPrevisto.trim()) || 'a combinar'}`,
-    // Com o prazo calculado, o término só aparece se a pessoa digitou.
-    ...(visitas > 0 && !termino ? [] : [`Término previsto: ${data(termino) || 'a combinar'}`]),
-    `Validade: ${numero.format(validade)} dias a contar do recebimento deste orçamento.`,
-  );
-  if (o.observacoes.trim() !== '') content.push(`Observações: ${caber(o.observacoes.trim())}`);
-  // A assinatura nunca vai sozinha para outra página: leva junto a frase que fecha.
-  content.push({
-    unbreakable: true,
-    stack: [
-      'O que não está listado acima não está incluído e só será feito ou cobrado se as duas ' +
-        'partes combinarem.',
-      {
-        margin: [0, 16, 0, 0],
-        stack: [
-          'Aprovo este orçamento:',
-          { text: '______________________________', margin: [0, 14, 0, 0] },
-          'Assinatura do cliente',
-          { text: 'Data: ____/____/________', margin: [0, 8, 0, 0] },
-        ],
-      },
-    ],
-  });
-
-  return pagina('Orçamento de pintura', content);
+    informacoes(o, prazo, validade),
+  ]);
 }
 
 export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions {
   const lista = listaDeCompras(o, r);
-  const grupos = GRUPOS_DA_LISTA.flatMap(([chave, nome]): Content[] =>
-    lista[chave].length === 0
-      ? []
-      : [secao(nome), { ul: lista[chave].map((i) => caber(`${i.nome}: ${i.quantidade}`)) }],
-  );
-  return pagina('Lista de compras', [
+  const grupos = GRUPOS_DA_LISTA.flatMap(([chave, nome]): Content[] => {
+    if (!lista[chave].length) return [];
+    return [{
+      table: {
+        widths: [12, '*', 132],
+        headerRows: 1,
+        keepWithHeaderRows: 1,
+        dontBreakRows: true,
+        body: [
+          [{ text: nome, style: 'secao', colSpan: 3 }, {}, {}],
+          ...lista[chave].map((i): TableCell[] => [
+            {
+              canvas: [{ type: 'rect', x: 1, y: 2, w: 8, h: 8, lineColor: MARINHO, lineWidth: 0.7 }],
+            },
+            { text: `${caber(i.nome, 17)}:` },
+            { text: caber(i.quantidade, 15), bold: true, color: MARINHO },
+          ]),
+        ],
+      },
+      layout: layoutAlternado,
+    }];
+  });
+  const metadados = caber(juntar([
+    o.prestador.nome && `Prestador: ${o.prestador.nome}`,
+    o.cliente.nome && `Cliente: ${o.cliente.nome}`,
+  ]));
+  return pagina('Lista de compras', caber(o.id.slice(0, 8)), [
+    pincelada(),
     { text: 'Lista de compras', style: 'titulo' },
-    { text: data(hoje), style: 'detalhe' },
-    caber(
-      juntar([
-        o.prestador.nome && `Prestador: ${o.prestador.nome}`,
-        o.cliente.nome && `Cliente: ${o.cliente.nome}`,
-      ]),
-    ),
-    ...(grupos.length > 0 ? grupos : ['Não há materiais para comprar.']),
+    { text: caber(data(hoje)), style: 'detalhe' },
+    ...(metadados ? [{ text: metadados }] : []),
+    ...(grupos.length ? grupos : ['Não há materiais para comprar.']),
   ]);
 }
 

@@ -1,4 +1,5 @@
 // Dados FICTÍCIOS: nomes, preços e percentuais servem só para testar o documento.
+import type { Node } from 'pdfmake/interfaces';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calcular } from './calculo';
 import { aplicarDeslocamento } from './deslocamento';
@@ -72,11 +73,24 @@ function textos(no: unknown): string[] {
   return [];
 }
 
+function comChave(no: unknown, chave: string): Record<string, unknown>[] {
+  if (typeof no !== 'object' || no === null) return [];
+  const nos = Object.values(no).flatMap((filho) => comChave(filho, chave));
+  return chave in no ? [no as Record<string, unknown>, ...nos] : nos;
+}
+
 const HOJE = '2000-01-02';
 /** A proposta, que é o PDF padrão. */
 const documento = (o: Orcamento) => textos(montarDocumento(o, calcular(o), HOJE).content);
 const detalhado = (o: Orcamento) =>
   textos(montarDocumento(o, calcular(o), HOJE, { detalhado: true }).content);
+
+function paresDeInformacoes(o: Orcamento): string[][] {
+  const d = montarDocumento(o, calcular(o), HOJE);
+  const bloco = comChave(d.content, 'table').find((no) => textos(no).includes('Informações'));
+  const tabela = bloco?.table as { body: unknown[][] } | undefined;
+  return tabela?.body.slice(1).map((linha) => linha.map((celula) => textos(celula)[0])) ?? [];
+}
 
 const reais = (centavos: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -118,17 +132,16 @@ describe('proposta ao cliente', () => {
       'Pintura fictícia, 1 demão',
       'Andaime fictício',
       'Materiais incluídos no valor.',
-      'executar os serviços listados e fornecer os materiais incluídos',
-      'fornecer energia elétrica e água',
       'válido por 10 dias',
-      'Condições de pagamento: à vista',
-      'Início previsto: 01/02/2000',
-      'Término previsto: a combinar',
+      'Informações',
       'Observação fictícia',
-      'Assinatura do cliente',
     ]) {
       expect(tudo).toContain(trecho);
     }
+    expect(paresDeInformacoes(o)).toContainEqual(['Condições de pagamento:', 'à vista']);
+    expect(paresDeInformacoes(o)).toContainEqual(['Início previsto:', '01/02/2000']);
+    expect(paresDeInformacoes(o)).toContainEqual(['Validade:', '10 dias a contar do recebimento deste orçamento.']);
+    expect(tudo).not.toContain('Término previsto');
     expect(tudo).not.toContain('10 m²');
     expect(tudo).not.toContain('preliminar');
     expect(tudo).not.toContain('Prazo estimado');
@@ -259,6 +272,18 @@ describe('proposta ao cliente', () => {
     expect(detalhado(comValor)).not.toContain('Quarto e Cozinha');
   });
 
+  it('desenha uma amostra contornada para a cor conhecida e mantém o nome da desconhecida', () => {
+    const o = doisComodos();
+    o.guia = { ...respostas, comodos: [comodoDoGuia('c1', 'Areia'), comodoDoGuia('c2', 'Gelo')] };
+    const d = montarDocumento(o, calcular(o), HOJE);
+    const cores = comChave(d.content, 'r1');
+    expect(cores).toHaveLength(1);
+    expect(cores[0]).toMatchObject({
+      type: 'ellipse', color: '#d9c7a3', lineColor: '#0E1F42', lineWidth: 0.65, r1: 3.5, r2: 3.5,
+    });
+    expect(textos(d.content)).toEqual(expect.arrayContaining(['Cor: Areia', 'Cor: Gelo']));
+  });
+
   it('com cor definida, o detalhado e a lista dizem a cor em vez de "branca"', () => {
     const o = orcamento();
     o.servicos = o.servicos.map((s) => ({
@@ -280,7 +305,7 @@ describe('proposta ao cliente', () => {
         'R$ 100,00',
       ]),
     );
-    expect(textos(montarLista(o, calcular(o), HOJE).content)).toContain(
+    expect(textos(montarLista(o, calcular(o), HOJE).content).join(' ')).toContain(
       'Tinta acrílica premium fosca, parede: Areia: 1 lata de 10 L (precisa de 10 L)',
     );
     expect(detalhado(o).join('\n')).not.toContain('branca');
@@ -294,6 +319,7 @@ describe('proposta ao cliente', () => {
     };
     const soCidade = documento(o);
     expect(soCidade).not.toContain('Prestador');
+    expect(soCidade).not.toContain('Kim Pinturas');
     expect(soCidade).toEqual(expect.arrayContaining(['Cliente', 'São Fictício/SP']));
 
     const nada = documento({ ...o, regiao: null });
@@ -301,14 +327,106 @@ describe('proposta ao cliente', () => {
     expect(nada.join('\n')).not.toMatch(/não informado/i);
   });
 
-  it('a assinatura vai junto da frase que fecha o orçamento', () => {
-    const o = orcamento();
-    const content = montarDocumento(o, calcular(o), HOJE).content as unknown[];
-    const fim = content[content.length - 1];
+  it('mostra as informações preenchidas, sem campos de contrato ou linhas a combinar', () => {
+    const o = {
+      ...orcamento(),
+      condicoesPagamento: 'A combinar',
+      inicioPrevisto: '',
+      terminoPrevisto: '2000-02-05',
+    };
+    expect(paresDeInformacoes(o)).toEqual([
+      ['Término previsto:', '05/02/2000'],
+      ['Validade:', '10 dias a contar do recebimento deste orçamento.'],
+      ['Observações:', 'Observação fictícia'],
+    ]);
+    for (const textosDoPdf of [documento(o), detalhado(o)]) {
+      const tudo = textosDoPdf.join('\n');
+      expect(tudo).toContain('05/02/2000');
+      expect(tudo).toContain('Observação fictícia');
+      for (const removido of [
+        'Aprovo este orçamento', 'Assinatura do cliente', 'Data: ____', 'Responsabilidades',
+        'O que não está listado acima', 'Condições de pagamento', 'Início previsto', 'combinar',
+      ]) {
+        expect(tudo).not.toContain(removido);
+      }
+    }
+  });
 
-    expect(fim).toMatchObject({ unbreakable: true });
-    expect(textos(fim)[0]).toContain('não está incluído');
-    expect(textos(fim)).toContain('Assinatura do cliente');
+  it('antecipa total e validade logo depois do cabeçalho e preserva o quadro Valor', () => {
+    const o = { ...orcamento(), valorFinal: 123_456_789 };
+    const r = calcular(o);
+    const d = montarDocumento(o, r, HOJE);
+    const blocos = d.content as unknown[];
+    const indice = blocos.findIndex((bloco) => textos(bloco).includes('Total'));
+    expect(textos(blocos[indice - 1]).join(' ')).toContain(`Nº ${o.id.slice(0, 8)} · 02/01/2000`);
+    expect(textos(blocos[indice])).toEqual(expect.arrayContaining([
+      'Total', 'R$ 1.234.567,89', 'Validade', '10 dias',
+    ]));
+    expect(textos(blocos[indice])).not.toContain('Prazo estimado');
+    expect(textos(blocos[indice + 1])).toContain('Cliente');
+    expect(textos(d.content).filter((t) => t === 'R$ 1.234.567,89')).toHaveLength(2);
+    expect(textos(d.content)).toContain('Valor');
+    expect(typeof d.footer).toBe('function');
+    if (typeof d.footer === 'function') {
+      expect(textos(d.footer(2, 3, { width: 419, height: 595, orientation: 'portrait' })))
+        .toEqual(expect.arrayContaining([`Nº ${o.id.slice(0, 8)}`, 'Página 2 de 3']));
+    }
+  });
+
+  it('deixa os avisos de orçamento incompleto e preliminar junto do resumo', () => {
+    const o = orcamento();
+    const r = { ...calcular(o), total: null, incertezaPct: 10 };
+    const d = montarDocumento(o, r, HOJE);
+    const blocos = d.content as unknown[];
+    const indice = blocos.findIndex((bloco) => textos(bloco).includes('Total'));
+    expect(textos(blocos[indice])).toContain('pendente');
+    expect(blocos[indice + 1]).toHaveProperty('table');
+    expect(textos(blocos[indice + 1])).toContain('ORÇAMENTO INCOMPLETO: há itens pendentes.');
+    expect(blocos[indice + 2]).toHaveProperty('table');
+    expect(textos(blocos[indice + 2])).toContain(
+      'Orçamento preliminar, sujeito à confirmação das medidas no local.',
+    );
+  });
+
+  it('evita títulos órfãos e mantém Informações com a primeira linha', () => {
+    const o = orcamento();
+    const d = montarDocumento(o, calcular(o), HOJE);
+    const titulo = comChave(d.content, 'headlineLevel').find((no) => no.text === 'Ambientes e serviços');
+    expect(titulo).toMatchObject({ headlineLevel: 1 });
+    const no = (texto: string, nivel?: number): Node => ({
+      text: texto, headlineLevel: nivel, pageNumbers: [1], pages: 2, stack: false,
+      startPosition: {
+        pageNumber: 1, pageOrientation: 'portrait', pageInnerHeight: 544, pageInnerWidth: 371,
+        left: 24, top: 19, verticalRatio: 0, horizontalRatio: 0,
+      },
+    });
+    const depois = (seguintes: Node[]) => ({
+      getFollowingNodesOnPage: () => seguintes,
+      getPreviousNodesOnPage: () => [],
+      getNodesOnNextPage: () => [],
+    });
+    const nivel = typeof titulo?.headlineLevel === 'number' ? titulo.headlineLevel : undefined;
+    const cabeca = no('Ambientes e serviços', nivel);
+    expect(d.pageBreakBefore?.(cabeca, depois([]))).toBe(true);
+    expect(d.pageBreakBefore?.(cabeca, depois([no('Área de serviço', 1)]))).toBe(true);
+    expect(d.pageBreakBefore?.(cabeca, depois([no('Pintura fictícia')]))).toBe(false);
+    expect(d.pageBreakBefore?.(no('Pintura fictícia'), depois([]))).toBe(false);
+    const informacoes = comChave(d.content, 'table').find((bloco) => textos(bloco).includes('Informações'));
+    expect(informacoes).toMatchObject({ table: { headerRows: 1, keepWithHeaderRows: 1 } });
+  });
+
+  it('mantém um ambiente curto inteiro e deixa um ambiente longo continuar', () => {
+    const o = orcamento();
+    const blocoDaArea = (dados: Orcamento) => {
+      const d = montarDocumento(dados, calcular(dados), HOJE);
+      return comChave(d.content, 'unbreakable').find((no) => textos(no).includes('Área de serviço'));
+    };
+    expect(blocoDaArea(o)).toMatchObject({ unbreakable: true });
+    const [pintura] = o.servicos;
+    o.servicos = Array.from({ length: 20 }, (_, i) => ({
+      ...pintura, id: String(i), nome: `Pintura ${String(i)}`,
+    }));
+    expect(blocoDaArea(o)).toMatchObject({ unbreakable: false });
   });
 
   /** Uma casa comum: dois cômodos, as paredes de fora e as portas. */
@@ -439,7 +557,7 @@ describe('proposta ao cliente', () => {
     const lista = textos(montarLista(o, r, HOJE).content);
     const t = detalhado(o);
     for (const cor of ['Areia', 'Azul']) {
-      expect(lista).toContain(`Tinta, parede: ${cor}: 2 latas de 1 L (precisa de 1,6 L)`);
+      expect(lista.join(' ')).toContain(`Tinta, parede: ${cor}: 2 latas de 1 L (precisa de 1,6 L)`);
       expect(t).toContain(`parede: ${cor} – 2 latas de 1 L (precisa de 1,6 L)`);
     }
     expect(t.filter((x) => x === '2 × embalagem de 1 L a R$ 31,96')).toHaveLength(2);
@@ -457,7 +575,7 @@ describe('proposta ao cliente', () => {
     o.extras = orcamento().extras;
     expect(documento(o)).toContain('Cor: Azul céu');
     expect(detalhado(o)).toContain('teto: Azul céu – 1 lata de 10 L (precisa de 1,8 L)');
-    expect(textos(montarLista(o, calcular(o), HOJE).content)).toContain(
+    expect(textos(montarLista(o, calcular(o), HOJE).content).join(' ')).toContain(
       'Tinta fictícia, teto: Azul céu: 1 lata de 10 L (precisa de 1,8 L)',
     );
   });
@@ -590,7 +708,8 @@ describe('proposta ao cliente', () => {
     };
     const tudo = documento(o).join('\n');
 
-    expect(tudo).toContain('Prazo estimado: 3 dias de obra');
+    expect(paresDeInformacoes(o)).toContainEqual(['Prazo estimado:', '3 dias de obra']);
+    expect(documento(o).filter((t) => t === '3 dias de obra')).toHaveLength(2);
     expect(tudo).not.toContain('Término previsto');
   });
 
@@ -605,7 +724,6 @@ describe('proposta ao cliente', () => {
         'São eles: Tinta fictícia.',
       ]),
     );
-    expect(t.join('\n')).toContain('comprar os materiais por sua conta');
     expect(t).not.toContain('Mão de obra');
     expect(detalhado(o)).toEqual(expect.arrayContaining(['Comprado pelo cliente', '—']));
   });
@@ -764,23 +882,35 @@ describe('PDF detalhado', () => {
     expect(detalhado(o)).toContain(`3 × 3 m, ${texto}`);
   });
 
-  it('nenhum quadro tem a linha grossa de um cabeçalho que não existe', () => {
+  it('faz a tabela de materiais com cabeçalho repetido, três colunas e fios finos', () => {
     interface Quadro {
       table: { body: unknown[] };
       layout: { hLineWidth: (i: number, no: unknown) => number; hLineColor: () => string };
     }
-    const quadros = (no: unknown): Quadro[] => {
-      if (typeof no !== 'object' || no === null) return [];
-      return 'layout' in no ? [no as Quadro] : Object.values(no).flatMap(quadros);
-    };
     const o = orcamento();
-    const todos = quadros(montarDocumento(o, calcular(o), HOJE, { detalhado: true }).content);
+    const d = montarDocumento(o, calcular(o), HOJE, { detalhado: true });
+    const tabelas = comChave(d.content, 'table');
+    expect(tabelas).toHaveLength(5); // resumo, materiais, extras, valor e informações
 
-    expect(todos).toHaveLength(3); // materiais, extras e valor
-    for (const q of todos) {
+    const material = tabelas.find((q) => textos(q).includes('Quantidade e preço'));
+    expect(textos(d.content)).toContain('Custo dos materiais');
+    expect(material).toMatchObject({
+      table: { headerRows: 1, keepWithHeaderRows: 1, dontBreakRows: true, widths: ['*', 112, 'auto'] },
+    });
+    const corpo = (material?.table as Quadro['table']).body;
+    expect(corpo[0]).toMatchObject([
+      { text: 'Material' }, { text: 'Quantidade e preço' }, { text: 'Valor', alignment: 'right' },
+    ]);
+    expect(corpo[1]).toMatchObject([
+      { stack: [{ text: 'Tinta fictícia' }, { text: 'Necessário: 10 L' }] },
+      { stack: [expect.stringMatching(/^1 × embalagem de 10 L a R\$\s100,00$/)] },
+      { alignment: 'right' },
+    ]);
+    expect(textos(corpo[1])).toContain('R$ 100,00');
+    for (const q of tabelas.slice(1) as unknown as Quadro[]) {
       const dentro = q.table.body.slice(1).map((_, i) => q.layout.hLineWidth(i + 1, q));
-      expect(dentro.every((largura) => largura === 1)).toBe(true);
-      expect(q.layout.hLineColor()).toBe('#aaaaaa');
+      expect(dentro.every((largura) => largura === 0.5)).toBe(true);
+      expect(q.layout.hLineColor()).toBe('#D8D3D0');
     }
   });
 
@@ -883,9 +1013,20 @@ describe('lista de compras em PDF', () => {
   it('não tem preço, endereço nem telefone', () => {
     const o = orcamento();
     o.cliente = { ...o.cliente, contato: '(11) 90000-0000' };
-    const tudo = textos(montarLista(o, calcular(o), HOJE).content).join('\n');
+    const d = montarLista(o, calcular(o), HOJE);
+    const tudo = textos(d.content).join(' ');
+    const lista = comChave(d.content, 'table').find((q) => textos(q).includes('Eu compro'));
 
     expect(tudo).toContain('Eu compro');
+    expect(lista).toMatchObject({
+      table: {
+        widths: [12, '*', 132],
+        body: [
+          [{ text: 'Eu compro', colSpan: 3 }, {}, {}],
+          [{ canvas: [{ type: 'rect', w: 8, h: 8 }] }, { text: 'Tinta fictícia:' }, { text: '1 lata de 10 L' }],
+        ],
+      },
+    });
     expect(tudo).toContain('Tinta fictícia: 1 lata de 10 L');
     expect(tudo).not.toMatch(/R\$|Rua Imaginária|90000/);
   });
