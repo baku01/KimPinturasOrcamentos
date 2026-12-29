@@ -345,7 +345,7 @@ async function abrir(controlado: boolean, comEspera: boolean, antes?: (janela: E
     return novo;
   };
   const tocar = (tipo = 'pointerdown') => janela.dispatchEvent(new Event(tipo));
-  return { ...navegador, ...comum, ...pwa, janela, trocarControlador, trocarTela, instalar, tocar };
+  return { ...navegador, ...comum, janela, trocarControlador, trocarTela, instalar, tocar };
 }
 
 const ATIVAR = { tipo: 'ATIVAR' };
@@ -500,106 +500,92 @@ describe('registrarPwa', () => {
 });
 
 describe('retorno do segundo plano', () => {
-  function voltar(app: Awaited<ReturnType<typeof abrir>>, minutos: number) {
+  function voltar(app: Awaited<ReturnType<typeof abrir>>, horas = 0) {
     const relogio = vi.spyOn(Date, 'now').mockReturnValue(0);
     app.mudarVisibilidade('hidden');
-    relogio.mockReturnValue(minutos * 60 * 1000);
+    relogio.mockReturnValue(horas * 60 * 60 * 1000);
     app.mudarVisibilidade('visible');
     relogio.mockRestore();
   }
 
-  it.each([29, 30])('após %i minutos libera a tela tocada só a partir de 30', async (minutos) => {
-    const app = await abrir(true, false);
-    app.declararTelaSeguraAoVoltar(true);
-    app.tocar();
-    const novo = app.instalar();
-
-    voltar(app, minutos);
-    if (minutos === 29) expect(novo.postMessage).not.toHaveBeenCalled();
-    else expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
-    await passarTurno();
-    expect(app.registro.update).toHaveBeenCalledOnce();
-  });
-
-  it('espera a troca de tela se a tela tocada não se declarou segura', async () => {
+  it('mesmo após horas, a tela tocada só manda ATIVAR na troca de tela', async () => {
     const app = await abrir(true, false);
     app.tocar();
     const novo = app.instalar();
-    voltar(app, 30);
+
+    voltar(app, 8);
     expect(novo.postMessage).not.toHaveBeenCalled();
+    expect(app.reload).not.toHaveBeenCalled();
+    expect(app.registro.update).toHaveBeenCalledOnce();
 
     app.trocarTela();
     expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    app.trocarControlador(novo);
+    expect(app.reload).toHaveBeenCalledOnce();
   });
 
-  it('a conversa que abriu uma pergunta retira a permissão até fechá-la', async () => {
+  it('mesmo após horas, a tela tocada espera a troca de tela para recarregar após outra aba ativar', async () => {
     const app = await abrir(true, false);
-    app.declararTelaSeguraAoVoltar(true);
     app.tocar();
-    app.declararTelaSeguraAoVoltar(false);
-    const novo = app.instalar();
-    voltar(app, 30);
-    expect(novo.postMessage).not.toHaveBeenCalled();
+    app.trocarControlador();
+    voltar(app, 8);
+    expect(app.reload).not.toHaveBeenCalled();
 
-    app.declararTelaSeguraAoVoltar(true);
-    voltar(app, 30);
-    expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    app.trocarTela();
+    expect(app.reload).toHaveBeenCalledOnce();
   });
 
   it.each(['campo-cep', 'campo-conversa'])('respeita o foco em %s', async (id) => {
     const app = await abrir(true, false);
-    app.declararTelaSeguraAoVoltar(true);
-    app.tocar();
     app.documento.activeElement = { id, matches: () => true };
-    const novo = app.instalar();
+    app.registro.waiting = app.espera;
 
-    voltar(app, 30);
-    if (id === 'campo-cep') expect(novo.postMessage).not.toHaveBeenCalled();
-    else expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    voltar(app);
+    if (id === 'campo-cep') expect(app.espera.postMessage).not.toHaveBeenCalled();
+    else expect(app.espera.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
   });
 
   it.each(['marcarPedidoIa', 'marcarSemRascunho', 'texto', 'chave', 'cotacao'] as const)(
-    'após 30 minutos mantém a tela tocada se houver %s',
+    'tela intocada espera se houver %s',
     async (pendencia) => {
       const app = await abrir(true, false);
-      app.declararTelaSeguraAoVoltar(true);
       const marcar = (ativa: boolean) => {
         if (pendencia === 'marcarPedidoIa' || pendencia === 'marcarSemRascunho') app[pendencia](ativa);
         else app.marcarPendenciaDeAtualizacao(pendencia, ativa);
       };
-      app.tocar();
       marcar(true);
       app.trocarControlador();
 
-      voltar(app, 29);
-      expect(app.reload).not.toHaveBeenCalled();
-      voltar(app, 30);
+      voltar(app);
       expect(app.reload).not.toHaveBeenCalled();
       marcar(false);
-      app.atualizarSePuder();
       expect(app.reload).not.toHaveBeenCalled();
 
-      voltar(app, 30);
+      voltar(app);
       expect(app.reload).toHaveBeenCalledOnce();
     },
   );
 
-  it('relê o worker em espera ao voltar, mesmo sem outro updatefound', async () => {
+  it('ativa o worker em espera ao voltar com a tela intocada, mesmo sem outro updatefound', async () => {
     const app = await abrir(true, false);
     app.registro.waiting = app.espera;
 
-    voltar(app, 1);
+    voltar(app);
     expect(app.espera.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    expect(app.registro.update).toHaveBeenCalledOnce();
+    app.trocarControlador(app.espera);
+    expect(app.reload).toHaveBeenCalledOnce();
   });
 
-  it('tenta de novo na troca de tela se o pedido falhou e a versão segue em espera', async () => {
+  it.each(['volta', 'troca de tela'])('tenta ATIVAR de novo na %s se a versão segue em espera', async (momento) => {
     const app = await abrir(true, false);
     app.espera.postMessage.mockImplementationOnce(() => { throw new Error('Falha no envio'); });
     app.registro.waiting = app.espera;
-    voltar(app, 1);
+    voltar(app);
     expect(app.espera.postMessage).toHaveBeenCalledOnce();
 
-    app.trocarTela();
+    if (momento === 'volta') voltar(app);
+    else app.trocarTela();
     expect(app.espera.postMessage.mock.calls).toEqual([[ATIVAR], [ATIVAR]]);
   });
 });

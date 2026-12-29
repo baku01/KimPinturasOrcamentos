@@ -62,12 +62,10 @@ export function ehIosNaoInstalado(): boolean {
 
 // --- Atualização: automática, no primeiro momento em que recarregar não perde nada ---------
 
-const TEMPO_ESCONDIDA = 30 * 60 * 1000;
 const CAMPO_DE_DIGITAR =
   'textarea, input:is(:not([type]), [type="text"], [type="search"], [type="url"], ' +
   '[type="tel"], [type="email"], [type="password"], [type="number"])';
 let telaTocada = false;
-let telaSeguraAoVoltar = false;
 let registro: ServiceWorkerRegistration | null = null;
 let recargaPendente = false;
 let recarregou = false;
@@ -93,14 +91,9 @@ function haEdicaoEmCurso(): boolean {
   return haPendenciaDeAtualizacao() || focoEmOutroCampo();
 }
 
-export function declararTelaSeguraAoVoltar(segura: boolean): void {
-  telaSeguraAoVoltar = segura;
-}
-
 /** A troca de tela foi aceita: o que se tocou antes não conta contra a tela nova. */
 export function abrirTela(): void {
   telaTocada = false;
-  telaSeguraAoVoltar = false;
 }
 
 /** A mesma decisão vale antes de ativar e antes de recarregar. */
@@ -146,20 +139,11 @@ export function registrarPwa(): void {
     });
   };
 
-  let escondidaDesde = document.visibilityState === 'hidden' ? Date.now() : null;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      escondidaDesde ??= Date.now();
-    } else if (document.visibilityState === 'visible') {
-      const passouOIntervalo = escondidaDesde !== null && Date.now() - escondidaDesde >= TEMPO_ESCONDIDA;
-      escondidaDesde = null;
-      if (passouOIntervalo && telaSeguraAoVoltar && !haEdicaoEmCurso()) {
-        telaTocada = false;
-      }
-      atualizarSePuder();
-      // App instalado volta do segundo plano sem navegar: procura versão nova.
-      registro?.update().catch(() => {});
-    }
+    if (document.visibilityState !== 'visible') return;
+    atualizarSePuder();
+    // App instalado volta do segundo plano sem navegar: procura versão nova.
+    registro?.update().catch(() => {});
   });
 
   trabalhadores.register('./sw.js')
