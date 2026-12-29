@@ -8,7 +8,7 @@ import { calcular } from '../calculo';
 import { estimarKmIdaVolta } from '../deslocamento';
 import { CATALOGO, jaTemServico } from '../padroes';
 import type { Coordenadas, Orcamento, Resultado, Superficie } from '../tipos';
-import { DEMAOS_POR_COR } from './diagnostico';
+import { DEMAOS_POR_COR, corDoComodo } from './diagnostico';
 import { areaDoPiso } from './medidas';
 import { alvosDoGuia, servicosDoAlvo, type Alvo } from './montar';
 import type { Condicao } from './tipos';
@@ -22,6 +22,7 @@ export interface Alerta {
 
 const FITA = 'sinapi:12815';
 const LIXA = 'sinapi:3767';
+const TINTAS_BRANCAS = ['sinapi:7356', 'sinapi:35692']; // o preço de tabela é o da branca
 const ALTURA_DE_BALANCIM_M = 6; // hipótese
 const LINHA_RETA_LONGE_KM = 30; // hipótese
 const PREPAROS = [
@@ -240,6 +241,37 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
       tipo: 'abrir-item',
       alvo: primeiro.itemId,
     });
+  }
+
+  const coloridos = alvos.filter((a) => {
+    // A cor é a das paredes: o teto só conta quando é o único que se pinta por dentro.
+    if (a.superficie === 'teto' && g?.elementos.includes('paredes-internas')) return false;
+    const comodo = g?.comodos.find((c) => c.id === a.ambienteId);
+    const cor = (g && comodo ? corDoComodo(g, comodo) : a.diagnostico.corNova)?.trim() ?? '';
+    return cor !== '' && !/^branc[oa]\b/i.test(cor);
+  });
+  const usa = (insumoId: string): boolean =>
+    coloridos.some((a) =>
+      o.servicos.some(
+        (s) =>
+          s.ambienteId === a.ambienteId &&
+          s.superficie === a.superficie &&
+          s.consumos.some((c) => c.insumoId === insumoId),
+      ),
+    );
+  const deTabela = r.materiais.find(
+    (m) =>
+      TINTAS_BRANCAS.includes(m.insumoId) &&
+      m.fornecedor === 'profissional' &&
+      m.embalagens.some((e) => e.origem.tipo === 'referencia') &&
+      usa(m.insumoId),
+  );
+  if (deTabela) {
+    sugerir(
+      'tinta-colorida',
+      'O preço da tabela é de tinta branca. Tinta colorida pode custar mais: confira na loja.',
+      { rotulo: 'Ver preço', tipo: 'abrir-item', alvo: deTabela.insumoId },
+    );
   }
 
   const informados = o.equipe?.diasInformados ?? null;

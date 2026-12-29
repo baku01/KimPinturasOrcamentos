@@ -1,7 +1,15 @@
 import type { Content, TableCell, TDocumentDefinitions, TVirtualFileSystem } from 'pdfmake/interfaces';
 import { calcular } from './calculo';
-import { GRUPOS_DA_LISTA, enumerar, listaDeCompras, quantoPrecisa } from './compras';
-import { corDoComodo } from './guia/diagnostico';
+import {
+  GRUPOS_DA_LISTA,
+  corDoAmbiente,
+  enumerar,
+  listaDeCompras,
+  nomeSemCor,
+  porCor,
+  quantidadeDe,
+  quantoPrecisa,
+} from './compras';
 import { tudoAzulejado } from './guia/medidas';
 import { alvosDoGuia } from './guia/montar';
 import type { Condicao, Imovel } from './guia/tipos';
@@ -201,17 +209,6 @@ const PINTURA_DE: Record<Imovel, string> = {
   outro: '',
 };
 
-/** Cor nova escolhida para o ambiente, ou ''. */
-function corDoAmbiente(o: Orcamento, ambienteId: string): string {
-  const g = o.guia;
-  if (!g) return '';
-  const comodo = g.comodos.find((c) => c.id === ambienteId);
-  const nome = comodo
-    ? corDoComodo(g, comodo)
-    : g.externas.find((a) => a.id === ambienteId)?.diagnostico?.corNova;
-  return caber(nome?.trim() ?? '');
-}
-
 // --- Blocos ---------------------------------------------------------------------------
 
 const secao = (texto: string): Content => ({ text: texto, style: 'secao' });
@@ -312,7 +309,7 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     if (servicos.length === 0) continue;
     const linhas = detalhado ? linhasDetalhadas(r, servicos) : frases(servicos);
     const pintaParede = servicos.some((s) => s.superficie === 'paredes' || s.superficie === 'area');
-    const cor = pintaParede ? corDoAmbiente(o, a.id) : '';
+    const cor = pintaParede ? caber(corDoAmbiente(o, a.id)) : '';
     const chave = detalhado ? a.id : JSON.stringify([linhas, cor]);
     const entrada = entradas.get(chave);
     if (entrada) entrada.nomes.push(a.nome);
@@ -345,7 +342,7 @@ function materiaisEResponsabilidades(o: Orcamento, r: Resultado): Content[] {
   const nomes = (cliente: boolean): string =>
     r.materiais
       .filter((m) => (m.fornecedor === 'cliente') === cliente)
-      .map((m) => caber(m.descricao))
+      .map((m) => caber(nomeSemCor(o, m)))
       .join(', ');
   const doPrestador = nomes(false);
   const doCliente = nomes(true);
@@ -426,10 +423,19 @@ const maoDeObraDetalhada = (o: Orcamento, r: Resultado): Centavos | null =>
 export const podeDetalhar = (o: Orcamento, r: Resultado): boolean =>
   (maoDeObraDetalhada(o, r) ?? 1) > 0;
 
-function linhaMaterial(m: LinhaMaterial): { descricao: Content[]; valor: string } {
+function linhaMaterial(
+  o: Orcamento,
+  r: Resultado,
+  m: LinhaMaterial,
+): { descricao: Content[]; valor: string } {
+  const cores = porCor(o, r, m);
+  const necessario =
+    cores.length > 0
+      ? cores.map(({ rotulo, linha }) => `${rotulo} – ${quantidadeDe(o, linha)}`)
+      : [`Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`];
   const descricao: Content[] = [
-    { text: caber(m.descricao), bold: true },
-    { text: `Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`, style: 'detalhe' },
+    { text: caber(nomeSemCor(o, m)), bold: true },
+    ...necessario.map((texto) => ({ text: caber(texto), style: 'detalhe' })),
   ];
   if (m.fornecedor === 'cliente') {
     descricao.push('Comprado pelo cliente');
@@ -473,7 +479,7 @@ function custosDetalhados(o: Orcamento, r: Resultado): Content[] {
   linhas.push(['Mão de obra', maoDeObraDetalhada(o, r)]);
 
   return [
-    ...(r.materiais.length > 0 ? [secao('Materiais'), tabela(r.materiais.map(linhaMaterial))] : []),
+    ...(r.materiais.length > 0 ? [secao('Materiais'), tabela(r.materiais.map((m) => linhaMaterial(o, r, m)))] : []),
     ...(extras.length > 0
       ? [secao('Equipamentos e outros'), tabela(extras.map(linhaDeExtra))]
       : []),

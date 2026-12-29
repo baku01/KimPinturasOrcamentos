@@ -258,6 +258,32 @@ describe('proposta ao cliente', () => {
     expect(detalhado(comValor)).not.toContain('Quarto e Cozinha');
   });
 
+  it('com cor definida, o detalhado e a lista dizem a cor em vez de "branca"', () => {
+    const o = orcamento();
+    o.servicos = o.servicos.map((s) => ({
+      ...s,
+      consumos: [{ insumoId: 'sinapi:7356', porDemaoM2: 1 }],
+    }));
+    o.insumos = o.insumos.map((i) => ({
+      ...i,
+      id: 'sinapi:7356',
+      nome: 'Tinta acrílica premium branca fosca',
+    }));
+    o.guia = { ...respostas, comodos: [comodoDoGuia('a', 'Areia')] };
+
+    expect(detalhado(o)).toEqual(
+      expect.arrayContaining([
+        'Tinta acrílica premium fosca',
+        'parede: Areia – 1 lata de 10 L (precisa de 10 L)',
+        'R$ 100,00',
+      ]),
+    );
+    expect(textos(montarLista(o, calcular(o), HOJE).content)).toContain(
+      'Tinta acrílica premium fosca, parede: Areia: 1 lata de 10 L (precisa de 10 L)',
+    );
+    expect(detalhado(o).join('\n')).not.toContain('branca');
+  });
+
   it('omite o que não foi informado, sem linha "não informado"', () => {
     const o: Orcamento = {
       ...orcamento(),

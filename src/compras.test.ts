@@ -138,6 +138,76 @@ describe('lista de compras', () => {
     expect(so(18.63, lona).euCompro).toEqual([{ nome: 'Lona preta', quantidade: 'cerca de 19 m²' }]);
   });
 
+  /** Quartos A (100 m² de parede, 20 m² de teto) e B (50 m²), 0,1 L/m²: 10, 2 e 5 L. */
+  const coresDe = (corA: string | undefined, corB: string | undefined): Orcamento => {
+    const vaos = { quantidade: 0, larguraM: 0, alturaM: 0 };
+    const comodo = (id: string, corNova: string | undefined) => ({
+      id,
+      tipo: 'quarto' as const,
+      nome: id,
+      tamanho: null,
+      portas: vaos,
+      janelas: vaos,
+      azulejoAteM: null,
+      ...(corNova === undefined ? {} : { corNova }),
+    });
+    const quarto = (id: string, paredesM2: number, tetoM2: number) => ({
+      id,
+      nome: id,
+      medidas: { tipo: 'direto' as const, paredesM2, tetoM2 },
+      vaos: [],
+    });
+    const pintar = (id: string, ambienteId: string, superficie: Servico['superficie']) =>
+      pintura([['sinapi:7356', 0.1]], { id, ambienteId, superficie });
+    return {
+      ...orcamento(
+        [pintar('a', 'a', 'paredes'), pintar('t', 'a', 'teto'), pintar('b', 'b', 'paredes')],
+        [insumo('sinapi:7356', 'Tinta premium branca fosca', 'L', [lata(1, 3196)])],
+      ),
+      ambientes: [quarto('a', 100, 20), quarto('b', 50, 0)],
+      guia: {
+        teto: null,
+        imovel: 'casa',
+        elementos: ['paredes-internas', 'tetos'],
+        jeitoDeMedir: 'direto',
+        comodos: [comodo('a', corA), comodo('b', corB)],
+        paredes: null,
+        externas: [],
+        pecas: [],
+        pisoM2: null,
+        moveis: null,
+        horasMoveis: null,
+        consertoAntes: false,
+        horasBuracos: null,
+        protegerPiso: null,
+        execucao: null,
+        andaime: null,
+        materiais: null,
+        respondidas: [],
+        descartados: [],
+      },
+    };
+  };
+  const linhas = (o: Orcamento) => lista(o).euCompro.map((i) => `${i.nome}: ${i.quantidade}`);
+
+  it('separa a tinta por cor, com as latas de cada uma, sem mudar o preço', () => {
+    const o = coresDe('Areia', 'Gelo');
+    expect(linhas(o)).toEqual([
+      'Tinta premium fosca, parede: Areia: 3 galões de 3,6 L (precisa de 10 L)',
+      'Tinta premium fosca, parede: Gelo: 1 galão de 3,6 L e 2 latas de 0,9 L (precisa de 5 L)',
+      'Tinta premium fosca, teto: branca: 3 latas de 0,9 L (precisa de 2 L)',
+    ]);
+    // 17 L × R$ 31,96
+    expect(calcular(o).subtotalMateriais).toBe(54_332);
+  });
+
+  it('parede branca vai na mesma lata do teto; sem cor, fica a definir', () => {
+    expect(linhas(coresDe('Branco', undefined))).toEqual([
+      'Tinta premium fosca, parede e teto: branca: 1 lata de 18 L (precisa de 12 L)',
+      'Tinta premium fosca, parede: cor a definir: 1 galão de 3,6 L e 2 latas de 0,9 L (precisa de 5 L)',
+    ]);
+  });
+
   const um = (nome: string) => ({ nome, quantidade: '1 unidade' });
 
   it('pede para conferir as ferramentas do que vai ser feito', () => {

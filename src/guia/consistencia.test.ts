@@ -80,6 +80,23 @@ const comPrecos = (o: Orcamento): Orcamento => ({
   })),
 });
 
+const daTabela = (o: Orcamento): Orcamento => ({
+  ...o,
+  insumos: o.insumos.map((i) => ({
+    ...i,
+    embalagens: i.embalagens.map((e) => ({
+      ...e,
+      preco: {
+        centavos: 1000,
+        origem: { tipo: 'referencia' as const, fonte: 'Fictícia', url: null, data: '2000-01-01' },
+      },
+    })),
+  })),
+});
+
+const pintado = (corNova: string, extra: Partial<RespostasGuia> = {}): Orcamento =>
+  daTabela(montado(respostas({ paredes: { ...diagnostico(), corNova }, ...extra })));
+
 const BASE: Coordenadas = { lat: -23, lon: -46 };
 const emObra = (o: Orcamento, lat: number): Orcamento => ({
   ...o,
@@ -200,6 +217,7 @@ const CASOS: [string, string, () => Orcamento, (o: Orcamento) => Orcamento][] = 
         : o,
   ],
   ['material sem preço', 'precos', () => montado(), comPrecos],
+  ['cor nova com o preço da tinta branca', 'tinta-colorida', () => pintado('Areia'), comPrecos],
   [
     'umidade sem conserto',
     'umidade',
@@ -283,5 +301,27 @@ describe('níveis e descarte', () => {
     expect(tem(emObra(montado(), -23.1), 'deslocamento')).toBe(false);
     const longe = emObra(montado(), -22);
     expect(verificar(longe, calcular(longe)).map((a) => a.id)).not.toContain('deslocamento');
+  });
+});
+
+describe('tinta colorida com o preço de tabela', () => {
+  const soNoComodo = respostas().comodos.map((c) => ({ ...c, corNova: 'Areia' }));
+
+  it.each<[string, () => Orcamento, boolean]>([
+    ['cor escrita à mão', () => pintado('verde da casa'), true],
+    ['cor só do cômodo', () => daTabela(montado(respostas({ comodos: soNoComodo }))), true],
+    ['branco', () => pintado('Branco neve'), false],
+    ['sem cor definida', () => daTabela(montado()), false],
+    ['o cliente compra', () => pintado('Areia', { materiais: 'cliente' }), false],
+  ])('%s: avisa = %s', (_, orcamento, avisa) => {
+    expect(tem(orcamento(), 'tinta-colorida')).toBe(avisa);
+  });
+
+  it('abre o item da tinta', () => {
+    const alerta = alertas(pintado('Areia')).find((a) => a.id === 'tinta-colorida');
+    expect(alerta).toMatchObject({
+      nivel: 'sugestao',
+      acao: { tipo: 'abrir-item', alvo: 'sinapi:7356' },
+    });
   });
 });
