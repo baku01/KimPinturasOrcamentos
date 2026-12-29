@@ -229,6 +229,11 @@ describe('pedido enviado', () => {
     expect(INSTRUCOES_CONVERSA).not.toContain('Não pergunte o que está em "obra"');
   });
 
+  it('P1: cômodo já anotado é “mudar”; “incluir” só para o novo', () => {
+    expect(INSTRUCOES_CONVERSA).toContain('Cômodo que já está em "obra" é sempre "mudar"');
+    expect(INSTRUCOES_CONVERSA).toContain('"incluir" só para cômodo novo');
+  });
+
   it('explica inclusão de lotes e a compra só da tinta', () => {
     expect(INSTRUCOES_CONVERSA).toContain('tem mais duas portas de ferro');
     expect(INSTRUCOES_CONVERSA).toContain('mais um muro de 5 por 2');
@@ -882,6 +887,26 @@ describe('a última pergunta feita', () => {
       ]);
       expect(r.mudancas).toMatchObject([certa]);
       expect(r.ignoradas).toBe(2);
+    },
+  );
+
+  it.each(['0', 'nada'])('P3: “%s” em “Trabalha com ajudante?” não vira diária zero', async (fala) => {
+    const ultima = { id: 'perfil-ajudante', texto: 'Trabalha com ajudante?' };
+    await expect(responder(fala, ultima, [equipe('diariaAjudanteReais', 0)]))
+      .resolves.toMatchObject({ mudancas: [], valorRecusado: true });
+  });
+
+  it.each(['não', '0', 'nada', 'não, trabalho sozinho'])(
+    'P3: “%s” em “Trabalha com ajudante?” grava zero ajudante sem repetir a pergunta', async (fala) => {
+      const ultima = { id: 'perfil-ajudante', texto: 'Trabalha com ajudante?' };
+      for (const mudanca of [
+        { tipo: 'equipe', ajudantes: 0, diariaAjudanteReais: 0 },
+        { tipo: 'equipe', ajudantes: 0 },
+      ]) {
+        const r = await responder(fala, ultima, [mudanca]);
+        expect(r.mudancas).toMatchObject([{ tipo: 'equipe', ajudantes: 0, diariaAjudanteReais: null }]);
+        expect(r).toMatchObject({ ignoradas: 0, valorRecusado: false });
+      }
     },
   );
 

@@ -327,10 +327,11 @@ function valoresDaMensagem(
   const nada = NADA.test(resposta);
   const semGasto = SEM_GASTO.test(resposta);
   return (nome: string, valor: number) => {
-    // Só zeram o campo perguntado, e nunca a sua diária nem o valor final.
+    // Só zeram o campo perguntado, e nunca a sua diária nem o valor final. A diária do ajudante,
+    // só se o texto a cita: "Trabalha com ajudante?" tem o mesmo id.
     if (nada || semGasto) {
-      return valor === 0 && nome === campo &&
-        (GASTOS.includes(nome) || (nada && nome === 'diariaAjudanteReais'));
+      return valor === 0 && nome === campo && (GASTOS.includes(nome) ||
+        (nada && nome === 'diariaAjudanteReais' && camposDaPergunta(pergunta).includes(nome)));
     }
     return numeros.has(valor) && (!dependeDaPergunta || campo === nome);
   };
@@ -400,7 +401,7 @@ A cada fala:
 
 Nunca dê total, área, litros, horas, dias nem preço. Remeta ao resumo. Umidade exige conserto antes da pintura, confirmado só no app.
 Se o assunto for fora da obra, diga que ajuda com orçamento de pintura e retome a pergunta pendente, se houver.
-Cômodo: use tipo e nome da obra. "incluir" cria mais, "mudar" corrige e indica a quantidade total. Em peca e area-externa, "incluir" soma, "mudar" corrige, "tirar" remove. Distinga lotes pelo material. Em material, itens "tinta" inclui vernizes e esmaltes, "tudo" cobre todo o material. Em elementos, indique comodo e nome para um só (o app explica a limitação), null para todos.
+Cômodo: use tipo e nome da obra. Cômodo que já está em "obra" é sempre "mudar", que corrige e indica a quantidade total; "incluir" só para cômodo novo. Em peca e area-externa, "incluir" soma, "mudar" corrige, "tirar" remove. Distinga lotes pelo material. Em material, itens "tinta" inclui vernizes e esmaltes, "tudo" cobre todo o material. Em elementos, indique comodo e nome para um só (o app explica a limitação), null para todos.
 
 Entrevista em três falas com sala, quarto e paredes já em "obra" (omitidos campos vazios):
 "Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]},{"tipo":"comodo","acao":"mudar","comodo":"sala","comprimentoM":5,"larguraM":4},{"tipo":"comodo","acao":"mudar","comodo":"quarto","comprimentoM":3,"larguraM":3}], texto: "Anotei as medidas.", pergunta: "Quantas portas e janelas tem cada um?"
@@ -515,7 +516,13 @@ function lerResposta(
   const lidas = lerMudancas(itens);
   const ultima = daPessoa.at(-1) ?? '';
   const vale = valoresDaMensagem(ultima, feita, anterior);
-  const mudancas = lidas.mudancas.filter((m) => dinheiroDito(m, vale, ultima));
+  // Sem ajudante não há diária dele: o 0 que vem junto não é um valor dito, e o item fica.
+  const combinadas = lidas.mudancas.map((m) =>
+    m.tipo === 'equipe' && m.ajudantes === 0 && m.diariaAjudanteReais === 0
+      ? { ...m, diariaAjudanteReais: null }
+      : m,
+  );
+  const mudancas = combinadas.filter((m) => dinheiroDito(m, vale, ultima));
   const faltouValor = itens.length < lida.data.mudancas.length || mudancas.length < lidas.mudancas.length;
   const medidas = medidasDitas(daPessoa.map(emDigitos));
   const supostas = mudancas.flatMap((m) => medidasSupostas(m, medidas));
