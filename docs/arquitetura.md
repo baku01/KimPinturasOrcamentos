@@ -298,13 +298,19 @@ Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita 
 
 ### 4.5 PDF (`pdf.ts`)
 
-`montarDocumento` monta o orçamento explicativo com o resultado do cálculo. Mostra o total,
-os serviços por ambiente, demãos, cor e os materiais incluídos ou comprados pelo cliente.
-Mantém o aviso de orçamento preliminar e as exclusões por umidade quando se aplicam.
-A seção **Informações** traz validade e, quando disponíveis, prazo, pagamento, início, término
-e observações. Pagamento e datas marcados como “a combinar” ficam fora. O PDF sai sem assinatura,
-aprovação ou seção de responsabilidades. As medidas dos ambientes, quantidades e preços entram
-apenas com o detalhamento ligado e disponível. Custos internos e origem dos preços ficam fora do PDF.
+`montarDocumento` usa o resultado do cálculo. Se houver nome do profissional, ele fica em
+destaque e **Orçamento de pintura** vira subtítulo. O resumo no topo mostra total, prazo
+estimado quando houver e validade. Prazo e validade aparecem só ali. Na proposta simples,
+o resumo também separa **Mão de obra** e **Materiais** quando o custo dos materiais for
+positivo e menor que o total. O quadro **Valor** no fim, as medidas dos ambientes, as
+quantidades e os preços aparecem só no PDF detalhado.
+
+**Informações** aparece apenas se houver pagamento, início, término ou observações. O texto
+sai como digitado, inclusive “A combinar”. Datas em `AAAA-MM-DD` aparecem em `DD/MM/AAAA`.
+Chaves Pix, e-mails e links saem sem espaços inseridos. O PDF informa serviços por ambiente,
+demãos, cores e materiais incluídos ou comprados pelo cliente. Mantém o aviso de orçamento
+preliminar e as exclusões por umidade quando se aplicam. Sai sem assinatura, aprovação, seção
+de responsabilidades, custos internos ou origem dos preços.
 
 As cores do logo são azul-marinho `#0E1F42` nos títulos, laranjas `#FB7A04` e `#FD9002`
 nos detalhes e quase branco `#FAF7F6` nos fundos. `gerarPdf` chama `calcular`, gera o arquivo
