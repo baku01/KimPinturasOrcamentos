@@ -66,7 +66,6 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
   try {
     for (let continuacao = 0; continuacao <= MAX_CONTINUACOES; continuacao++) {
       if (sinal.aborted) throw new ErroIA('cancelado');
-      const restantes = c.nome === 'cotacao' ? c.maxBuscas - bruta.buscas : c.maxBuscas;
       const resposta = await cliente.messages
         .stream(
           {
@@ -80,12 +79,12 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
                 format: { type: 'json_schema', schema: c.esquema },
               },
             }),
-            // Uma busca pode estar pendente no histórico de pause_turn.
+            // Em pause_turn, a API conta as buscas diretas anteriores no mesmo limite.
             tools: [
               {
                 type: 'web_search_20260318',
                 name: 'web_search',
-                max_uses: Math.max(1, restantes),
+                max_uses: c.maxBuscas,
                 allowed_callers: ['direct'], // resultados na resposta, para conferir as URLs
                 user_location: localDoUsuario(c.local),
               },

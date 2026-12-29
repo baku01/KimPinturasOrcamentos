@@ -429,10 +429,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
   });
 });
 
-it.each([
-  [1, 11],
-  [12, 1],
-] as const)('Anthropic mantém web_search ao retomar após %i busca(s)', async (feitas, limite) => {
+it.each([1, 12])('Anthropic mantém web_search ao retomar após %i busca(s)', async (feitas) => {
   const blocos = Array.from({ length: feitas }, (_, i) => {
     const id = `srvtoolu_${i}`;
     return [
@@ -450,7 +447,8 @@ it.each([
     .mockResolvedValueOnce(sse(blocos, 'pause_turn'))
     .mockResolvedValueOnce(sse([{ type: 'text', text }], 'end_turn'));
   const r = await cotarMateriais(pedido('anthropic'));
-  expect(corpo(2).tools).toEqual([{ ...corpo(1).tools[0], max_uses: limite }]);
+  expect(corpo(1).tools).toMatchObject([{ name: 'web_search', max_uses: 12 }]);
+  expect(corpo(2).tools).toEqual(corpo(1).tools);
   expect(corpo(2).messages.at(-1)).toMatchObject({ role: 'assistant', content: blocos });
   expect(r.buscas).toBe(feitas);
   expect(r.materiais[0]?.opcoes[0]?.url).toBe(PAGINA);
