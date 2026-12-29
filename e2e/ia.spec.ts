@@ -19,6 +19,8 @@ import {
   botao,
   campo,
   comoFoiPedido,
+  confirmacao,
+  dialogo,
   expect,
   exportar,
   fluxoOpenAI,
@@ -140,7 +142,7 @@ function simularProvedores(rede: Rede): void {
 
   rede.simular(ORIGEM.openai, (p) => {
     if (!autorizado(p, CHAVE.openai)) return json({ error: { type: 'invalid_request' } }, 401);
-    const corpo = JSON.parse(p.corpo) as { input: string };
+    const corpo = JSON.parse(p.corpo) as { input: { content: string }[] };
     return fluxoOpenAI({
       status: 'completed',
       output: [
@@ -148,7 +150,7 @@ function simularProvedores(rede: Rede): void {
         {
           type: 'message',
           content: [
-            { type: 'output_text', text: sugestao(ambienteDoPedido(corpo.input)), annotations: [] },
+            { type: 'output_text', text: sugestao(ambienteDoPedido(corpo.input.at(-1)?.content ?? '{}')), annotations: [] },
           ],
         },
       ],
@@ -443,4 +445,35 @@ test('a chave dura só a sessão, a não ser que se peça para lembrar', async (
   await botao(outraAba, 'Apagar chave da Anthropic').click();
   await expect(botao(outraAba, 'Apagar chave da Anthropic')).toHaveCount(0);
   expect(await armazenado(outraAba, 'localStorage')).not.toContain(chave);
+});
+
+// Com as animações ligadas: o segundo diálogo abre logo depois de o primeiro sair.
+test('excluir com um pedido em andamento pergunta duas vezes, e recusar mantém o pedido', async ({
+  page,
+  rede,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  rede.simular(ORIGEM.openai, () => new Promise<Resposta>(() => undefined));
+  await guardarChave(page, 'openai');
+  await prepararPedido(page, 'Pintar as paredes.');
+  await salvar(page);
+  await botao(page, 'Pedir sugestão à IA').click();
+  const cancelar = botao(page, 'Cancelar pedido');
+  await expect(cancelar).toBeVisible();
+
+  let primeira = confirmacao(page, true);
+  await botao(page, 'Excluir orçamento').click();
+  expect(await primeira).toContain('Interromper o pedido à IA?');
+  expect(await confirmacao(page, false)).toBe('Excluir este orçamento? Não dá para desfazer.');
+  await expect(dialogo(page)).toHaveCount(0);
+  await expect(cancelar).toBeVisible();
+
+  // O pedido segue, então a pergunta se repete.
+  primeira = confirmacao(page, true);
+  await botao(page, 'Excluir orçamento').click();
+  expect(await primeira).toContain('Interromper o pedido à IA?');
+  await confirmacao(page, true);
+  await expect(page.getByText('Nenhum orçamento neste aparelho.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Orçamentos', level: 1 })).toBeFocused();
+  expect(rede.pedidos.filter((p) => p.origem === ORIGEM.openai)).toHaveLength(1);
 });

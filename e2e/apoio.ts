@@ -440,14 +440,18 @@ export async function aparelhoSemEspaco(page: Page): Promise<(cheio: boolean) =>
     }, cheio);
 }
 
-/** Responde ao próximo `window.confirm` e devolve o tipo e o texto dele. */
-export function confirmacao(page: Page, aceitar: boolean): Promise<string> {
-  return new Promise((resolver) => {
-    page.once('dialog', (dialogo) => {
-      const visto = `${dialogo.type()}: ${dialogo.message()}`;
-      void (aceitar ? dialogo.accept() : dialogo.dismiss()).then(() => resolver(visto));
-    });
-  });
+export const dialogo = (page: Page) => page.getByRole('alertdialog');
+
+/** Responde ao próximo diálogo de confirmação do app e devolve o título e o texto dele. */
+export async function confirmacao(page: Page, aceitar: boolean): Promise<string> {
+  await dialogo(page).waitFor();
+  const titulo = await dialogo(page).getByRole('heading').innerText();
+  const texto = dialogo(page).locator('.dialogo-corpo > p');
+  const visto = [titulo, ...(await texto.allInnerTexts())].join(' ');
+  // O primeiro botão recusa, o segundo aceita.
+  await dialogo(page).getByRole('button').nth(aceitar ? 1 : 0).click();
+  await dialogo(page).filter({ hasText: titulo }).waitFor({ state: 'hidden' });
+  return visto;
 }
 
 /** O campo inteiro fica dentro da tela e acima da barra fixa do total. */

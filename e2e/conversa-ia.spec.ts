@@ -2,7 +2,7 @@
 // as "chaves" são textos fictícios. Todos os nomes, telefones e documentos são inventados.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Dialog, Page, TestInfo } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 import { PESQUISA_FEITA } from '../src/guia/perguntas';
 import {
   CHAVE,
@@ -23,6 +23,7 @@ import {
   campo,
   comoFoiPedido,
   confirmacao,
+  dialogo,
   expect,
   exportar,
   fluxoOpenAI,
@@ -504,8 +505,9 @@ test('tudo numa mensagem vai direto à pesquisa e recarregar não pesquisa de no
   expect(pedidos()[1]?.corpo).toContain('web_search');
   const consultas = pedidosDoMapa(rede).length;
 
-  // Sem aplicar preços, a única lembrança da pesquisa é a do próprio orçamento.
+  // A cotação já paga volta com a página, sem outro pedido.
   await page.reload();
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
   await expect(lista(page)).toContainText(NOMES.pesquisar);
   await expect(cotar(page)).toBeEnabled();
   expect(pedidos()).toHaveLength(2);
@@ -1343,8 +1345,8 @@ test('duas cores exigem dois galões na conta e na lista de compras', async ({ p
   await cotar(page).click();
   const cartao = cotacao(page);
   await expect(cartao.getByRole('checkbox', { name: /Tintas Fictícias/ })).toBeChecked();
-  const corpo = JSON.parse(pedidos()[1]?.corpo ?? '') as { input: string };
-  const { materiais } = JSON.parse(corpo.input) as { materiais: { cores: string[] }[] };
+  const corpo = JSON.parse(pedidos()[1]?.corpo ?? '') as { input: { content: string }[] };
+  const { materiais } = JSON.parse(corpo.input.at(-1)?.content ?? '') as { materiais: { cores: string[] }[] };
   expect(materiais).toMatchObject([{ id: 'sinapi:7356', consumo: 3.199 }]);
   expect(materiais[0]?.cores.toSorted()).toEqual(['Areia', 'Azul']);
   await botao(cartao, NOMES.usar).click();
@@ -1430,8 +1432,8 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
     })),
   );
   const enviado = pedidos()[1]?.corpo ?? '';
-  const corpo = JSON.parse(enviado) as { input: string };
-  expect(Object.keys(JSON.parse(corpo.input) as object).sort()).toEqual([
+  const corpo = JSON.parse(enviado) as { input: { content: string }[] };
+  expect(Object.keys(JSON.parse(corpo.input.at(-1)?.content ?? '') as object).sort()).toEqual([
     'cidade', 'lojas', 'materiais', 'planejamento', 'uf',
   ]);
   for (const dado of [
@@ -2443,30 +2445,23 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await abrirHistorico(page);
   const voltarRecusado = confirmacao(page, false);
   await page.goBack();
-  expect(await voltarRecusado).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  expect(await voltarRecusado).toMatch(/^Interromper o pedido à IA\?/);
   await expect(page).toHaveURL(enderecoB);
   await conferirGavetaAposRecusa();
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
   await expect(botao(page, 'Parar')).toBeVisible();
 
   await abrirHistorico(page);
-  const perguntas: string[] = [];
-  const anotarPergunta = (dialogo: Dialog) => {
-    perguntas.push(dialogo.message());
-    void dialogo.dismiss();
-  };
-  page.on('dialog', anotarPergunta);
   await itemB.click();
   if (isMobile) await expect(botao(page, 'Fechar menu')).toBeHidden();
   await expect(botao(page, 'Parar')).toBeVisible();
-  expect(perguntas).toEqual([]);
-  page.off('dialog', anotarPergunta);
+  await expect(dialogo(page)).toHaveCount(0);
 
   // A mesma proteção impede perder um pedido quando o alvo é outro orçamento.
   await abrirHistorico(page);
   const recusada = confirmacao(page, false);
   await itemA.click();
-  expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  expect(await recusada).toMatch(/^Interromper o pedido à IA\?/);
   await expect(page).toHaveURL(enderecoB);
   await expect(topo(page)).toContainText(nomeB);
   await conferirGavetaAposRecusa();
@@ -2496,6 +2491,48 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await itemA.click();
   await expect(lista(page)).toContainText('Anotei a primeira obra.');
   expect(pedidos()).toHaveLength(3);
+});
+
+test('sair ou recarregar com o pedido no meio devolve a mensagem ao campo', async ({
+  page,
+  rede,
+}) => {
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei o quarto.', mudancas: [medido('quarto', 4, 3)] },
+    preso().passo,
+    preso().passo,
+    { texto: 'Anotei a sala.', mudancas: [medido('sala', 5, 4)] },
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, 'quarto 4 por 3', 'Anotei o quarto.');
+  const endereco = page.url();
+  const frase = 'e uma sala 5 por 4';
+
+  await dizer(page, frase);
+  await expect.poll(() => pedidos().length).toBe(2);
+  await expect(escrever(page)).toHaveValue('');
+  const saida = confirmacao(page, true);
+  await menu(page, 'Configurações');
+  expect(await saida).toContain('a resposta é perdida');
+  await expect(titulo(page, 'Configurações')).toBeVisible();
+  await page.goto(endereco);
+  await expect(escrever(page)).toHaveValue(frase);
+
+  await enviar(page).click();
+  await expect.poll(() => pedidos().length).toBe(3);
+  // A pergunta de sair é do navegador, e nem todos a mostram.
+  page.once('dialog', (pergunta) => void pergunta.accept());
+  await page.reload();
+  await expect(escrever(page)).toHaveValue(frase);
+  await expect(anotei(page)).toHaveCount(1);
+
+  // Aplicada, a mensagem sai do campo e da aba.
+  await enviar(page).click();
+  await expect(lista(page)).toContainText('Anotei a sala.');
+  await expect(escrever(page)).toHaveValue('');
+  expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain(frase);
 });
 
 test('cada conversa guarda seu texto não enviado nesta aba e só o próprio envio o limpa', async ({

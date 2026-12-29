@@ -450,7 +450,7 @@ test('custo por dia digitado sobrevive ao Recalcular', async ({ page, rede }) =>
   const pergunta = confirmacao(page, true);
   await botao(bloco(page), 'Recalcular').click();
   expect(await pergunta).toBe(
-    'confirm: Atualizar o deslocamento?\n\n- dados do veículo atualizados\n\nO custo por dia que você digitou continua.',
+    'Recalcular o deslocamento? - dados do veículo atualizados\n\nO custo por dia que você digitou continua.',
   );
   await expect(botao(bloco(page), 'Recalcular')).toHaveCount(0);
   await expect(porDia(page)).toHaveValue('45');

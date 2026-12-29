@@ -292,10 +292,10 @@ for (const width of [320, 1440]) {
 
       const descarte = confirmacao(page, false);
       await descartar.click();
-      expect(await descarte).toBe('confirm: Descartar as alterações e manter o orçamento salvo?');
+      expect(await descarte).toBe('Descartar as alterações? O orçamento volta ao último estado salvo.');
       const exclusao = confirmacao(page, false);
       await excluir.click();
-      expect(await exclusao).toBe('confirm: Excluir este orçamento? Não dá para desfazer.');
+      expect(await exclusao).toBe('Excluir este orçamento? Não dá para desfazer.');
       await expect(nome).toHaveValue('Cliente com alterações');
 
       await salvar.click();
