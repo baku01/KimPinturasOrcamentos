@@ -1,6 +1,6 @@
 // Um componente por tipo de pergunta. O valor entregue a `aoResponder` segue o cabeçalho de
 // src/guia/perguntas.ts.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { corDoComodo } from '../../guia/diagnostico';
 import { PECAS_PADRAO, PE_DIREITO_M, REFERENCIAS, vaosPadrao } from '../../guia/medidas';
@@ -300,14 +300,16 @@ function EmMetrosQuadrados({ p, g, aoResponder }: PropsDaPergunta) {
   const [tetoM2, setTeto] = useState(atual?.tetoM2 ?? null);
   const paredes = g.elementos.includes('paredes-internas');
   const teto = g.elementos.includes('tetos');
+  const piso = g.elementos.includes('pisos');
+  const rotulo = teto && piso ? 'Teto e piso (m²)' : piso ? 'Piso (m²)' : 'Teto (m²)';
   return (
     <Formulario
-      pode={(paredes && positivo(paredesM2)) || (teto && positivo(tetoM2))}
+      pode={(!paredes || positivo(paredesM2)) && (!(teto || piso) || positivo(tetoM2))}
       aoEnviar={() =>
         aoResponder({
           modo: 'direto',
           paredesM2: paredes ? paredesM2 : null,
-          tetoM2: teto ? tetoM2 : null,
+          tetoM2: teto || piso ? tetoM2 : null,
         })
       }
     >
@@ -315,7 +317,9 @@ function EmMetrosQuadrados({ p, g, aoResponder }: PropsDaPergunta) {
         {paredes ? (
           <CampoNumero rotulo="Paredes (m²)" valor={paredesM2} casas={2} aoMudar={setParedes} />
         ) : null}
-        {teto ? <CampoNumero rotulo="Teto (m²)" valor={tetoM2} casas={2} aoMudar={setTeto} /> : null}
+        {teto || piso ? (
+          <CampoNumero rotulo={rotulo} valor={tetoM2} casas={2} aoMudar={setTeto} />
+        ) : null}
       </div>
       <p className="nota">Informe a área que vai ser pintada, já sem portas e janelas.</p>
     </Formulario>
@@ -611,13 +615,14 @@ function Opcoes<T extends string>({
   valor: T;
   aoMudar: (valor: T) => void;
 }) {
+  const nome = useId();
   return (
     <fieldset>
       <legend>{legenda}</legend>
       <div className="opcoes">
         {opcoes.map(([opcao, rotulo]) => (
           <label key={opcao}>
-            <input type="radio" name={legenda} checked={valor === opcao} onChange={() => aoMudar(opcao)} />
+            <input type="radio" name={nome} checked={valor === opcao} onChange={() => aoMudar(opcao)} />
             {rotulo}
           </label>
         ))}
@@ -628,47 +633,83 @@ function Opcoes<T extends string>({
 
 function Pecas({ p, g, aoResponder }: PropsDaPergunta) {
   const elemento = p.alvo as Peca['elemento'];
-  const padrao = PECAS_PADRAO[elemento];
-  const atual = g.pecas.find((x) => x.elemento === elemento);
-  const [quantidade, setQuantidade] = useState(atual?.quantidade ?? 1);
-  const [larguraM, setLargura] = useState<number | null>(atual?.larguraM ?? padrao.larguraM);
-  const [alturaM, setAltura] = useState<number | null>(atual?.alturaM ?? padrao.alturaM);
-  const [material, setMaterial] = useState<Peca['material']>(atual?.material ?? padrao.material);
-  const [forma, setForma] = useState<Peca['forma']>(atual?.forma ?? padrao.forma);
-  const [estado, setEstado] = useState<Peca['estado']>(atual?.estado ?? 'boa');
-  const [acabamento, setAcabamento] = useState<Peca['acabamento']>(atual?.acabamento ?? 'esmalte');
+  const [lotes, setLotes] = useState<Peca[]>(() => {
+    const atuais = g.pecas.filter((x) => x.elemento === elemento);
+    if (atuais.length) return atuais;
+    return [{
+      ...PECAS_PADRAO[elemento],
+      id: `${elemento}-1`,
+      elemento,
+      quantidade: 1,
+      estado: 'boa',
+      acabamento: 'esmalte',
+    }];
+  });
+  const pode = lotes.every((x) => x.quantidade > 0 && positivo(x.larguraM) && positivo(x.alturaM));
 
+  return (
+    <Formulario pode={pode} aoEnviar={() => aoResponder(lotes)}>
+      {lotes.map((lote, i) => {
+        const campos = (
+          <CamposDoLote
+            key={lote.id}
+            lote={lote}
+            mudar={(dados) => setLotes((atuais) => editarLote(atuais, lote.id, dados))}
+          />
+        );
+        return lotes.length === 1 ? campos : (
+          <fieldset key={lote.id} className="campos">
+            <legend>Lote {i + 1}</legend>
+            {campos}
+          </fieldset>
+        );
+      })}
+    </Formulario>
+  );
+}
+
+export function editarLote(lotes: Peca[], id: string, dados: Partial<Peca>): Peca[] {
+  return lotes.map((lote) => {
+    if (lote.id !== id) return lote;
+    const novo = { ...lote, ...dados };
+    if (novo.material === 'ferro') novo.acabamento = 'esmalte';
+    else if (novo.estado === 'ferrugem') novo.estado = 'ruim';
+    return novo;
+  });
+}
+
+function CamposDoLote({ lote, mudar }: { lote: Peca; mudar: (dados: Partial<Peca>) => void }) {
+  const { elemento, quantidade, larguraM, alturaM, material, forma, estado, acabamento } = lote;
   const estados: [Peca['estado'], string][] = [
     ['nova', 'Nova'],
     ['boa', 'Boa'],
     ['ruim', 'Ruim'],
     ...(material === 'ferro' ? [['ferrugem', 'Com ferrugem'] as [Peca['estado'], string]] : []),
   ];
-  const mudarMaterial = (novo: Peca['material']) => {
-    setMaterial(novo);
-    // Ferrugem só existe em ferro.
-    if (novo === 'madeira' && estado === 'ferrugem') setEstado('ruim');
-  };
 
   return (
-    <Formulario
-      pode={quantidade > 0 && positivo(larguraM) && positivo(alturaM)}
-      aoEnviar={() =>
-        aoResponder({
-          quantidade,
-          larguraM,
-          alturaM,
-          material,
-          forma,
-          estado,
-          acabamento: material === 'ferro' ? 'esmalte' : acabamento,
-        })
-      }
-    >
-      <Contador rotulo="Quantidade" valor={quantidade} aoMudar={setQuantidade} maximo={50} />
+    <>
+      <Contador
+        rotulo="Quantidade"
+        valor={quantidade}
+        aoMudar={(quantidade) => mudar({ quantidade })}
+        maximo={50}
+      />
       <div className="grade-curta">
-        <CampoNumero rotulo="Largura (m)" valor={larguraM} casas={2} aoMudar={setLargura} />
-        <CampoNumero rotulo="Altura (m)" valor={alturaM} casas={2} aoMudar={setAltura} />
+        <CampoNumero
+          rotulo="Largura (m)"
+          valor={larguraM}
+          casas={2}
+          zeroVazio
+          aoMudar={(v) => mudar({ larguraM: v ?? 0 })}
+        />
+        <CampoNumero
+          rotulo="Altura (m)"
+          valor={alturaM}
+          casas={2}
+          zeroVazio
+          aoMudar={(v) => mudar({ alturaM: v ?? 0 })}
+        />
       </div>
       <Opcoes
         legenda="Material"
@@ -677,16 +718,16 @@ function Pecas({ p, g, aoResponder }: PropsDaPergunta) {
           ['ferro', 'Ferro'],
         ]}
         valor={material}
-        aoMudar={mudarMaterial}
+        aoMudar={(material) => mudar({ material })}
       />
-      <CampoEscolha rotulo="Formato" valor={forma} aoMudar={(v) => setForma(v as Peca['forma'])}>
+      <CampoEscolha rotulo="Formato" valor={forma} aoMudar={(v) => mudar({ forma: v as Peca['forma'] })}>
         {FORMAS[elemento].map(([valor, rotulo]) => (
           <option key={valor} value={valor}>
             {rotulo}
           </option>
         ))}
       </CampoEscolha>
-      <Opcoes legenda="Como está" opcoes={estados} valor={estado} aoMudar={setEstado} />
+      <Opcoes legenda="Como está" opcoes={estados} valor={estado} aoMudar={(estado) => mudar({ estado })} />
       {material === 'madeira' ? (
         <Opcoes
           legenda="Acabamento"
@@ -695,10 +736,10 @@ function Pecas({ p, g, aoResponder }: PropsDaPergunta) {
             ['verniz', 'Verniz'],
           ]}
           valor={acabamento}
-          aoMudar={setAcabamento}
+          aoMudar={(acabamento) => mudar({ acabamento })}
         />
       ) : null}
-    </Formulario>
+    </>
   );
 }
 

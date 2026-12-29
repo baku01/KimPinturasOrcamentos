@@ -6,17 +6,19 @@ import { lerConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { SEM_DIAGNOSTICO } from '../../guia/diagnostico';
 import type { Mudanca } from '../../guia/mudancas';
-import { novasRespostas, type Pergunta } from '../../guia/perguntas';
+import { novasRespostas, responder, type Pergunta } from '../../guia/perguntas';
+import type { Peca, RespostasGuia } from '../../guia/tipos';
 import type { RespostaConversa } from '../../ia/conversa';
 import { aplicarPrecos, type Cotacao, type Opcao } from '../../ia/cotacao';
 import { aplicarRegiao, novoOrcamento } from '../../padroes';
 import type { Orcamento, PerfilProfissional } from '../../tipos';
 import { trocarProvedor } from '../Config';
-import { textoDoTotal } from '../comum';
+import { dinheiro, textoDoTotal } from '../comum';
 import { avisoDaSugestao } from '../orcamento/Ia';
 import { conteudoDoPdf } from '../orcamento/regras';
 import { Pdf, usePdf } from '../orcamento/Resumo';
-import { Achados, Compositor, Falas } from './Chat';
+import { Achados, CartaoCotacao, Compositor, Falas } from './Chat';
+import { editarLote, Resposta } from './Respostas';
 import {
   DESFEITO,
   alternarOpcao,
@@ -110,7 +112,60 @@ const pergunta = (id: string, extra: Partial<Pergunta> = {}): Pergunta => ({
 
 const ultima = (o: Orcamento) => o.conversa?.at(-1);
 
+describe('respostas por botões', () => {
+  const campos = (p: Pergunta, g: RespostasGuia) =>
+    renderToStaticMarkup(createElement(Resposta, {
+      p, g, perfil, regiao: null, respondida: true,
+      aoResponder: () => {}, aoPerfil: () => {}, aoRegiao: () => {},
+    }));
+
+  it('N2: exige paredes e a medida compartilhada pelo teto e pelo piso', () => {
+    const quarto = comQuarto().orcamento.guia?.comodos[0];
+    if (!quarto) throw new Error('Faltou o quarto');
+    const p = pergunta(`tamanho:${quarto.id}`, { tipo: 'tamanho', alvo: quarto.id });
+    const direto = (elementos: RespostasGuia['elementos'], paredesM2: number | null, tetoM2: number | null) =>
+      campos(p, {
+        ...novasRespostas(), elementos,
+        comodos: [{ ...quarto, tamanho: { modo: 'direto', paredesM2, tetoM2 } }],
+      });
+    const faltaPiso = direto(['paredes-internas', 'pisos'], 30, null);
+    expect(faltaPiso).toContain('Piso (m²)');
+    expect(faltaPiso).toContain('disabled=""');
+    expect(direto(['paredes-internas', 'pisos'], 30, 12)).not.toContain('disabled=""');
+    expect(direto(['paredes-internas', 'tetos'], null, 12)).toContain('disabled=""');
+    const completo = direto(['paredes-internas', 'tetos', 'pisos'], 30, 12);
+    expect(completo).toContain('Teto e piso (m²)');
+    expect(completo.match(/<input /g)).toHaveLength(2);
+    expect(completo).not.toContain('disabled=""');
+  });
+
+  it('N3: edita um lote de portas e mantém os dois com os mesmos ids', () => {
+    const madeira: Peca = {
+      id: 'portas-1', elemento: 'portas', quantidade: 4, larguraM: 0.8, alturaM: 2.1,
+      material: 'madeira', forma: 'com-batente', estado: 'boa', acabamento: 'verniz',
+    };
+    const ferro: Peca = {
+      ...madeira, id: 'portas-2', quantidade: 2, material: 'ferro', acabamento: 'esmalte',
+    };
+    const p = pergunta('peca:portas', { tipo: 'peca', alvo: 'portas' });
+    const g: RespostasGuia = { ...novasRespostas(), elementos: ['portas'], pecas: [madeira, ferro] };
+    const html = campos(p, g);
+    expect(html.match(/Largura \(m\)/g)).toHaveLength(2);
+    expect(html.match(/>Continuar</g)).toHaveLength(1);
+    expect(campos(p, { ...g, pecas: [ferro] })).not.toContain('Lote 1');
+    const lotes = editarLote(g.pecas, madeira.id, { larguraM: 0.9 });
+    expect(responder(g, p.id, lotes).pecas).toEqual([{ ...madeira, larguraM: 0.9 }, ferro]);
+    expect(madeira.larguraM).toBe(0.8);
+  });
+});
+
 describe('uma mensagem', () => {
+  it('N11: anuncia a mesma frase de suposições que aparece na conversa', () => {
+    const t = turno(vazio(), resposta({ suposicoes: ['largura estimada.', 'altura de 2,6 m'] }));
+    const supostas = ultima(t.orcamento)?.supostos ?? [];
+    expect(t.anuncio).toContain(linhaDoSuposto(supostas));
+  });
+
   it('grava as duas falas, o que foi anotado e o passo que se desfaz', () => {
     const t = turno(
       vazio(),
@@ -207,6 +262,39 @@ describe('uma mensagem', () => {
 });
 
 describe('pedidos da mensagem', () => {
+  it('N7: não gera nem cota automaticamente após recusa ou mudança ignorada', () => {
+    const o = turno(comCidade(), resposta({
+      mudancas: [comodo('sala', 5, 4), comodo('quarto', 3, 3)],
+    })).orcamento;
+    const teto: Mudanca = {
+      tipo: 'elementos', comodo: 'sala', nome: null, incluir: ['tetos'], tirar: [],
+    };
+    for (const parte of [{ mudancas: [teto] }, { ignoradas: 1 }]) {
+      const pdf = turno(o, resposta({ ...parte, acao: 'gerar-pdf' }), null, ['p2', 'i2']);
+      expect(pdf.abrir).toBe('conta');
+      const notas = ultima(pdf.orcamento)?.recusados;
+      expect(notas?.[0]).toMatch(/edição avançada|não entendi/);
+      expect(notas).toContain(
+        'Não gerei o PDF porque parte do pedido não entrou. Se estiver certo assim, toque em Gerar PDF.',
+      );
+      const cotacao = turno(o, resposta({ ...parte, acao: 'cotar' }), null, ['p2', 'i2']);
+      expect(cotacao.cotar).toBe(false);
+      expect(cotacao.abrir).toBe('conta');
+      expect(cotacao.anuncio).toContain('toque em Cotar materiais');
+    }
+  });
+
+  it('C1: explica por que não há cotação quando o cliente compra tudo', () => {
+    const o = turno(comQuarto().orcamento, resposta({
+      mudancas: [{ tipo: 'material', quem: 'cliente', itens: 'tudo' }],
+    }), null, ['p2', 'i2']).orcamento;
+    const pedido = turno(o, resposta({ acao: 'cotar' }), null, ['p3', 'i3']);
+    expect(pedido.cotar).toBe(false);
+    expect(ultima(pedido.orcamento)?.recusados).toEqual([
+      'Todo o material está por conta do cliente. Não há o que cotar.',
+    ]);
+  });
+
   it('PDF sem nada no orçamento diz o que falta', () => {
     const t = turno(vazio(), resposta({ acao: 'gerar-pdf' }));
     expect(t.abrir).toBeNull();
@@ -329,6 +417,43 @@ const cartao = (cotacao: Cotacao, o = comQuarto().orcamento) =>
   }));
 
 describe('cotação', () => {
+  it('C6: com valor fechado mostra também o custo de material antes e depois', () => {
+    const o = { ...comQuarto().orcamento, valorFinal: 100000 };
+    const galao = opcao(3.6, 9000);
+    const antes = calcular(o);
+    const depois = calcular(aplicarPrecos(o, [galao]));
+    expect(depois.total).toBe(antes.total);
+    expect(depois.subtotalMateriais).not.toBe(antes.subtotalMateriais);
+    const html = cartao(cotacaoDe(galao), o);
+    expect(html).toContain(
+      `O custo do material vai de ${dinheiro(antes.subtotalMateriais)} para ${dinheiro(depois.subtotalMateriais)}.`,
+    );
+    expect(cartao(cotacaoDe(galao))).not.toContain('O custo do material vai de');
+  });
+
+  it('N12: a quarta oferta continua visível ao desmarcar sem abrir Ver mais', () => {
+    const quatro = [0.9, 1, 3.6, 18].map((tamanho) => opcao(tamanho, 9000));
+    const original = cotacaoDe(...quatro, opcao(3.6, 10800, false));
+    const html = cartao(alternarOpcao(original, 'sinapi:7356', 3));
+    expect(html.match(/type="checkbox"/g)).toHaveLength(4);
+    expect(html.match(/checked=""/g)).toHaveLength(3);
+    expect(html).toContain('18 L');
+    expect(html).toContain('Ver mais');
+  });
+
+  it('N13: mesmo sem cartão da nova busca, o passo de preços válido oferece Desfazer', () => {
+    const antes = comQuarto().orcamento;
+    const o = aplicarPrecos(antes, [opcao(3.6, 9000)]);
+    const ia = {
+      passo: { id: 'precos', antes, depois: o }, podeDesfazer: true, cotacao: null, esperando: null,
+      desfazer: () => {}, alternarPreco: () => {}, usarPrecos: () => {}, descartarCotacao: () => {},
+    };
+    const r = calcular(o);
+    expect(renderToStaticMarkup(createElement(CartaoCotacao, { o, r, ia }))).toContain('Desfazer</button>');
+    const invalido = { ...ia, podeDesfazer: false };
+    expect(renderToStaticMarkup(createElement(CartaoCotacao, { o, r, ia: invalido }))).toBe('');
+  });
+
   it('B6: identifica o produto de cada página', () => {
     const html = cartao(cotacaoDe(opcao(3.6, 9000), {
       ...opcao(3.6, 10800, false), produto: 'Outra tinta acrílica',

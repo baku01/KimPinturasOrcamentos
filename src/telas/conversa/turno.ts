@@ -286,9 +286,11 @@ export function alternarOpcao(cotacao: Cotacao, insumoId: string, n: number): Co
   const materiais = cotacao.materiais.map((m) => {
     const escolhida = m.opcoes[n];
     if (m.insumoId !== insumoId || !escolhida) return m;
-    const opcoes = m.opcoes.map((x, i) =>
-      x.tamanho === escolhida.tamanho ? { ...x, marcado: i === n && !x.marcado } : x,
-    );
+    const opcoes = m.opcoes.map((x, i) => {
+      if (i !== n && (!x.marcado || x.tamanho !== escolhida.tamanho)) return x;
+      // O controle que recebeu o toque ou perdeu a marca continua à vista.
+      return { ...x, marcado: i === n && !x.marcado, exibida: true };
+    });
     return { ...m, opcoes };
   });
   return { ...cotacao, materiais };
@@ -336,7 +338,7 @@ export const desfazerPasso = (o: Orcamento, passo: Passo, id: string): Orcamento
 export interface Turno {
   orcamento: Orcamento; // já com as duas mensagens
   passo: Passo | null;
-  abrir: 'pdf' | 'avisos' | 'lista' | null;
+  abrir: 'pdf' | 'avisos' | 'conta' | 'lista' | null;
   cotar: boolean; // o pedido já é a confirmação; sem cidade, quem chama pergunta antes
   anuncio: string;
 }
@@ -381,12 +383,20 @@ export function fecharTurno(a: {
   const g = novo.guia ?? novasRespostas();
   let abrir: Turno['abrir'] = null;
   let cotar = false;
+  const pedidoIncompleto = notas.length > 0;
   if (resposta.acao === 'gerar-pdf') {
     const lista = perguntas(g, { perfil, temRegiao: novo.regiao !== null });
     const r = calcular(novo);
     const falta = faltaParaOPdf(g, lista, r, temConta(novo));
+    if (pedidoIncompleto) {
+      notas.push(
+        'Não gerei o PDF porque parte do pedido não entrou. Se estiver certo assim, toque em Gerar PDF.',
+      );
+      if (temConta(novo)) abrir = 'conta';
+    } else if (!falta) {
+      abrir = avisosDaProposta(novo, r).length ? 'avisos' : 'pdf';
+    }
     if (falta) notas.push(falta);
-    else abrir = avisosDaProposta(novo, r).length ? 'avisos' : 'pdf';
   } else if (resposta.acao === 'lista-de-compras') {
     if (temConta(novo)) abrir = 'lista';
     else notas.push('A lista de compras aparece quando houver serviço no orçamento.');
@@ -394,8 +404,21 @@ export function fecharTurno(a: {
     resposta.acao === 'cotar' ||
     (a.aguardandoCidade && novo.regiao && resposta.acao === 'nenhuma')
   ) {
-    cotar = haMaterialParaCotar(calcular(novo));
-    if (!cotar) notas.push('Ainda não há material para cotar: conte o que vai pintar.');
+    const r = calcular(novo);
+    if (!haMaterialParaCotar(r)) {
+      notas.push(
+        r.materiais.some((m) => m.consumo > 0 && m.fornecedor === 'cliente')
+          ? 'Todo o material está por conta do cliente. Não há o que cotar.'
+          : 'Ainda não há material para cotar: conte o que vai pintar.',
+      );
+    } else if (pedidoIncompleto) {
+      notas.push(
+        'Não cotei porque parte do pedido não entrou. Se estiver certo assim, toque em Cotar materiais.',
+      );
+      abrir = 'conta';
+    } else {
+      cotar = true;
+    }
   }
 
   const [pessoa, ia] = ids;
@@ -409,6 +432,9 @@ export function fecharTurno(a: {
     passo: proximo,
     abrir,
     cotar,
-    anuncio: [resposta.texto, ...feitas, ...notas].join('. ').replace(/([.!?…])\. /g, '$1 '),
+    anuncio: [resposta.texto, ...feitas, supostas.length ? linhaDoSuposto(supostas) : '', ...notas]
+      .filter(Boolean)
+      .join('. ')
+      .replace(/([.!?…])\. /g, '$1 '),
   };
 }

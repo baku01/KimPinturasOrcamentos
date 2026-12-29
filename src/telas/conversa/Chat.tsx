@@ -251,34 +251,52 @@ export function Conta({ o, r, ia, pdf }: {
   );
 }
 
-export function CartaoCotacao({ ia, o, r }: { ia: IA; o: Orcamento; r: Resultado }) {
+export function CartaoCotacao({ ia, o, r }: {
+  ia: Pick<
+    IA,
+    | 'cotacao'
+    | 'passo'
+    | 'podeDesfazer'
+    | 'desfazer'
+    | 'alternarPreco'
+    | 'esperando'
+    | 'usarPrecos'
+    | 'descartarCotacao'
+  >;
+  o: Orcamento;
+  r: Resultado;
+}) {
   const { cotacao } = ia;
-  if (!cotacao) return null;
+  const desfazer = ia.podeDesfazer && ia.passo?.id === 'precos' ? (
+    <button type="button" className="com-icone" title="Desfazer preços aplicados" onClick={ia.desfazer}>
+      <Icone nome="desfazer" />
+      Desfazer
+    </button>
+  ) : null;
+  if (!cotacao) return desfazer;
   if (cotacao.estado === 'usados') {
     return (
       <div className="cartao cotacao" role="group" aria-label="Cotação">
         <p>
           Preços aplicados. O total foi de {cotacao.de} para {cotacao.para}.
         </p>
-        {ia.podeDesfazer && ia.passo?.id === 'precos' ? (
-          <button type="button" className="com-icone" onClick={ia.desfazer}>
-            <Icone nome="desfazer" />
-            Desfazer
-          </button>
-        ) : null}
+        {desfazer}
       </div>
     );
   }
   return (
-    <Achados
-      o={o}
-      r={r}
-      alternar={ia.alternarPreco}
-      cotacao={cotacao.cotacao}
-      cidade={cotacao.cidade}
-      aoUsar={ia.esperando ? null : ia.usarPrecos}
-      aoDescartar={ia.descartarCotacao}
-    />
+    <>
+      <Achados
+        o={o}
+        r={r}
+        alternar={ia.alternarPreco}
+        cotacao={cotacao.cotacao}
+        cidade={cotacao.cidade}
+        aoUsar={ia.esperando ? null : ia.usarPrecos}
+        aoDescartar={ia.descartarCotacao}
+      />
+      {desfazer}
+    </>
   );
 }
 
@@ -332,9 +350,15 @@ export function Achados({
         </p>
       ))}
       {comPreco.length ? (
-        <p aria-live="polite" aria-atomic="true">
-          Com estes preços o total vai de {textoDoTotal(r)} para {textoDoTotal(previsao)}.
-        </p>
+        <div aria-live="polite" aria-atomic="true">
+          <p>Com estes preços o total vai de {textoDoTotal(r)} para {textoDoTotal(previsao)}.</p>
+          {o.valorFinal !== undefined && o.valorFinal !== null ? (
+            <p>
+              O custo do material vai de {dinheiro(r.subtotalMateriais)} para{' '}
+              {dinheiro(previsao.subtotalMateriais)}.
+            </p>
+          ) : null}
+        </div>
       ) : null}
       <div className="acoes">
         <button
@@ -365,7 +389,8 @@ function Material({
   const [todas, setTodas] = useState(false);
   const produto = useId();
   const { nome, consumo, unidade, opcoes } = material;
-  const ocultas = !todas && opcoes.slice(OPCOES_A_VISTA).some((x) => !x.marcado);
+  const visivel = (x: Opcao, n: number) =>
+    todas || n < OPCOES_A_VISTA || x.marcado || 'exibida' in x;
   const quantidade = unidade === 'un' ? Math.ceil(consumo) : consumo;
 
   return (
@@ -376,7 +401,7 @@ function Material({
       </p>
       <ul>
         {opcoes.map((x, n) => {
-          if (!todas && n >= OPCOES_A_VISTA && !x.marcado) return null;
+          if (!visivel(x, n)) return null;
           const link = x.url === null ? null : linkSeguro(x.url);
           return (
             <li key={`${x.tamanho}:${x.loja ?? ''}:${n}`}>
@@ -412,7 +437,7 @@ function Material({
           );
         })}
       </ul>
-      {ocultas ? (
+      {opcoes.some((x, n) => !visivel(x, n)) ? (
         <button type="button" className="discreto" onClick={() => setTodas(true)}>
           Ver mais
         </button>

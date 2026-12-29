@@ -154,8 +154,8 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   const [porBotoes, setPorBotoes] = useState(() => !o.conversa?.length && o.guia !== undefined);
 
   const aoAbrir = (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => {
-    if (destino === 'avisos') {
-      setTimeout(() => irAte('pdf-total'), 100);
+    if (destino === 'avisos' || destino === 'conta') {
+      setTimeout(() => irAte(destino === 'conta' ? 'conta' : 'pdf-total'), 100);
       return;
     }
     if (destino === 'pdf') void pdf.gerar(novo, false);
