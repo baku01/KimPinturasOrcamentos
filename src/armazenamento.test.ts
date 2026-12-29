@@ -10,12 +10,14 @@ import {
   gravarRascunho,
   guardarChave,
   guardarMenuRecolhido,
+  guardarTextoDaConversa,
   importarDados,
   itensIgnorados,
   lerChave,
   lerConfig,
   lerMenuRecolhido,
   lerRascunho,
+  lerTextoDaConversa,
   listar,
   listarRascunhos,
   obter,
@@ -238,6 +240,61 @@ describe('orçamentos', () => {
     };
     salvar(o);
     expect(obter(o.id)?.insumos[0]?.embalagens[0]?.preco.origem).toMatchObject({ url: null });
+  });
+});
+
+describe('texto não enviado', () => {
+  it('guarda um texto por ID só na aba e remove o registro ao esvaziar', () => {
+    guardarTextoDaConversa('a', ' Primeira linha\nSegunda linha ');
+    guardarTextoDaConversa('b', 'Outra conversa');
+
+    expect(lerTextoDaConversa('a')).toBe(' Primeira linha\nSegunda linha ');
+    expect(lerTextoDaConversa('b')).toBe('Outra conversa');
+    expect(lerTextoDaConversa('nova')).toBe('');
+    expect(local.length).toBe(0);
+
+    vi.stubGlobal('sessionStorage', new ArmazenamentoFalso());
+    expect(lerTextoDaConversa('a')).toBe('');
+    vi.stubGlobal('sessionStorage', sessao);
+
+    guardarTextoDaConversa('a', '');
+    expect(sessao.length).toBe(1);
+    expect(lerTextoDaConversa('a')).toBe('');
+    expect(lerTextoDaConversa('b')).toBe('Outra conversa');
+  });
+
+  it('fica fora do orçamento e da exportação e some ao excluir', () => {
+    salvar(exemplo('a'));
+    guardarTextoDaConversa('a', 'Texto privado');
+    guardarTextoDaConversa('b', 'Outro texto');
+
+    expect(obter('a')).toEqual(exemplo('a'));
+    expect(exportarDados()).not.toContain('Texto privado');
+
+    excluir('a');
+    expect(lerTextoDaConversa('a')).toBe('');
+    expect(lerTextoDaConversa('b')).toBe('Outro texto');
+  });
+
+  it('só apaga com o rascunho se não houver um orçamento salvo', () => {
+    salvar(exemplo('a'));
+    for (const id of ['a', 'b']) {
+      gravarRascunho(exemplo(id));
+      guardarTextoDaConversa(id, 'Em edição');
+      apagarRascunho(id);
+    }
+    expect(lerTextoDaConversa('a')).toBe('Em edição');
+    expect(lerTextoDaConversa('b')).toBe('');
+  });
+
+  it('tolera falta de espaço e indisponibilidade da sessão', () => {
+    sessao.cheio = true;
+    expect(() => guardarTextoDaConversa('a', 'Em edição')).not.toThrow();
+    expect(lerTextoDaConversa('a')).toBe('');
+
+    vi.stubGlobal('sessionStorage', undefined);
+    expect(lerTextoDaConversa('a')).toBe('');
+    expect(() => guardarTextoDaConversa('a', '')).not.toThrow();
   });
 });
 

@@ -38,6 +38,7 @@ export class ErroArmazenamento extends Error {
 const PREFIXO_ORCAMENTO = 'orc:v1:orcamento:';
 const CHAVE_CONFIG = 'orc:v1:config';
 const PREFIXO_RASCUNHO = 'orc:v1:rascunho:';
+const chaveDoTextoDaConversa = (id: string) => `orc:v1:texto-conversa:${id}`;
 const FORMATO_COPIA = 'orcamentos-de-pintura';
 const MAX_MENSAGENS = 200;
 const MAX_TEXTO_MENSAGEM = 2000;
@@ -527,7 +528,26 @@ export function salvar(o: Orcamento): void {
 }
 
 export function excluir(id: string): void {
+  guardarTextoDaConversa(id, '');
   remover('localStorage', PREFIXO_ORCAMENTO + id);
+}
+
+// O texto ainda não enviado fica separado do orçamento e só dura nesta aba.
+export function lerTextoDaConversa(id: string): string {
+  return ler('sessionStorage', chaveDoTextoDaConversa(id)) ?? '';
+}
+
+export function guardarTextoDaConversa(id: string, texto: string): void {
+  const chave = chaveDoTextoDaConversa(id);
+  if (texto === '') {
+    remover('sessionStorage', chave);
+    return;
+  }
+  try {
+    gravar('sessionStorage', chave, texto);
+  } catch {
+    // Se a sessão não puder gravar, o campo continua funcionando em memória.
+  }
 }
 
 // --- rascunhos ------------------------------------------------------------
@@ -558,6 +578,8 @@ export function gravarRascunho(o: Orcamento): boolean {
 }
 
 export function apagarRascunho(id: string): void {
+  // Salvar ou descartar alterações mantém a conversa se o orçamento ainda existe.
+  if (ler('localStorage', PREFIXO_ORCAMENTO + id) === null) guardarTextoDaConversa(id, '');
   remover('localStorage', PREFIXO_RASCUNHO + id);
 }
 
@@ -568,7 +590,9 @@ export function rascunhosIlegiveis(): number {
 
 export function apagarRascunhosIlegiveis(): void {
   for (const chave of chavesCom(PREFIXO_RASCUNHO)) {
-    if (!interpretar(ler('localStorage', chave), esquemaOrcamento)) remover('localStorage', chave);
+    if (!interpretar(ler('localStorage', chave), esquemaOrcamento)) {
+      apagarRascunho(chave.slice(PREFIXO_RASCUNHO.length));
+    }
   }
 }
 

@@ -1,7 +1,13 @@
 // A ligação da conversa com o provedor: manda, cota, espera, para e desfaz. As contas de cada
 // passo são de turno.ts.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { lerChave, lerConfig, salvarConfig } from '../../armazenamento';
+import {
+  guardarTextoDaConversa,
+  lerChave,
+  lerConfig,
+  lerTextoDaConversa,
+  salvarConfig,
+} from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { marcarPesquisa } from '../../guia/entrevista';
 import { MODELO } from '../../ia';
@@ -60,6 +66,7 @@ export function useIA({
   perfil,
   guardar,
   aoEnviar,
+  identificarConversa,
   aoAbrir,
   aoPedirCidade,
   aguardandoCidade,
@@ -69,11 +76,13 @@ export function useIA({
   perfil: PerfilProfissional | null;
   guardar: (novo: Orcamento) => void;
   aoEnviar: () => void;
+  identificarConversa: () => void;
   aoAbrir: (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => void;
   aoPedirCidade: () => void;
   aguardandoCidade: boolean;
 }) {
-  const [texto, atualizarTexto] = useState('');
+  const [texto, atualizarTexto] = useState(() => lerTextoDaConversa(o.id));
+  const textoAtual = useRef(texto);
   const [esperando, setEsperando] = useState<Espera | null>(null);
   const [aviso, setAviso] = useState('');
   const [removidos, setRemovidos] = useState(0);
@@ -82,8 +91,11 @@ export function useIA({
   const [avisoPendente, setAvisoPendente] = useState(() => !lerConfig().avisoIaVisto);
 
   const setTexto = (valor: string) => {
-    marcarPendenciaDeAtualizacao('texto', valor !== '');
+    textoAtual.current = valor;
     atualizarTexto(valor);
+    marcarPendenciaDeAtualizacao('texto', valor !== '');
+    guardarTextoDaConversa(o.id, valor);
+    if (valor !== '') identificarConversa();
   };
 
   const mostrarCotacao = (valor: CotacaoNaTela | null) => {
@@ -97,16 +109,16 @@ export function useIA({
     atual.current = { o, perfil, aoAbrir };
   }, [o, perfil, aoAbrir]);
   const pedido = useRef<AbortController | null>(null);
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    marcarPendenciaDeAtualizacao('texto', textoAtual.current !== '');
+    return () => {
       pedido.current?.abort();
       pedido.current = null;
       marcarPedidoIa(false);
       marcarPendenciaDeAtualizacao('texto', false);
       marcarPendenciaDeAtualizacao('cotacao', false);
-    },
-    [],
-  );
+    };
+  }, []);
 
   /** null se já há um pedido (dois toques valem um) ou se a chave foi apagada. */
   const comecar = (): { controle: AbortController; chave: string } | null => {
@@ -243,8 +255,8 @@ export function useIA({
     // O texto volta se nada for aplicado, sem apagar o que se escreveu enquanto isso.
     const devolver = () => {
       if (pedido.current !== controle) return;
-      marcarPendenciaDeAtualizacao('texto', true);
-      atualizarTexto((t) => (t ? `${digitado}\n${t}` : digitado));
+      const restante = textoAtual.current;
+      setTexto(restante ? `${digitado}\n${restante}` : digitado);
     };
     if (!pronta) setTexto('');
     setRemovidos(limpo.removidos);
