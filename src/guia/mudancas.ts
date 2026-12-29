@@ -17,6 +17,7 @@ import {
   COMODOS,
   CONDICOES,
   EQUIPE_DITA,
+  ESTADO_PERDIDO,
   LADO_MEDIDO,
   TINTA_CLIENTE,
   TINTA_PROFISSIONAL,
@@ -1513,6 +1514,15 @@ export function aplicarMudancas(
     p,
     comodos.filter((m) => m.acao === 'tirar'),
   );
+  for (const e of ['paredes-internas', 'tetos'] as const) {
+    if (inicial.elementos.includes(e) || !p.r.elementos.includes(e)) continue;
+    if (!p.r.respondidas.includes(ESTADO_PERDIDO + e)) continue;
+    p.recusadas.push(
+      e === 'paredes-internas'
+        ? 'As paredes voltaram ao orçamento. Diga de novo como elas estão.'
+        : 'Os tetos voltaram ao orçamento. Diga de novo como eles estão.',
+    );
+  }
 
   for (const m of de('moveis')) {
     if (p.r.comodos.length === 0) {

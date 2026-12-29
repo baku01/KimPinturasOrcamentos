@@ -157,6 +157,7 @@ export const EQUIPE_DITA = 'equipe-dita';
 export const TINTA_CLIENTE = 'tinta-cliente';
 export const TINTA_PROFISSIONAL = 'tinta-profissional';
 export const LADO_MEDIDO = 'lado-medido:';
+export const ESTADO_PERDIDO = 'estado-perdido:';
 // Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
 export const MEDIDA_DITA = 'medida-dita:';
 
@@ -740,6 +741,8 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       }
       return {
         ...r,
+        respondidas:
+          alvo === outra.id ? [...r.respondidas, `${MEDIDA_DITA}${primeira.id}:todos`] : r.respondidas,
         externas: externas.filter((x) => x !== outra).map((x) => {
           if (x.id !== outra.elemento) return x;
           const areaM2 = Math.round((areaExterna(x) + areaExterna(outra)) * 100) / 100;
@@ -818,6 +821,13 @@ function trocarSuperficie(antes: RespostasGuia, r: RespostasGuia): RespostasGuia
   if (antes.elementos.includes('paredes-internas') === r.elementos.includes('paredes-internas')) {
     return r;
   }
+  const respondidas = r.respondidas.filter((id) => {
+    if (id.startsWith(TETO_GERAL)) return false;
+    const [nome = '', alvo] = id.split(':');
+    return !DO_DIAGNOSTICO.includes(nome) || r.externas.some((a) => a.id === alvo);
+  });
+  const voltamParedes = r.elementos.includes('paredes-internas');
+  const perdido = ESTADO_PERDIDO + (voltamParedes ? 'tetos' : 'paredes-internas');
   const resumir = (
     d: Diagnostico | null,
     outra: Teto | null,
@@ -831,10 +841,11 @@ function trocarSuperficie(antes: RespostasGuia, r: RespostasGuia): RespostasGuia
       }
     }
     // O estado não cabe na resposta curta. Na dúvida, aguardar a confirmação pelos botões.
-    return { teto: outra === 'umidade' ? 'umidade' : null };
+    if (outra === 'umidade') return { teto: 'umidade' };
+    if (!respondidas.includes(perdido)) respondidas.push(perdido);
+    return { teto: null };
   };
   const geral = resumir(antes.paredes, antes.teto);
-  const voltamParedes = r.elementos.includes('paredes-internas');
   const restaurar = (d: Diagnostico, teto: Teto | null): Diagnostico =>
     voltamParedes && teto === 'bom'
       ? { ...d, condicoes: [{ condicao: 'conservada', parte: 100 }] }
@@ -856,11 +867,7 @@ function trocarSuperficie(antes: RespostasGuia, r: RespostasGuia): RespostasGuia
         tetoParte: local.tetoParte,
       };
     }),
-    respondidas: r.respondidas.filter((id) => {
-      if (id.startsWith(TETO_GERAL)) return false;
-      const [nome = '', alvo] = id.split(':');
-      return !DO_DIAGNOSTICO.includes(nome) || r.externas.some((a) => a.id === alvo);
-    }),
+    respondidas,
   };
 }
 
@@ -982,6 +989,7 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     respondidas: r.respondidas.filter(
       (id) =>
         id.startsWith(GERADO) ||
+        (id.startsWith(ESTADO_PERDIDO) && r.comodos.length > 0) ||
         (id.startsWith(TETO_GERAL) && r.comodos.some((c) => c.teto && id === TETO_GERAL + c.id)) ||
         (id.startsWith(MEDIDA_DITA) &&
           [...r.comodos, ...r.externas].some((x) => id.startsWith(`${MEDIDA_DITA}${x.id}:`))) ||
@@ -1004,6 +1012,9 @@ export function responder(
   const p = perguntas(r, { perfil: null, temRegiao: false }).find((x) => x.id === id);
   if (!p) return r;
   const gravado = gravar(r, p, valor);
+  const estadoInterno = id.startsWith('estado') && !r.externas.some((a) => a.id === p.alvo);
+  const superficie =
+    estadoInterno && r.elementos.includes('paredes-internas') ? 'paredes-internas' : 'tetos';
   const medidas =
     p.tipo === 'tamanho' || p.tipo === 'area'
       ? camposMedidos.map((campo) => `${MEDIDA_DITA}${p.alvo}:${campo}`)
@@ -1020,6 +1031,7 @@ export function responder(
       ...gravado.respondidas.filter(
         (x) =>
           x !== id &&
+          !((estadoInterno || id.startsWith('teto')) && x === ESTADO_PERDIDO + superficie) &&
           !(p.id.startsWith('teto:') && x === TETO_GERAL + p.alvo) &&
           !(novaUmidade && x === 'conserto-umidade') &&
           !(p.tipo === 'tamanho' && x.startsWith(`${LADO_MEDIDO}${p.alvo}:`)),

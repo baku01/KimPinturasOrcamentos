@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { calcular } from '../calculo';
 import { INSTRUCOES_CONVERSA } from '../ia/conversa';
 import { aplicarRegiao, novoOrcamento } from '../padroes';
-import { gerarPdf, gerarPdfLista } from '../pdf';
+import { gerarPdf, gerarPdfLista, montarDocumento } from '../pdf';
 import type { Orcamento, PerfilProfissional, Servico } from '../tipos';
 import { pinturaDoComodo } from './diagnostico';
 import { montar } from './montar';
@@ -978,6 +978,19 @@ describe('correções na mesma obra', () => {
     expect(soma.orcamento.ambientes[0]?.medidas).toMatchObject({ areaM2: 35 });
   });
 
+  it('N5: a soma igual à área original corrige o ajuste na conta e no PDF', () => {
+    const o = aplicar([muro, cliente]).orcamento;
+    const medidas = { tipo: 'area' as const, areaM2: 14 };
+    const ajustado = { ...o, ambientes: o.ambientes.map((a) => ({ ...a, medidas })) };
+    const { orcamento, feitas } = aplicar([{ ...muro, larguraM: 5 }], ajustado);
+    expect(feitas).toContain('Muro: 24 m²');
+    const r = calcular(orcamento);
+    const id = doLugar(orcamento, 'muro', 'pintura-parede-externa')?.id;
+    expect(r.areas.find((a) => a.servicoId === id)?.areaM2).toBe(24);
+    const pdf = montarDocumento(orcamento, r, '2000-01-01', { detalhado: true });
+    expect(JSON.stringify(pdf.content)).toContain('Área informada: 24 m²');
+  });
+
   it('N6: problema geral alcança a sala sem apagar o mofo local', () => {
     const sala = aplicar([
       medido('sala', 4, 3), estado(['mofo'], { comodo: 'sala', parte: 'pontos' }),
@@ -997,6 +1010,30 @@ describe('correções na mesma obra', () => {
     expect(todos.servicos.some((s) => s.superficie === 'teto')).toBe(false);
     const sim = responder(todos.guia ?? novasRespostas(), 'conserto-umidade', 'sim');
     expect(doLugar(montar(todos, sim, perfil), 'sala-1', 'tratamento-mofo')?.parteArea).toBe(0.25);
+  });
+
+  it('N15: só pede de novo o estado perdido se a volta não trouxer a resposta', () => {
+    const sala = medido('sala', 4, 3);
+    const paredes: De<'elementos'> = { ...ambos, incluir: ['paredes-internas'] };
+    const teto: De<'elementos'> = { ...ambos, incluir: ['tetos'] };
+    const nova = estado(['nova']);
+    const inicial = aplicar([
+      ambos, sala, nova, estado(['conservada'], { onde: 'teto' }), cliente,
+    ]).orcamento;
+    const soTeto = aplicar([{ ...teto, tirar: ['paredes-internas'] }], inicial).orcamento;
+    expect(aplicar([paredes], soTeto).recusadas).toEqual([
+      'As paredes voltaram ao orçamento. Diga de novo como elas estão.',
+    ]);
+    const resposta = aplicar([paredes, nova], soTeto);
+    expect(resposta.recusadas).toEqual([]);
+    expect(doLugar(resposta.orcamento, 'sala-1', 'selador-interno')).toBeDefined();
+
+    const tetoNovo = aplicar([teto, sala, estado(['nova'], { onde: 'teto' })]).orcamento;
+    const primeira = aplicar([{ ...paredes, tirar: ['tetos'] }], tetoNovo);
+    expect(primeira.recusadas).toEqual([]);
+    expect(aplicar([teto], primeira.orcamento).recusadas).toEqual([
+      'Os tetos voltaram ao orçamento. Diga de novo como eles estão.',
+    ]);
   });
 
   it('N9: repetir a medida do guia corrige só o lado citado na conversa', () => {
