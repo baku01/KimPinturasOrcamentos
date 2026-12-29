@@ -352,14 +352,14 @@ describe('configuração', () => {
       },
       avisoIaVisto: true,
     };
-    const antigos = { anthropic: 'claude-opus-5-6', openai: 'gpt-6-luna' };
+    const antigos = { anthropic: 'claude-opus-5-6', openai: 'gpt-6.3-astra' };
     local.setItem('orc:v1:config', JSON.stringify({ ...resto, modelos: antigos }));
 
     expect(lerConfig()).toEqual(resto);
     salvarConfig(lerConfig());
     expect(JSON.parse(local.getItem('orc:v1:config') ?? '')).toEqual({
       ...resto,
-      modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.3-astra' },
+      modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
     });
   });
 

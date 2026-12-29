@@ -45,7 +45,7 @@ const NOME: Record<Provedor, string> = {
 /** A única opção que o seletor "Modelo" mostra, travado. */
 const OPCAO_DO_MODELO: Record<Provedor, string> = {
   anthropic: 'Sonnet 5.6, esforço alto',
-  openai: 'GPT-6.3-Astra, esforço alto',
+  openai: 'GPT-6.2 Sol, esforço alto',
 };
 
 const PAGINA_DA_LATA = 'https://tintas.exemplo.invalid/lata';
@@ -342,12 +342,16 @@ for (const provedor of ['anthropic', 'openai'] as const) {
     expect(atual.perfil.diaria).toBe(20000);
 
     // Uma aba na versão anterior regrava os modelos dela.
+    const anteriores = provedor === 'openai'
+      ? { ...MODELO, openai: 'gpt-6.3-astra' }
+      : { ...MODELO, anthropic: 'claude-opus-5-6' };
     await page.evaluate(
       (config) => localStorage.setItem('orc:v1:config', JSON.stringify(config)),
-      { ...atual, modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6-luna' } },
+      { ...atual, avisoIaVisto: true, modelos: anteriores },
     );
     await page.goto('./#/');
     await page.reload();
+    expect((await gravada(page)).modelos).toEqual(anteriores);
     await campo(page, 'Conte a obra do seu jeito').fill('quarto 4 por 3');
     await botao(page, 'Enviar').click();
     await expect(page.locator('main')).toContainText('O provedor recusou a chave.');

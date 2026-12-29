@@ -264,7 +264,7 @@ que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_tur
 `Authorization: Bearer`, limite de 20 min:
 
 ```json
-{ "model": "gpt-6.3-astra", "stream": true, "store": false, "max_output_tokens": 64000,
+{ "model": "gpt-6.2-sol", "stream": true, "store": false, "max_output_tokens": 64000,
   "max_tool_calls": 6, "reasoning": { "effort": "high" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
@@ -292,7 +292,7 @@ Erros:
 - Cancelar aborta a leitura na hora: `cancelado`.
 - Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
 
-Modelo fixo: `gpt-6.3-astra`, esforço alto. Nenhum modelo Codex.
+Modelo fixo: `gpt-6.2-sol`, esforço alto. Nenhum modelo Codex.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 
