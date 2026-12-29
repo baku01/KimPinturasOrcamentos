@@ -44,6 +44,10 @@ e a IA escolhe as palavras. Assim ela nunca esquece uma pergunta nem repete a qu
 8. **Depois da pesquisa** a pessoa confere e toca em "Usar estes preços". É a única confirmação: preço
    lido na internet pode estar errado. Em seguida o app oferece o PDF.
 
+Orçamento feito na edição avançada, com serviços e sem guia, não tem entrevista nem pesquisa
+automática: a conversa ajusta o que existe e "Cotar" segue por toque. Marcar a pesquisa nunca cria
+um guia. A pesquisa pedida por toque ou por escrito também conta como a do orçamento.
+
 ## 2. O que a IA nunca faz
 
 1. Não dá total, área, litros, horas, dias nem preço. Se perguntarem, o app responde com o que
