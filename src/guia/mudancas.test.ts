@@ -1470,12 +1470,23 @@ describe('correções na mesma obra', () => {
 describe('o que vai e o que volta da IA', () => {
   it('os exemplos das instruções passam com os campos omitidos', () => {
     const listas = [...INSTRUCOES_CONVERSA.matchAll(/-> (?:mudancas: )?(\[\{.*?\}\])/g)];
-    expect(listas).toHaveLength(6);
+    expect(listas).toHaveLength(8);
     const itens = listas.flatMap(
       (achado) => JSON.parse(achado[1] ?? '[]') as unknown[],
     );
     expect(itens.length).toBeGreaterThanOrEqual(10);
-    expect(lerMudancas(itens).ignoradas).toBe(0);
+    const lidas = lerMudancas(itens);
+    expect(lidas.ignoradas).toBe(0);
+    expect(lidas.mudancas).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        tipo: 'peca', acao: 'incluir', peca: 'portoes', quantidade: 1,
+        material: 'ferro', larguraM: 3, alturaM: 2, estado: 'ferrugem',
+      }),
+      expect.objectContaining({
+        tipo: 'area-externa', acao: 'incluir', area: 'outros', nome: 'Pergolado',
+        material: 'madeira', areaM2: 12, estadoPeca: 'boa', acabamento: 'verniz',
+      }),
+    ]));
   });
 
   it('omitido dá o mesmo que completo, e chave desconhecida só é retirada', () => {

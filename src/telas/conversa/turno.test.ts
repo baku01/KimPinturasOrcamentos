@@ -437,12 +437,33 @@ describe('entrevista', () => {
     expect(turno(t.orcamento, cidade, null, ['p3', 'i3']).cotar).toBe(true);
   });
 
-  it.each(['Não sei', 'tanto faz', 'pula'])('entende “%s” mesmo sem número devolvido', (mensagem) => {
+  it.each(['Não sei', 'tanto faz', 'pula'])('“%s” sem número não pula a pergunta inicial', (mensagem) => {
     const t = fecharTurno({
       o: vazio(), mensagem, resposta: resposta(), perfil, passo: null, ids: ['p1', 'i1'],
     });
-    expect(ultima(t.orcamento)?.pergunta).toBe('O que vai pintar?');
-    expect(t.orcamento.guia?.respondidas).not.toContain('imovel');
+    expect(ultima(t.orcamento)).toMatchObject({
+      perguntaId: 'elementos',
+      pergunta: 'O que vai pintar?',
+      texto: 'Sem isso não dá para montar o orçamento.',
+    });
+    expect(t.orcamento.guia).toBeUndefined();
+  });
+
+  it.each(['Não sei', 'tanto faz', 'pula'])('“%s” sem número pula o tipo de imóvel', (mensagem) => {
+    const guia = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const o = { ...vazio(), guia };
+    expect(pedidoDaConversa(o, mensagem, perfil).ultima?.id).toBe('imovel');
+
+    const t = fecharTurno({
+      o, mensagem, resposta: resposta(), perfil, passo: null, ids: ['p1', 'i1'],
+    });
+    expect(t.orcamento.guia).toMatchObject({
+      elementos: ['paredes-internas'],
+      imovel: null,
+      respondidas: expect.arrayContaining(['elementos', PULADA + 'imovel']),
+    });
+    expect(filaDaEntrevista(t.orcamento, perfil)[0]?.id).toBe('comodos');
+    expect(ultima(t.orcamento)).toMatchObject({ perguntaId: 'comodos', pergunta: 'Quais cômodos?' });
   });
 
   it('o fim da fila ignora outra pergunta da IA e uma recusa impede a pesquisa', () => {
