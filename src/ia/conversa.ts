@@ -46,14 +46,17 @@ export interface Uso {
 
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const CONTATO_OU_DOCUMENTO = /((?<!\p{L})(?:zap|whats(?:app)?|telefone|celular|fone|contato|cpf|cnpj|rg)(?!\p{L})(?:\s+é)?[\p{P}\p{S}\s]*?)(?:[+(]\s*)?\d(?:[\p{P}\p{S}\s]*\d)*/giu;
-const UNIDADE_MEDIDA = /(?:cm|cent[ií]metros?|m[²2]?|metros?(?: quadrados?)?|litros?|l|kg|quilos?)(?!\p{L})/iu;
+const UNIDADE_MEDIDA = /(?:cm[²2]?|cent[ií]metros?|m[²2]?|metros?(?: quadrados?)?|litros?|l|kg|quilos?)(?!\p{L})/iu;
 const UNIDADE_OBRA = UNIDADE_MEDIDA.source + '|reais|real|di[áa]rias?|R\\$';
 const UNIDADE_ANTES = new RegExp('(?<!\\p{L})(?:' + UNIDADE_OBRA + ')[ \\t]*:?[ \\t]*$', 'iu');
 const UNIDADE_DEPOIS = new RegExp('^[ \\t]*(?:' + UNIDADE_OBRA + ')(?!\\p{L})', 'iu');
-const DDD_OU_DOCUMENTO = /^(?:(?:55)?[1-9]\d{9,10}|\d{11}|\d{14})$/;
+// Procura cada formato antes de juntar números vizinhos. O 2 de m2 ou cm2 pertence à unidade.
+const TELEFONE_COM_DDD = /(?:(?<!\d)|(?<=m2))(?:\+?55[ \t-]*)?(?:\([1-9]\d\)|(?<!m)[1-9]\d)[ \t.-]*(?:9[ \t.-]*)?(?:\d{4}[ \t.-]*\d{4}|\d{2}(?:[ \t.-]+\d{2}){3})(?!\d)/giu;
+const CPF_OU_CNPJ = /(?:(?<![\dm])|(?<=m2))(?:\d{3}[. \t]?\d{3}[. \t]?\d{3}[- \t]?\d{2}|\d{2}[. \t]?\d{3}[. \t]?\d{3}[/ \t]?\d{4}[- \t]?\d{2})(?!\d)/giu;
+const FAIXA_EM_MILHARES = /^\d{1,3}\.\d{3}[ \t]*[-–][ \t]*\d{1,3}\.\d{3}$/;
 // CPF, CNPJ, telefone e CEP têm pelo menos oito dígitos. Aceita separadores irregulares.
 // A faixa em reais tem a mesma forma de um telefone sem DDD.
-const DADO_NUMERICO = /R\$[ \t]*\d[\d.,]*(?:[ \t]*[-–][ \t]*\d[\d.,]*)?|(?:[+(][ \t]*)?\d(?:[\p{P} \t+]*\d){7,}/gu;
+const DADO_NUMERICO = /R\$[ \t]*\d[\d.,]*(?:[ \t]*[-–][ \t]*\d[\d.,]*)?|(?<!m)(?:[+(][ \t]*)?\d(?:[\p{P} \t+]*\d){7,}/giu;
 
 function medidaSeguinte(trecho: string, depois: string) {
   if (!UNIDADE_DEPOIS.test(depois)) return '';
@@ -82,14 +85,11 @@ export function limparTextoDaPessoa(
     const medida = medidaSeguinte(trecho.slice(rotulo.length), livre.slice(i + trecho.length));
     return rotulo + trocar() + medida;
   });
-  const limpo = semContatos.replace(DADO_NUMERICO, (trecho, i: number) => {
-    const depois = semContatos.slice(i + trecho.length);
-    const medida = medidaSeguinte(trecho, depois);
-    const numero = trecho.slice(0, trecho.length - medida.length).replace(/^\+|[()./\s–-]/g, '');
-    if (DDD_OU_DOCUMENTO.test(numero)) return trocar() + medida;
-    if (trecho.startsWith('R$') || listaDeMedidas(trecho)) return trecho;
-    if (UNIDADE_ANTES.test(semContatos.slice(0, i))) return trecho;
-    if (UNIDADE_DEPOIS.test(depois)) return trecho;
+  const restante = semContatos.replace(TELEFONE_COM_DDD, trocar).replace(CPF_OU_CNPJ, trocar);
+  const limpo = restante.replace(DADO_NUMERICO, (trecho, i: number) => {
+    if (trecho.startsWith('R$') || FAIXA_EM_MILHARES.test(trecho) || listaDeMedidas(trecho)) return trecho;
+    if (UNIDADE_ANTES.test(restante.slice(0, i))) return trecho;
+    if (UNIDADE_DEPOIS.test(restante.slice(i + trecho.length))) return trecho;
     return trocar();
   });
   return { texto: limpo, removidos };

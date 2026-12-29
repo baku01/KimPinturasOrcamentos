@@ -191,16 +191,16 @@ describe('pedido enviado', () => {
 
   it.each(PROVEDORES)('%s: B7 oculta o DDD sem rótulo e N10 preserva a área após o telefone', async (provedor) => {
     const historico: PedidoConversa['historico'] = [
-      { de: 'pessoa', texto: 'sala 30 m²\n(11) 98765-4321' },
+      { de: 'pessoa', texto: 'sala 30 m²\n(11) 98765-4321 e 20 m2 (11) 3456-7890' },
       { de: 'ia', texto: 'E a parede?' },
       { de: 'pessoa', texto: 'zap 1198765-4321, 30 m² de parede' },
     ];
     fetchFalso.mockResolvedValueOnce(responde(provedor, daIA()));
     const r = await falar(provedor, { ...pedido, historico });
-    expect(r.removidos).toBe(2);
+    expect(r.removidos).toBe(3);
     const corpo = JSON.parse(corpoEnviado());
     const falas = corpo.messages ?? corpo.input.slice(1);
-    expect(falas[0].content).toBe('sala 30 m²\n[removido]');
+    expect(falas[0].content).toBe('sala 30 m²\n[removido] e 20 m2 [removido]');
     expect(JSON.parse(falas[2].content).mensagem).toBe('zap [removido], 30 m² de parede');
   });
 
@@ -741,8 +741,30 @@ describe('modo simples', () => {
 });
 
 describe('limparTextoDaPessoa', () => {
+  it.each(['m2', 'm²', 'cm2'])('B7: separa %s do contato em qualquer posição da linha', (unidade) => {
+    const sala = `sala 30 ${unidade}`;
+    for (const dado of [
+      '(11) 98765-4321', '11 3456 7890', '11-98765-4321', '+55 (11) 3456-7890',
+      '+5511987654321', '11987654321', '123.456.789-09', '12.345.678/0001-90',
+    ]) {
+      expect(limparTextoDaPessoa(`${sala} ${dado}`)).toEqual({ texto: `${sala} [removido]`, removidos: 1 });
+      expect(limparTextoDaPessoa(`${dado} 30 ${unidade}`)).toEqual({
+        texto: `[removido] 30 ${unidade}`, removidos: 1,
+      });
+    }
+  });
+
+  it.each(['12.000-15.000 reais', '12.000 a 15.000 reais', 'R$ 12.000-15.000', '12.000-15.000'])(
+    'N10: preserva a faixa em milhares %s', (faixa) => {
+      const texto = `faixa de ${faixa}`;
+      expect(limparTextoDaPessoa(texto)).toEqual({ texto, removidos: 0 });
+    },
+  );
+
   it.each([
     ['30 m² (11) 3456-7890', '30 m² [removido]'],
+    ['30m2(11) 98765-4321', '30m2[removido]'],
+    ['30cm2+55 11 9 8765-4321', '30cm2[removido]'],
     ['11 9 87.65.43.21 m', '[removido] m'],
     ['em cm 123.456.789-09', 'em cm [removido]'],
     ['12.345.678/0001-90 reais', '[removido] reais'],
