@@ -277,7 +277,12 @@ describe('proposta ao cliente', () => {
     const completo = await gerarPdf(o, HOJE, { detalhado: true });
     const lista = await gerarPdfLista(o, HOJE);
     const conferir = async (pdf: File, esperados: string[]) => {
-      const literal = textoDoPdf(Buffer.from(await pdf.arrayBuffer()), { preservarEspacos: true });
+      const paginas = paginasDoPdf(Buffer.from(await pdf.arrayBuffer()), { preservarEspacos: true });
+      const literal = paginas.map((pagina, i) => {
+        const rodape = `Nº ${o.id.slice(0, 8)}Página ${i + 1} de ${paginas.length}`;
+        expect(pagina.endsWith(rodape), `rodapé esperado: ${rodape}`).toBe(true);
+        return pagina.slice(0, -rodape.length);
+      }).join('');
       for (const valor of esperados) expect(literal).toContain(valor);
     };
 
