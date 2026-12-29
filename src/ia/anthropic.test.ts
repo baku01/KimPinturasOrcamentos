@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pedirSugestao, type PedidoIA } from './index';
+import { sse } from './sseDeTeste';
 
 // Todos os dados são fictícios; `fetch` é simulado.
 const CHAVE = 'chave-ficticia-anthropic';
@@ -41,51 +42,6 @@ const busca = [
   },
 ];
 const texto = (t: string) => ({ type: 'text', text: t });
-
-/** Resposta em SSE, no formato de streaming da Messages API. */
-function sse(content: { type: string; text?: string }[], stopReason: string | null): Response {
-  const eventos: { type: string }[] = [
-    {
-      type: 'message_start',
-      message: {
-        id: 'msg_teste',
-        type: 'message',
-        role: 'assistant',
-        model: 'modelo-teste',
-        content: [],
-        stop_reason: null,
-        stop_sequence: null,
-        usage: { input_tokens: 100, output_tokens: 1 },
-      },
-    } as { type: string },
-  ];
-  content.forEach((bloco, index) => {
-    const ehTexto = bloco.type === 'text';
-    eventos.push({
-      type: 'content_block_start',
-      index,
-      content_block: ehTexto ? { type: 'text', text: '' } : bloco,
-    } as { type: string });
-    if (ehTexto) {
-      eventos.push({
-        type: 'content_block_delta',
-        index,
-        delta: { type: 'text_delta', text: bloco.text },
-      } as { type: string });
-    }
-    eventos.push({ type: 'content_block_stop', index } as { type: string });
-  });
-  eventos.push(
-    {
-      type: 'message_delta',
-      delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: { output_tokens: 20, server_tool_use: { web_search_requests: 1 } },
-    } as { type: string },
-    { type: 'message_stop' },
-  );
-  const corpo = eventos.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
-  return new Response(corpo, { headers: { 'content-type': 'text/event-stream' } });
-}
 
 const erro = (status: number, type: string, extra: object = {}) =>
   new Response(

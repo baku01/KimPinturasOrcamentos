@@ -4,13 +4,13 @@ import { ORIGENS } from '../rede';
 import {
   ErroIA,
   erroPorStatus,
-  ESQUEMA_JSON,
-  INSTRUCOES,
   localDoUsuario,
-  MAX_BUSCAS,
+  MAX_TOKENS_CONVERSA,
   MAX_TOKENS_SAIDA,
   type Bruta,
   type Chamada,
+  type ChamadaConversa,
+  type Turno,
 } from './esquema';
 
 const MAX_CONTINUACOES = 2; // respostas `pause_turn`
@@ -29,7 +29,11 @@ function traduzir(
   return new ErroIA(tipo ? 'indisponivel' : 'rede');
 }
 
-export async function pedirAnthropic({ chave, modelo, pedido, sinal }: Chamada): Promise<Bruta> {
+const tokensDeEntrada = (uso: Anthropic.Usage): number =>
+  uso.input_tokens + (uso.cache_creation_input_tokens ?? 0) + (uso.cache_read_input_tokens ?? 0);
+
+/** O SDK e o cliente, e a tradução dos erros dele para os do app. */
+async function abrir(chave: string) {
   const { default: Sdk } = await import('@anthropic-ai/sdk').catch(() => {
     throw new ErroIA('rede');
   });
@@ -43,29 +47,47 @@ export async function pedirAnthropic({ chave, modelo, pedido, sinal }: Chamada):
     logLevel: 'off',
   });
 
-  const mensagens: Anthropic.MessageParam[] = [{ role: 'user', content: JSON.stringify(pedido) }];
+  const erroDoApp = (erro: unknown, sinal: AbortSignal): ErroIA => {
+    if (erro instanceof ErroIA) return erro;
+    if (sinal.aborted) return new ErroIA('cancelado');
+    if (erro instanceof Sdk.APIError) return traduzir(erro.status, erro.type, erro.errorCode);
+    return new ErroIA('rede');
+  };
+
+  return { cliente, erroDoApp };
+}
+
+export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
+  const { modelo, sinal } = c;
+  const { cliente, erroDoApp } = await abrir(c.chave);
+  const mensagens: Anthropic.MessageParam[] = [{ role: 'user', content: c.mensagem }];
   const bruta: Bruta = { texto: '', urls: [], buscas: 0, tokensEntrada: 0, tokensSaida: 0 };
 
   try {
     for (let continuacao = 0; continuacao <= MAX_CONTINUACOES; continuacao++) {
+      if (sinal.aborted) throw new ErroIA('cancelado');
+      const restantes = c.nome === 'cotacao' ? c.maxBuscas - bruta.buscas : c.maxBuscas;
       const resposta = await cliente.messages
         .stream(
           {
             model: modelo,
             max_tokens: MAX_TOKENS_SAIDA,
-            system: INSTRUCOES,
+            system: c.sistema,
             messages: [...mensagens],
-            output_config: {
-              effort: 'medium',
-              format: { type: 'json_schema', schema: ESQUEMA_JSON },
-            },
+            ...(c.esquema && {
+              output_config: {
+                effort: 'medium',
+                format: { type: 'json_schema', schema: c.esquema },
+              },
+            }),
+            // Uma busca pode estar pendente no histórico de pause_turn.
             tools: [
               {
                 type: 'web_search_20260318',
                 name: 'web_search',
-                max_uses: MAX_BUSCAS,
+                max_uses: Math.max(1, restantes),
                 allowed_callers: ['direct'], // resultados na resposta, para conferir as URLs
-                user_location: localDoUsuario(pedido),
+                user_location: localDoUsuario(c.local),
               },
             ],
           },
@@ -74,16 +96,18 @@ export async function pedirAnthropic({ chave, modelo, pedido, sinal }: Chamada):
         .finalMessage();
 
       const uso = resposta.usage;
-      bruta.tokensEntrada +=
-        uso.input_tokens +
-        (uso.cache_creation_input_tokens ?? 0) +
-        (uso.cache_read_input_tokens ?? 0);
+      bruta.tokensEntrada += tokensDeEntrada(uso);
       bruta.tokensSaida += uso.output_tokens;
       bruta.buscas += uso.server_tool_use?.web_search_requests ?? 0;
 
+      // Sem saída estruturada, as citações da busca partem o JSON em blocos seguidos.
       let ultimoTexto: string | null = null;
       for (const bloco of resposta.content) {
-        if (bloco.type === 'text') ultimoTexto = bloco.text;
+        if (bloco.type === 'text') {
+          ultimoTexto = c.esquema ? bloco.text : (ultimoTexto ?? '') + bloco.text;
+        } else if (!c.esquema) {
+          ultimoTexto = null;
+        }
         // Em caso de erro da busca, `content` é um objeto, não uma lista.
         if (bloco.type === 'web_search_tool_result' && Array.isArray(bloco.content)) {
           bruta.urls.push(...bloco.content.map((r) => r.url));
@@ -102,9 +126,43 @@ export async function pedirAnthropic({ chave, modelo, pedido, sinal }: Chamada):
     }
     throw new ErroIA('resposta_invalida');
   } catch (erro) {
-    if (erro instanceof ErroIA) throw erro;
-    if (sinal.aborted) throw new ErroIA('cancelado');
-    if (erro instanceof Sdk.APIError) throw traduzir(erro.status, erro.type, erro.errorCode);
-    throw new ErroIA('rede');
+    throw erroDoApp(erro, sinal);
+  }
+}
+
+export async function conversarAnthropic(c: ChamadaConversa): Promise<Turno> {
+  const { cliente, erroDoApp } = await abrir(c.chave);
+  try {
+    const resposta = await cliente.messages
+      .stream(
+        {
+          model: c.modelo,
+          max_tokens: MAX_TOKENS_CONVERSA,
+          // O texto fixo é igual em toda mensagem: relê-lo do cache custa menos.
+          system: c.esquema
+            ? [{ type: 'text', text: c.sistema, cache_control: { type: 'ephemeral' } }]
+            : c.sistema,
+          messages: c.mensagens,
+          ...(c.esquema && {
+            output_config: { effort: 'low', format: { type: 'json_schema', schema: c.esquema } },
+          }),
+        },
+        { signal: c.sinal },
+      )
+      .finalMessage();
+
+    if (resposta.stop_reason === 'refusal') throw new ErroIA('recusa');
+    // Antes do texto pode vir o raciocínio.
+    const bloco = resposta.content.findLast((b) => b.type === 'text');
+    if (resposta.stop_reason !== 'end_turn' || bloco?.type !== 'text') {
+      throw new ErroIA('resposta_invalida');
+    }
+    return {
+      texto: bloco.text,
+      tokensEntrada: tokensDeEntrada(resposta.usage),
+      tokensSaida: resposta.usage.output_tokens,
+    };
+  } catch (erro) {
+    throw erroDoApp(erro, c.sinal);
   }
 }

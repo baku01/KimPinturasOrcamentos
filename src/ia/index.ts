@@ -18,7 +18,16 @@ import type {
   Superficie,
 } from '../tipos';
 import { pedirAnthropic } from './anthropic';
-import { ErroIA, lerSugestao, type PedidoIA, type Sugestao } from './esquema';
+import {
+  chaveParaEnvio,
+  ErroIA,
+  ESQUEMA_JSON,
+  INSTRUCOES,
+  lerSugestao,
+  MAX_BUSCAS,
+  type PedidoIA,
+  type Sugestao,
+} from './esquema';
 import { pedirOpenAI } from './openai';
 
 export { ErroIA };
@@ -37,7 +46,7 @@ export interface RespostaIA {
   tokensSaida: number;
 }
 
-const MAX_LOJAS = 15;
+export const MAX_LOJAS = 15;
 
 // Para a IA, o cômodo medido em m² é um cômodo como os outros.
 const tipoNoPedido = ({ medidas }: Ambiente): PedidoIA['ambientes'][number]['tipo'] =>
@@ -73,7 +82,7 @@ function semTelefones(texto: string, contato: string): string {
 }
 
 /** Tira do texto livre o nome, o contato e o endereço do cliente, se foram repetidos nele. */
-function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string {
+export function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string {
   let limpo = texto;
   // Contato e endereço antes do nome, que pode fazer parte deles. Do endereço sai também
   // só o logradouro (antes da primeira vírgula).
@@ -283,13 +292,20 @@ export async function pedirSugestao(a: {
   sinal: AbortSignal;
 }): Promise<RespostaIA> {
   const { provedor, modelo, pedido, sinal } = a;
-  if (sinal.aborted) throw new ErroIA('cancelado');
-  // Um caractere inválido no cabeçalho geraria um erro que cita a chave inteira.
-  const chave = a.chave.trim();
-  if (!/^[\x21-\x7e]+$/.test(chave)) throw new ErroIA('chave');
+  const chave = chaveParaEnvio(a.chave, sinal);
 
   const pedir = provedor === 'anthropic' ? pedirAnthropic : pedirOpenAI;
-  const { texto, urls, ...consumo } = await pedir({ chave, modelo, pedido, sinal });
+  const { texto, urls, ...consumo } = await pedir({
+    chave,
+    modelo,
+    nome: 'orcamento',
+    sistema: INSTRUCOES,
+    esquema: ESQUEMA_JSON,
+    mensagem: JSON.stringify(pedido),
+    local: pedido,
+    maxBuscas: MAX_BUSCAS,
+    sinal,
+  });
   const cabem = semServicosQueNaoCabem(lerSugestao(texto, urls), pedido);
   return { sugestao: semExtrasDoApp(cabem, pedido), ...consumo };
 }
@@ -297,7 +313,7 @@ export async function pedirSugestao(a: {
 /** Preço nulo ou de tabela de referência pode ser trocado; os demais ficam. */
 const podeTrocar = (p: Preco) => p.centavos === null || p.origem?.tipo === 'referencia';
 
-const precoDoUsuario = (p: Preco) =>
+export const precoDoUsuario = (p: Preco) =>
   p.centavos !== null && (p.origem?.tipo === 'digitado' || p.origem?.tipo === 'loja');
 
 export function aplicarSugestao(
