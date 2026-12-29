@@ -730,6 +730,8 @@ describe('conversa guardada', () => {
       id: 'm2',
       de: 'ia',
       texto: 'Anotei a sala.',
+      pergunta: 'Como estão as paredes da sala?',
+      respostas: ['Estão boas', 'Estão descascando um pouco'],
       anotado: ['Sala: 5 × 4 m'],
       supostos: ['altura de 2,60 m'],
       recusados: ['cor não reconhecida'],
@@ -752,6 +754,24 @@ describe('conversa guardada', () => {
     const copia = exportarDados();
     expect(copia).not.toContain('conversa');
     expect(copia).not.toContain('Pintar a sala fictícia');
+    expect(copia).not.toContain('Como estão as paredes da sala?');
+    expect(copia).not.toContain('Estão descascando um pouco');
+  });
+
+  it('lê falas antigas e limita a pergunta e as quatro respostas sem perder o histórico', () => {
+    const antiga = { id: 'm1', de: 'ia', texto: 'Anotei.' };
+    const longa = {
+      ...antiga, id: 'm2', pergunta: 'a'.repeat(201),
+      respostas: ['b'.repeat(41), 'C', 'D', 'E', 'F'],
+    };
+    const gravado = JSON.stringify({ ...exemplo(), conversa: [antiga, longa] });
+    local.setItem('orc:v1:orcamento:teste-1', gravado);
+    local.setItem('orc:v1:rascunho:teste-1', gravado);
+    for (const lido of [obter('teste-1'), lerRascunho('teste-1')]) {
+      expect(lido?.conversa).toEqual([
+        antiga, { ...longa, pergunta: 'a'.repeat(200), respostas: ['b'.repeat(40), 'C', 'D', 'E'] },
+      ]);
+    }
   });
 
   it.each<[string, unknown]>([

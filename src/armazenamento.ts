@@ -244,11 +244,14 @@ const equipe = z.object({
   diasInformados: z.number().nullable(),
 });
 
-// Sem limites aqui: conversa longa é aparada ao gravar, nunca recusa o orçamento.
+// A conversa longa é aparada sem recusar o orçamento.
 const mensagem = z.object({
   id: texto,
   de: z.enum(['pessoa', 'ia']),
   texto,
+  pergunta: texto.transform((s) => s.slice(0, 200)).optional().catch(undefined),
+  respostas: z.array(texto).transform((lista) => lista.slice(0, 4).map((s) => s.slice(0, 40)))
+    .optional().catch(undefined),
   anotado: z.array(texto).optional(),
   supostos: z.array(texto).optional(),
   recusados: z.array(texto).optional(),
