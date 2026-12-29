@@ -1,6 +1,7 @@
 // O modo "Com IA": o campo de texto, as mensagens, a conta e o cartão da cotação.
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { calcular } from '../../calculo';
+import type { Pergunta } from '../../guia/perguntas';
 import { aplicarPrecos, type Cotacao, type MaterialCotado, type Opcao } from '../../ia/cotacao';
 import type { Loja, MensagemConversa, Orcamento, Provedor, Resultado } from '../../tipos';
 import {
@@ -19,8 +20,11 @@ import { Pdf, type EstadoPdf } from '../orcamento/Resumo';
 import { tintaDe } from './cores';
 import { Desenho } from './Desenho';
 import {
+  FECHAR,
+  andamentoDaEntrevista,
   desenhoDaMensagem,
   enviaComEnter,
+  falasDaEntrevista,
   haMaterialParaCotar,
   linhaDoSuposto,
   linkTelefone,
@@ -41,7 +45,7 @@ export function Compositor({
   ia: Pick<IA, 'esperando' | 'aviso' | 'avisoPendente' | 'removidos' | 'texto' | 'setTexto' | 'enviar'>;
   provedor: Provedor;
   conta: Resultado | null;
-  destaque: boolean; // na tela inicial o campo é a primeira coisa a usar: grande e com nome à vista
+  destaque: boolean;
 }) {
   const online = useOnline();
   const campo = useRef<HTMLTextAreaElement>(null);
@@ -98,10 +102,10 @@ export function Compositor({
         <textarea
           id={CAMPO}
           ref={campo}
-          rows={destaque ? 3 : 1}
+          rows={1}
           value={ia.texto}
           maxLength={2000}
-          placeholder={destaque ? 'Ex.: sala 5 por 4, pintar de branco' : 'Conte a obra'}
+          placeholder={destaque ? 'Ou conte tudo de uma vez' : 'Escreva sua resposta'}
           aria-describedby={ia.avisoPendente ? 'aviso-ia' : undefined}
           onChange={(e) => ia.setTexto(e.target.value)}
           onKeyDown={tecla}
@@ -126,11 +130,15 @@ export function Compositor({
   );
 }
 
-export function Falas({ o, ia }: {
+export function Falas({ o, ia, fila, editando }: {
   o: Orcamento;
-  ia: Pick<IA, 'passo' | 'podeDesfazer' | 'desfazer' | 'esperando'>;
+  ia: Pick<IA, 'passo' | 'podeDesfazer' | 'desfazer' | 'esperando' | 'enviar' | 'fechar'>;
+  fila: Pergunta[];
+  editando: boolean;
 }) {
-  const conversa = o.conversa ?? [];
+  const online = useOnline();
+  const conversa = editando ? (o.conversa ?? []) : falasDaEntrevista(o, fila);
+  const atual = !editando && fila.length ? conversa.at(-1) : null;
   const ultimaAnotada = conversa.findLast((m) => m.anotado?.length)?.id;
 
   const anotei = (m: MensagemConversa, frases: string[]) => {
@@ -162,7 +170,7 @@ export function Falas({ o, ia }: {
           </li>
         ) : (
           <li key={m.id} className="msg">
-            <p>{m.texto}</p>
+            {m.texto ? <p>{m.texto}</p> : null}
             {m.anotado?.length ? anotei(m, m.anotado) : null}
             {m.supostos?.length ? <p className="suposto">{linhaDoSuposto(m.supostos)}</p> : null}
             {m.recusados?.map((r) => (
@@ -177,6 +185,38 @@ export function Falas({ o, ia }: {
                   Desfazer
                 </button>
               </div>
+            ) : null}
+            {m.pergunta ? (
+              <p className="pergunta-ia" tabIndex={m === atual ? -1 : undefined}>
+                <strong>{m.pergunta}</strong>
+              </p>
+            ) : null}
+            {m === atual ? (
+              <>
+                <div className="atalhos" role="group" aria-label={m.pergunta}>
+                  {[...new Set([...(m.respostas ?? []), 'Não sei'])].map((opcao) => (
+                    <button
+                      key={opcao}
+                      type="button"
+                      disabled={!online || ia.esperando !== null}
+                      onClick={() => void ia.enviar(opcao)}
+                    >
+                      {opcao}
+                    </button>
+                  ))}
+                </div>
+                <div className="andamento-ia">
+                  <span className="nota">{andamentoDaEntrevista(fila.length)}</span>
+                  <button
+                    type="button"
+                    className="discreto"
+                    disabled={ia.esperando !== null}
+                    onClick={ia.fechar}
+                  >
+                    {FECHAR}
+                  </button>
+                </div>
+              </>
             ) : null}
           </li>
         ),
@@ -212,11 +252,12 @@ export function Espera({ ia }: { ia: IA }) {
 }
 
 /** O total e as duas coisas que se fazem com ele. */
-export function Conta({ o, r, ia, pdf }: {
+export function Conta({ o, r, ia, pdf, entrevistando }: {
   o: Orcamento;
   r: Resultado;
-  ia: IA;
+  ia: Pick<IA, 'esperando' | 'pedirCotacao'>;
   pdf: EstadoPdf;
+  entrevistando: boolean;
 }) {
   const online = useOnline();
   const temMaterial = haMaterialParaCotar(r);
@@ -235,7 +276,7 @@ export function Conta({ o, r, ia, pdf }: {
         <>
           <button
             type="button"
-            className={cotado ? 'largo com-icone' : 'principal largo com-icone'}
+            className={entrevistando || cotado ? 'largo com-icone' : 'principal largo com-icone'}
             disabled={!online || ia.esperando !== null}
             onClick={() => ia.pedirCotacao()}
           >
@@ -245,7 +286,7 @@ export function Conta({ o, r, ia, pdf }: {
           <p className="nota">Usa a internet e a sua chave.</p>
         </>
       ) : null}
-      <Pdf o={o} r={r} pdf={pdf} curto={{ destaque: cotado || !temMaterial }} />
+      <Pdf o={o} r={r} pdf={pdf} curto={{ destaque: !entrevistando && (cotado || !temMaterial) }} />
       {r.total === null ? <p className="nota">{pendenciasDoPdf(r)}</p> : null}
     </div>
   );
@@ -280,6 +321,7 @@ export function CartaoCotacao({ ia, o, r }: {
         <p>
           Preços aplicados. O total foi de {cotacao.de} para {cotacao.para}.
         </p>
+        <p>Pronto. Confira o total e gere o PDF.</p>
         {desfazer}
       </div>
     );

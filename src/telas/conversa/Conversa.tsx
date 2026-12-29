@@ -12,6 +12,7 @@ import {
   salvarConfig,
 } from '../../armazenamento';
 import { calcular } from '../../calculo';
+import { filaDaEntrevista } from '../../guia/entrevista';
 import { montar } from '../../guia/montar';
 import {
   novasRespostas,
@@ -45,14 +46,8 @@ import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
 import { ResultadoDaConversa } from './Resultado';
-import { linhaDoQueFalta, regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
+import { regiaoRecebida, respostasDoFormulario, temConta, type Turno } from './turno';
 import { acessoIa, useIA } from './useIA';
-
-const EXEMPLOS = [
-  'Quarto 3 por 3, parede descascando num canto',
-  'Sala 5 por 4, pintar de branco com 2 demãos',
-  'Muro de 12 por 2 e um portão de ferro',
-];
 
 const PERGUNTA_CIDADE: Pergunta = {
   id: 'regiao',
@@ -192,7 +187,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   const modo =
     !acesso || porBotoes
       ? 'botoes'
-      : falas > 0 || ia.esperando || o.guia
+      : falas > 0 || ia.esperando || o.guia || haConta
         ? 'conversa'
         : 'inicio';
   // A cotação pode precisar da cidade antes de o guia perguntar quem compra o material.
@@ -201,7 +196,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
       ? PERGUNTA_CIDADE
       : lista.find((p) => p.id === editando) ?? (modo === 'botoes' ? pendente : null);
   const visiveis = modo === 'botoes' ? lista : ativa ? [ativa] : [];
-  const faltando = modo === 'conversa' && !ativa && !ia.esperando ? linhaDoQueFalta(g, lista) : null;
+  const fila = modo === 'botoes' ? [] : filaDaEntrevista(o, perfil);
 
   // A nova pergunta recebe o foco, e é assim que o leitor de tela a anuncia.
   const foco = ativa
@@ -226,12 +221,20 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   // O que acabou de chegar (mensagem, espera ou preços) fica à vista, acima do campo.
   const estadoDosPrecos = ia.cotacao?.estado;
   const esperando = ia.esperando !== null;
+  const falasAnteriores = useRef(falas);
   useEffect(() => {
+    const chegou = falas > falasAnteriores.current;
+    falasAnteriores.current = falas;
     if (modo !== 'conversa' || ativa) return;
-    const novo =
-      document.querySelector('.espera') ??
-      document.querySelector('.cotacao') ??
-      document.querySelector('.falas > li:last-child');
+    const ultima = document.querySelector('.falas > li:last-child');
+    if (chegou && !esperando) {
+      const pergunta = ultima?.querySelector<HTMLElement>('.pergunta-ia');
+      // Quem tocou numa resposta perdeu o botão. Quem digitou continua no campo.
+      if (document.activeElement === document.body) pergunta?.focus({ preventScroll: true });
+      ultima?.scrollIntoView({ block: pergunta ? 'end' : 'nearest' });
+      return;
+    }
+    const novo = document.querySelector('.espera') ?? document.querySelector('.cotacao') ?? ultima;
     const mostrarInicio = estadoDosPrecos === 'resultado' && !esperando;
     novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
   }, [modo, ativa, falas, esperando, estadoDosPrecos]);
@@ -273,6 +276,12 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     const pergunta = editando === 'cotar' ? 'cotar' : ativa?.tipo === 'regiao' ? 'regiao' : null;
     const recebida = regiaoRecebida(o, regiao, pergunta);
     if (!recebida) return;
+    if (recebida.cotar && !o.guia && o.servicos.length) {
+      guardar(recebida.base);
+      setEditando(null);
+      ia.pedirCotacao(recebida.base);
+      return;
+    }
     const novo = aplicar(p, null, recebida.base, perfil ?? PERFIL_INICIAL);
     if (recebida.cotar) ia.pedirCotacao(novo);
   };
@@ -345,7 +354,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
           <h1 tabIndex={-1}>Que pintura vamos orçar?</h1>
           <p className="nota">
             {modo === 'inicio'
-              ? 'Escreva como quiser. A IA anota e o app faz as contas.'
+              ? 'Eu pergunto, você responde. No fim eu pesquiso os preços.'
               : 'Uma pergunta por vez. Dá para mudar qualquer resposta.'}
           </p>
           {/* Quem já usava o app abre numa conversa vazia: os orçamentos continuam à mão. */}
@@ -364,11 +373,10 @@ export function TelaConversa({ nova }: { nova: boolean }) {
         </p>
       ) : null}
 
-      {modo === 'conversa' ? (
+      {modo !== 'botoes' ? (
         <>
-          <Falas o={o} ia={ia} />
+          <Falas o={o} ia={ia} fila={fila} editando={ativa !== null} />
           <Espera ia={ia} />
-          {faltando ? <p className="nota">{faltando}</p> : null}
           <CartaoCotacao ia={ia} o={o} r={r} />
         </>
       ) : null}
@@ -428,7 +436,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
 
       {modo === 'conversa' && haConta ? (
         <>
-          <Conta o={o} r={r} ia={ia} pdf={pdf} />
+          <Conta o={o} r={r} ia={ia} pdf={pdf} entrevistando={fila.length > 0} />
           <details>
             <summary>Ver detalhes</summary>
             {resultado}
@@ -500,23 +508,6 @@ export function TelaConversa({ nova }: { nova: boolean }) {
         ) : null}
       </div>
 
-      {modo === 'inicio' ? (
-        <div className="exemplos">
-          <p className="nota">Toque num exemplo para começar:</p>
-          {EXEMPLOS.map((exemplo) => (
-            <button
-              key={exemplo}
-              type="button"
-              onClick={() => {
-                ia.setTexto(exemplo);
-                document.getElementById('campo-conversa')?.focus();
-              }}
-            >
-              {exemplo}
-            </button>
-          ))}
-        </div>
-      ) : null}
       {modo !== 'botoes' && !ia.esperando ? (
         <a
           className="por-botoes"
