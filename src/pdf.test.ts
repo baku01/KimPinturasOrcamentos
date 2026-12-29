@@ -1,7 +1,7 @@
 // Dados FICTÍCIOS: nomes, preços e percentuais servem só para testar o documento.
 import type { Node } from 'pdfmake/interfaces';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { textoDoPdf } from '../e2e/pdf';
+import { paginasDoPdf, textoDoPdf } from '../e2e/pdf';
 import { calcular } from './calculo';
 import { aplicarDeslocamento } from './deslocamento';
 import { avisosDaProposta } from './guia/consistencia';
@@ -66,13 +66,15 @@ const orcamento = (): Orcamento => ({
   percentuais: { despesasPct: 10, impostoPct: 0, lucroPct: 10 },
 });
 
-/** Todos os textos do documento, com os espaços não separáveis normalizados. */
-function textos(no: unknown): string[] {
-  if (typeof no === 'string') return [no.replaceAll('\u00a0', ' ')];
-  if (Array.isArray(no)) return no.flatMap(textos);
-  if (typeof no === 'object' && no !== null) return Object.values(no).flatMap(textos);
+function textosBrutos(no: unknown): string[] {
+  if (typeof no === 'string') return [no];
+  if (Array.isArray(no)) return no.flatMap(textosBrutos);
+  if (typeof no === 'object' && no !== null) return Object.values(no).flatMap(textosBrutos);
   return [];
 }
+
+/** Todos os textos do documento, com os espaços não separáveis normalizados. */
+const textos = (no: unknown): string[] => textosBrutos(no).map((t) => t.replaceAll('\u00a0', ' '));
 
 function comChave(no: unknown, chave: string): Record<string, unknown>[] {
   if (typeof no !== 'object' || no === null) return [];
@@ -245,6 +247,69 @@ describe('proposta ao cliente', () => {
       corNova,
     }) as const;
 
+  it.each([
+    {
+      caso: 'identificadores e descrições',
+      profissional: 'PinturasResidenciaisSP',
+      material: 'ACR-INTERNO-36L-123',
+      comodo: 'SalaDeEstarIntegradaComAVarandaCoberta',
+      cor: 'VerdeAcetinadoEspecialDaSalaDeEstar',
+      extra: 'https://loja.example/material/premium',
+    },
+    {
+      caso: 'palavras de 200 letras',
+      profissional: 'W'.repeat(200),
+      material: 'M'.repeat(200),
+      comodo: 'S'.repeat(200),
+      cor: 'V'.repeat(200),
+      extra: 'X'.repeat(200),
+    },
+  ])('mantém literais os dados digitados: $caso', async ({ profissional, material, comodo, cor, extra }) => {
+    const o = orcamento();
+    o.prestador.nome = profissional;
+    o.ambientes[0]!.nome = comodo;
+    o.servicos[0]!.catalogoId = 'pintura-parede-interna';
+    o.insumos[0]!.nome = material;
+    o.extras[0]!.descricao = extra;
+    o.guia = { ...respostas, comodos: [comodoDoGuia('a', cor)] };
+
+    const simples = await gerarPdf(o, HOJE);
+    const completo = await gerarPdf(o, HOJE, { detalhado: true });
+    const lista = await gerarPdfLista(o, HOJE);
+    const conferir = async (pdf: File, esperados: string[]) => {
+      const literal = textoDoPdf(Buffer.from(await pdf.arrayBuffer()), { preservarEspacos: true });
+      for (const valor of esperados) expect(literal).toContain(valor);
+    };
+
+    await conferir(simples, [profissional, comodo, cor, extra]);
+    await conferir(completo, [profissional, material, comodo, cor, extra]);
+    await conferir(lista, [profissional, material]);
+
+    const r = calcular(o);
+    const documentos = [
+      montarDocumento(o, r, HOJE),
+      montarDocumento(o, r, HOJE, { detalhado: true }),
+      montarDocumento(o, { ...r, total: null, incertezaPct: 10 }, HOJE),
+      montarLista(o, r, HOJE),
+    ];
+    for (const doc of documentos) {
+      expect(doc.pageSize).toBe('A5');
+      expect(doc.pageMargins).toEqual([24, 19, 24, 32]);
+      for (const no of comChave(doc.content, 'table')) {
+        const { widths } = no.table as { widths: number[] };
+        const { paddingLeft, paddingRight, vLineWidth } = no.layout as Record<
+          'paddingLeft' | 'paddingRight' | 'vLineWidth', (i: number) => number
+        >;
+        expect(widths.every((largura) => Number.isFinite(largura) && largura > 0)).toBe(true);
+        const largura = widths.reduce(
+          (soma, coluna, i) => soma + coluna + paddingLeft(i) + paddingRight(i) + vLineWidth(i),
+          vLineWidth(widths.length),
+        );
+        expect(largura).toBeLessThanOrEqual(419 - 2 * 24);
+      }
+    }
+  }, 30_000);
+
   /** Quarto e cozinha com os mesmos serviços. */
   const doisComodos = (): Orcamento => {
     const o = quarto();
@@ -369,6 +434,19 @@ describe('proposta ao cliente', () => {
     expect(documento(o)).not.toContain('Informações');
     expect(detalhado(o)).not.toContain('Informações');
   });
+
+  it('imprime todas as linhas de uma observação que atravessa páginas', async () => {
+    const linhas = Array.from({ length: 90 }, (_, i) => `Trecho ${String(i + 1)} da observação.`);
+    const o = { ...orcamento(), observacoes: linhas.join('\n') };
+    const pdf = await gerarPdf(o, HOJE);
+    const paginas = paginasDoPdf(Buffer.from(await pdf.arrayBuffer()), { preservarEspacos: true });
+    const primeira = paginas.findIndex((pagina) => pagina.includes('Trecho 1 da observação.'));
+    const ultima = paginas.findIndex((pagina) => pagina.includes('Trecho 90 da observação.'));
+    expect(primeira).toBeGreaterThanOrEqual(0);
+    expect(ultima).toBeGreaterThan(primeira);
+    const literal = paginas.join('');
+    for (const linha of linhas) expect(literal).toContain(linha);
+  }, 30_000);
 
   it('imprime Pix de 36 caracteres, e-mail de 45, telefone e link sem alterar o texto', async () => {
     const pix = '550e8400-e29b-41d4-a716-446655440000';
@@ -612,7 +690,7 @@ describe('proposta ao cliente', () => {
     const lista = textos(montarLista(o, r, HOJE).content);
     const t = detalhado(o);
     for (const cor of ['Areia', 'Azul']) {
-      expect(lista.join(' ')).toContain(`Tinta, parede: ${cor}: 2 latas de 1 L (precisa de 1,6 L)`);
+      expect(lista.join(' ')).toContain(`Tinta, parede: ${cor} 2 latas de 1 L (precisa de 1,6 L)`);
       expect(t).toContain(`parede: ${cor} – 2 latas de 1 L (precisa de 1,6 L)`);
     }
     expect(t.filter((x) => x === '2 × embalagem de 1 L a R$ 31,96')).toHaveLength(2);
@@ -631,7 +709,7 @@ describe('proposta ao cliente', () => {
     expect(documento(o)).toContain('Cor: Azul céu');
     expect(detalhado(o)).toContain('teto: Azul céu – 1 lata de 10 L (precisa de 1,8 L)');
     expect(textos(montarLista(o, calcular(o), HOJE).content).join(' ')).toContain(
-      'Tinta fictícia, teto: Azul céu: 1 lata de 10 L (precisa de 1,8 L)',
+      'Tinta fictícia, teto: Azul céu 1 lata de 10 L (precisa de 1,8 L)',
     );
   });
 
@@ -967,7 +1045,7 @@ describe('PDF detalhado', () => {
     const material = tabelas.find((q) => textos(q).includes('Quantidade e preço'));
     expect(textos(d.content)).toContain('Custo dos materiais');
     expect(material).toMatchObject({
-      table: { headerRows: 1, keepWithHeaderRows: 1, dontBreakRows: true, widths: ['*', 112, 'auto'] },
+      table: { headerRows: 1, keepWithHeaderRows: 1, dontBreakRows: true, widths: [141, 112, 82] },
     });
     const corpo = (material?.table as Quadro['table']).body;
     expect(corpo[0]).toMatchObject([
@@ -1003,9 +1081,9 @@ describe('PDF detalhado', () => {
     o.servicos[0]!.demaos = 2;
     o.ambientes[0]!.medidas = { tipo: 'area', areaM2: 4.2 };
     const d = montarDocumento(o, calcular(o), HOJE, { detalhado: true });
-    const bruto = comChave(d.content, 'text').map((no) => no.text).filter((t) => typeof t === 'string').join('\n');
-    expect(bruto).toContain('2\u00a0demãos');
-    expect(bruto).toContain('4,2\u00a0m²');
+    const bruto = textosBrutos(d.content);
+    expect(bruto).toContain('Pintura fictícia · 4,2\u00a0m² · 2\u00a0demãos');
+    expect(bruto).toContain('Área informada: 4,2\u00a0m²');
     expect(bruto).toContain('R$\u00a0100,00');
   });
 
@@ -1104,7 +1182,7 @@ describe('lista de compras em PDF', () => {
     expect(lista).toMatchObject({
       margin: [0, 5, 0, 0],
       table: {
-        widths: [12, '*', 132],
+        widths: [12, 191, 132],
         body: [
           [{ text: 'Eu compro', colSpan: 3 }, {}, {}],
           [{ canvas: [{ type: 'rect', w: 8, h: 8 }] }, { text: 'Tinta fictícia' }, { text: '1\u00a0lata de 10\u00a0L (precisa de 10\u00a0L)' }],
