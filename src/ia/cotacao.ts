@@ -6,7 +6,7 @@ import { nomeSemCor } from '../compras';
 import { buscarLojas } from '../lojas';
 import { aplicarRegiao, NOMES_INSUMO } from '../padroes';
 import { regiaoPorCidade } from '../regiao';
-import type { Loja, Orcamento, Preco, Provedor, Regiao, Unidade } from '../tipos';
+import type { Embalagem, Loja, Orcamento, Preco, Provedor, Regiao, Unidade } from '../tipos';
 import { pedirAnthropic } from './anthropic';
 import { limparTextoDaPessoa } from './conversa';
 import {
@@ -132,24 +132,23 @@ function selecionarLojas(lojas: Loja[]) {
 const dominio = (url: string) => new URL(url).hostname.replace(/^www\./, '');
 const PLATAFORMA = /(^|\.)(facebook\.com|instagram\.com|linktr\.ee|wa\.me|google\.(?:com?|[a-z]{2,3})(?:\.[a-z]{2})?|goo\.gl)$/;
 
-/** O id só desempata filiais. A distância precisa de um site que confira com a página. */
+/** Filiais podem compartilhar o site. O nome e o id precisam apontar para a mesma loja. */
 function lojaDaPagina(
   url: string,
   lojaId: string | null,
+  nome: string | null,
   enviadas: Loja[],
-  lojas: Loja[],
 ) {
+  const citada = enviadas.find((_, i) => String(i + 1) === lojaId);
+  if (!citada?.site || !citada.nome || !nome) return;
+  const mesmoNome = citada.nome.trim().localeCompare(nome.trim(), 'pt-BR', {
+    sensitivity: 'base', ignorePunctuation: true,
+  }) === 0;
+  if (!mesmoNome) return;
   const host = dominio(url);
   if (PLATAFORMA.test(host)) return;
-  const confere = (l: Loja) => {
-    if (!l.site) return false;
-    const site = dominio(l.site);
-    return host === site || host.endsWith(`.${site}`);
-  };
-  const citada = enviadas.find((_, i) => String(i + 1) === lojaId);
-  if (citada && confere(citada)) return citada;
-  const candidatas = lojas.filter(confere);
-  return candidatas.length === 1 ? candidatas[0] : undefined;
+  const site = dominio(citada.site);
+  if (host === site || host.endsWith(`.${site}`)) return citada;
 }
 
 /** Refaz a referência por unidade mesmo quando a pessoa já trocou a embalagem de tamanho 1. */
@@ -165,8 +164,10 @@ function referencias(o: Orcamento, regiao: Regiao) {
 function tipoDoProduto(nome: string) {
   const s = nome.toLowerCase();
   // "Tinta esmalte" é mais específica que "tinta".
-  return /\b(massa|fundo|verniz|esmalte)(?:s|es)?\b/.exec(s)?.[1] ??
-    (/\btintas?\b/.test(s) ? 'tinta' : null);
+  const tipo = /\b(massa|fundo|verniz|esmalte)(?:s|es)?\b/.exec(s)?.[1];
+  if (tipo) return tipo;
+  if (/\bpisos?\b/.test(s)) return 'piso';
+  return /\b(tintas?|paredes?)\b/.test(s) ? 'parede' : null;
 }
 
 const CONTEUDO = /(\d+(?:[.,]\d+)?)\s*(litros?|l|ml|kg|quilos?|g|unidades?|un)\b/gi;
@@ -201,13 +202,22 @@ function lerPrecos(texto: string, urls: string[], materiais: MaterialCotado[]) {
 
 const porUnidade = (item: Opcao) => (item.preco.centavos ?? Infinity) / item.tamanho;
 
-function ordenarEMarcar(opcoes: Opcao[], digitado: boolean, referencia?: number | null) {
+function ordenarEMarcar(opcoes: Opcao[], embalagens: Embalagem[], referencia?: number | null) {
+  const digitado = embalagens.some((e) => precoDoUsuario(e.preco));
   const marcados = new Set<number>();
   return [...opcoes].sort((a, b) => porUnidade(a) - porUnidade(b)).map((item) => {
     const valor = porUnidade(item);
+    const naoMelhoraCotacao = embalagens.some(({ tamanho, preco }) =>
+      tamanho === item.tamanho && preco.origem?.tipo === 'ia' &&
+      preco.centavos !== null && preco.centavos <= (item.preco.centavos ?? Infinity),
+    );
     let motivoDesmarcado = null;
-    if (digitado) {
+    if (!item.produto.match(CONTEUDO)) {
+      motivoDesmarcado = 'Confira o tamanho na página.';
+    } else if (digitado) {
       motivoDesmarcado = 'Você já informou o preço deste material.';
+    } else if (naoMelhoraCotacao) {
+      motivoDesmarcado = 'Você já tem um preço melhor.';
     } else if (referencia != null && (valor < referencia / 2 || valor > referencia * 2)) {
       motivoDesmarcado = 'Muito diferente do preço de referência.';
     } else if (marcados.has(item.tamanho)) {
@@ -288,7 +298,7 @@ export async function cotarMateriais(c: PedidoCotacao): Promise<Cotacao> {
     const material = materiais.find((m) => m.insumoId === item.insumoId);
     const url = item.fonteUrl;
     if (!material || !url) continue;
-    const loja = lojaDaPagina(url, item.lojaId, enviadas, lojas);
+    const loja = lojaDaPagina(url, item.lojaId, item.loja, enviadas);
     if (loja) comPreco.add(loja.id);
     material.opcoes.push({
       insumoId: material.insumoId,
@@ -310,8 +320,7 @@ export async function cotarMateriais(c: PedidoCotacao): Promise<Cotacao> {
   const tabela = referencias(o, regiao);
   for (const material of materiais) {
     const insumo = o.insumos.find((i) => i.id === material.insumoId);
-    const digitado = insumo?.embalagens.some((e) => precoDoUsuario(e.preco)) ?? false;
-    material.opcoes = ordenarEMarcar(material.opcoes, digitado, tabela.get(material.insumoId));
+    material.opcoes = ordenarEMarcar(material.opcoes, insumo?.embalagens ?? [], tabela.get(material.insumoId));
   }
   return {
     materiais,

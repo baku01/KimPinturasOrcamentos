@@ -172,6 +172,23 @@ describe('pedido enviado', () => {
     expect(JSON.parse(falas[2].content).mensagem).toBe(`Ligue [removido] ou [removido]. Obra ${medidas}`);
   });
 
+  it.each(PROVEDORES)('%s: B7 dá prioridade ao contato e N10 conserva os números da obra', async (provedor) => {
+    const sala = 'sala em cm 320 280 260';
+    const valores = 'diárias em reais 300 + 150 + 150 e 100.000,00 reais';
+    const historico: PedidoConversa['historico'] = [
+      { de: 'pessoa', texto: `zap 11 9 87.65.43.21 e ${sala}` },
+      { de: 'ia', texto: 'Qual a diária?' },
+      { de: 'pessoa', texto: `${valores}, RG: 12.34.56.78` },
+    ];
+    fetchFalso.mockResolvedValueOnce(responde(provedor, daIA()));
+    const r = await falar(provedor, { ...pedido, historico });
+    expect(r.removidos).toBe(2);
+    const corpo = JSON.parse(corpoEnviado());
+    const falas = corpo.messages ?? corpo.input.slice(1);
+    expect(falas[0].content).toBe(`zap [removido] e ${sala}`);
+    expect(JSON.parse(falas[2].content).mensagem).toBe(`${valores}, RG: [removido]`);
+  });
+
   it.each(PROVEDORES)('%s: C13 remove e conta os dados conhecidos em todas as falas', async (provedor) => {
     const historico: PedidoConversa['historico'] = [
       { de: 'pessoa', texto: 'Obra de Zuleica Souza, Rua Fictícia, 85' },
@@ -328,11 +345,13 @@ describe('resposta', () => {
     expect((await mudar([tirar], 'tira o preço fechado')).mudancas).toEqual([tirar]);
   });
 
-  it.each(['2.500', 'dois mil e quinhentos', '2500'])('B2: aceita %s e a diária já dita', async (valor) => {
-    const r = await mudar([
-      { tipo: 'valor-final', reais: 2500 }, { tipo: 'equipe', diariaReais: 350 },
-    ], 'cobro trezentos e cinquenta por dia', `fecha em ${valor}`);
+  it.each(['2.500', 'dois mil e quinhentos', '2500'])('B2: aceita %s e a diária na mesma fala', async (valor) => {
+    const mudancas = [{ tipo: 'valor-final', reais: 2500 }, { tipo: 'equipe', diariaReais: 350 }];
+    const diaria = 'cobro trezentos e cinquenta por dia';
+    const r = await mudar(mudancas, `${diaria}, fecha em ${valor}`);
     expect(r.mudancas).toMatchObject([{ reais: 2500 }, { diariaReais: 350 }]);
+    const separadas = await mudar(mudancas, diaria, `fecha em ${valor}`);
+    expect(separadas.mudancas).toEqual([{ tipo: 'valor-final', reais: 2500 }]);
   });
 
   it.each([
@@ -344,10 +363,55 @@ describe('resposta', () => {
     ['fecha em 2500 reais', { tipo: 'valor-final', reais: 2500 }],
     ['R$ 2.500,00', { tipo: 'valor-final', reais: 2500 }],
     ['2,5 mil', { tipo: 'valor-final', reais: 2500 }],
-  ] as const)('B2: aceita o número de “%s” mesmo em fala anterior', async (fala, mudanca) => {
-    const r = await mudar([mudanca], fala, 'pode anotar');
+  ] as const)('B2: aceita “%s” só na fala atual', async (fala, mudanca) => {
+    const r = await mudar([mudanca], fala);
     expect(r.mudancas).toMatchObject([mudanca]);
     expect(r.ignoradas).toBe(0);
+    expect((await mudar([mudanca], fala, 'pode anotar')).mudancas).toEqual([]);
+  });
+
+  it('B2: perguntar o total não reaproveita a diária anterior nem outros valores', async () => {
+    const r = await mudar([
+      { tipo: 'valor-final', reais: 300 }, { tipo: 'equipe', diariaReais: 300 },
+      { tipo: 'equipe', transporteReais: 50 }, { tipo: 'equipe', alimentacaoReais: 20 },
+    ], 'minha diária é 300, transporte 50 e alimentação 20', 'quanto deu?');
+    expect(r.mudancas).toEqual([]);
+    expect(r.ignoradas).toBe(4);
+    expect(r.texto).toMatch(/valor de novo/);
+  });
+
+  it.each(['sim', 'Isso!', 'pode', 'OK.', 'confirmo'])('B2: “%s” só confirma o valor da pergunta anterior', async (texto) => {
+    const valor = { tipo: 'valor-final', reais: 2500 };
+    const mudancas = [valor, { tipo: 'equipe', diariaReais: 300 }];
+    fetchFalso.mockResolvedValueOnce(responde('openai', daIA({ mudancas })));
+    const r = await falar('openai', { ...pedido, historico: [
+      { de: 'pessoa', texto: 'diária de 300' },
+      { de: 'ia', texto: 'Fechar em R$ 2.500,00?' },
+      { de: 'pessoa', texto },
+    ] });
+    expect(r.mudancas).toEqual([valor]);
+    expect((await mudar([valor], '2500', texto)).mudancas).toEqual([]);
+  });
+
+  it.each(['5 por 4', '5x4', '5 m por 4 m', '5m² e 4 m2', '5 cm e 4 metros', 'em cm 5 4'])(
+    'B2: “%s” não autoriza dinheiro, mas preserva a diária explícita', async (dimensoes) => {
+      const r = await mudar([
+        { tipo: 'valor-final', reais: 5 }, { tipo: 'equipe', transporteReais: 4 },
+        { tipo: 'equipe', diariaReais: 300 },
+      ], `sala ${dimensoes}, cobro 300 dia`);
+      expect(r.mudancas).toMatchObject([{ diariaReais: 300 }]);
+    },
+  );
+
+  it('B2: uma medida do app não vira valor final com confirmação curta', async () => {
+    const mudancas = [{ tipo: 'valor-final', reais: 300 }];
+    fetchFalso.mockResolvedValueOnce(responde('openai', daIA({ mudancas })));
+    const r = await falar('openai', { ...pedido, historico: [
+      { de: 'pessoa', texto: 'sala' },
+      { de: 'ia', texto: 'Confirma 300 cm?' },
+      { de: 'pessoa', texto: 'sim' },
+    ] });
+    expect(r.mudancas).toEqual([]);
   });
 
   it('B2: aceita 2 mil sem transformar cálculo de área em dinheiro', async () => {
@@ -637,6 +701,13 @@ describe('modo simples', () => {
 });
 
 describe('limparTextoDaPessoa', () => {
+  it.each(['zap', 'whats', 'telefone', 'celular', 'fone', 'contato', 'CPF', 'CNPJ', 'RG'])(
+    'B7: oculta os dígitos após %s mesmo se parecem medidas', (rotulo) => {
+      expect(limparTextoDaPessoa(`${rotulo}: 11 9 87.65.43.21 m`))
+        .toEqual({ texto: `${rotulo}: [removido] m`, removidos: 1 });
+    },
+  );
+
   it.each([
     ['meu zap é (11) 98765-4321', 'meu zap é [removido]', 1],
     ['liga 11 98765 4321 amanhã', 'liga [removido] amanhã', 1],
@@ -667,6 +738,12 @@ describe('limparTextoDaPessoa', () => {
     '12,50 - 3,20',
     '3,2, 2,8, 2,6, 0,80, 2,10',
     '120 3,50 280',
+    'sala em cm 320 280 260',
+    'diárias em reais 300 + 150 + 150',
+    '100.000,00 reais',
+    'diária 300 + 150 + 150',
+    '320 280 260 m²',
+    '100 200 300 litros',
     'parede de 2.500 por 2,60',
     'sala 12 por 2,10',
     'R$ 2.500,00 fechado',

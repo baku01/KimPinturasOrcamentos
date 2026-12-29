@@ -313,16 +313,17 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     expect(fetchFalso).toHaveBeenCalledTimes(1);
   });
 
-  it('usa o domínio da página mesmo com id errado e não atribui distância sem comprovação', async () => {
+  it('C8: o domínio sozinho não troca o nome da oferta nem comprova a distância', async () => {
     const r = await cotar([
       { ...item(1), lojaId: '3', loja: 'Loja 1' },
       { ...item(2), lojaId: 'inventado', loja: 'Outra' },
       item(3, 1, OUTRA),
       { ...item(4, 1, OUTRA), lojaId: 'inventado' },
     ], o, [PAGINA, OUTRA]);
-    expect(r.materiais[0]?.opcoes.map((x) => x.distanciaM)).toEqual([334, 334, null, null]);
-    expect(r.materiais[0]?.opcoes[0]?.loja).toBe('Tintas');
-    expect(r.semPreco.map((l) => l.nome)).toEqual(['Loja 1', 'Loja 2']);
+    expect(r.materiais[0]?.opcoes.map((x) => [x.loja, x.distanciaM])).toEqual([
+      ['Loja 1', null], ['Outra', null], ['Tintas', null], ['Tintas', null],
+    ]);
+    expect(r.semPreco.map((l) => l.nome)).toEqual(['Loja 1', 'Loja 2', 'Tintas']);
   });
 
   it('B5: envia um insumo com as duas cores e o consumo total', async () => {
@@ -356,16 +357,39 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     expect(r.materiais[0]?.opcoes.map((x) => x.produto)).toEqual(['Tinta 3,6 litros', 'Acrílica 18L']);
   });
 
-  it('C8: só o id compatível distingue duas filiais do mesmo domínio', async () => {
+  it('B6: tintas de piso e parede de mesmo tamanho não se substituem', async () => {
+    const base = adicionarServico(o, 'pintura-piso', 'a', 'area');
+    const piso = 'sinapi:7348';
+    const r = await cotar([tinta.id, piso].flatMap((insumoId) => [
+      { ...item(), insumoId, produto: 'Tinta acrílica premium para piso 18 L' },
+      { ...item(), insumoId, produto: 'Tinta acrílica para paredes 18 L' },
+    ]), base);
+    expect(r.materiais.find((m) => m.insumoId === tinta.id)?.opcoes)
+      .toMatchObject([{ produto: 'Tinta acrílica para paredes 18 L' }]);
+    expect(r.materiais.find((m) => m.insumoId === piso)?.opcoes)
+      .toMatchObject([{ produto: 'Tinta acrílica premium para piso 18 L' }]);
+  });
+
+  it('B6: sem tamanho no título, deixa a escolha para a pessoa e marca a próxima elegível', async () => {
+    const r = await cotar([{ ...item(18, 0.9), produto: 'Tinta acrílica para parede' }, item(18)]);
+    expect(r.materiais[0]?.opcoes).toMatchObject([
+      { marcado: false, motivoDesmarcado: 'Confira o tamanho na página.' },
+      { marcado: true, motivoDesmarcado: null },
+    ]);
+  });
+
+  it('C8: id e nome precisam identificar a mesma filial do domínio', async () => {
     const filial = elemento(4, { shop: 'paint', website: SITE });
     const precos = [null, 'inexistente', '3', '2'].map((lojaId, i) => ({
       ...item(i + 1), lojaId, loja: 'Nome na oferta',
     }));
+    precos.push({ ...item(5), lojaId: '2', loja: 'loja 4' });
     fetchFalso.mockResolvedValueOnce(mapa([...locais, filial]))
       .mockResolvedValueOnce(resposta(provedor, precos));
     const r = await cotarMateriais(pedido(provedor));
     expect(r.materiais[0]?.opcoes.map((x) => [x.loja, x.distanciaM])).toEqual([
-      ['Nome na oferta', null], ['Nome na oferta', null], ['Nome na oferta', null], ['Loja 4', 445],
+      ['Nome na oferta', null], ['Nome na oferta', null], ['Nome na oferta', null],
+      ['Nome na oferta', null], ['Loja 4', 445],
     ]);
     expect(r.semPreco.map((l) => l.nome)).toContain('Tintas');
   });
@@ -374,7 +398,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     const sites = ['facebook.com', 'instagram.com', 'linktr.ee', 'wa.me', 'maps.google.com.br'];
     const lojas = sites.map((host, i) => elemento(i + 1, { website: `https://${host}/perfil` }));
     const urls = sites.map((host) => `https://${host}/produto`);
-    const precos = urls.map((url, i) => ({ ...item(1, 1, url), lojaId: String(i + 1) }));
+    const precos = urls.map((url, i) => ({ ...item(1, 1, url), lojaId: String(i + 1), loja: `Loja ${i + 1}` }));
     fetchFalso.mockResolvedValueOnce(mapa(lojas))
       .mockResolvedValueOnce(resposta(provedor, precos, urls));
     const r = await cotarMateriais(pedido(provedor));
@@ -408,6 +432,19 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
         [2, true, null],
         [1, false, 'Muito diferente do preço de referência.'],
       ]);
+  });
+
+  it('C6: só marca a substituição de um preço cotado se for mais barato no mesmo tamanho', async () => {
+    const primeira = await cotar([item(18)]);
+    const base = aplicarPrecos(o, primeira.materiais[0]!.opcoes);
+    const segunda = await cotar([item(18), item(18, 1.2), item(3.6, 1.1)], base);
+    expect(segunda.materiais[0]?.opcoes).toMatchObject([
+      { tamanho: 18, marcado: false, motivoDesmarcado: 'Você já tem um preço melhor.' },
+      { tamanho: 3.6, marcado: true, motivoDesmarcado: null },
+      { tamanho: 18, marcado: false, motivoDesmarcado: 'Você já tem um preço melhor.' },
+    ]);
+    const menor = await cotar([item(18, 0.9)], base);
+    expect(menor.materiais[0]?.opcoes).toMatchObject([{ marcado: true, motivoDesmarcado: null }]);
   });
 
   it('usa a referência mesmo sem embalagem de tamanho 1 e respeita o preço da pessoa', async () => {

@@ -45,6 +45,11 @@ export interface Uso {
 // --- Privacidade ----------------------------------------------------------------------------
 
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+const CONTATO_OU_DOCUMENTO = /((?<!\p{L})(?:zap|whats(?:app)?|telefone|celular|fone|contato|cpf|cnpj|rg)(?!\p{L})(?:\s+é)?[\p{P}\p{S}\s]*?)(?:[+(]\s*)?\d(?:[\p{P}\p{S}\s]*\d)*/giu;
+const UNIDADE_MEDIDA = /(?:cm|cent[ií]metros?|m[²2]?|metros?(?: quadrados?)?|litros?|l|kg|quilos?)(?!\p{L})/iu;
+const UNIDADE_OBRA = UNIDADE_MEDIDA.source + '|reais|real|di[áa]rias?|R\\$';
+const UNIDADE_ANTES = new RegExp('(?<!\\p{L})(?:' + UNIDADE_OBRA + ')\\s*:?\\s*$', 'iu');
+const UNIDADE_DEPOIS = new RegExp('^\\s*(?:' + UNIDADE_OBRA + ')(?!\\p{L})', 'iu');
 // CPF, CNPJ, telefone e CEP têm pelo menos oito dígitos. Aceita separadores irregulares.
 // A faixa em reais tem a mesma forma de um telefone sem DDD.
 const DADO_NUMERICO = /R\$\s*\d[\d.,]*(?:\s*[-–]\s*\d[\d.,]*)?|(?:[+(]\s*)?\d(?:[\p{P}\s+]*\d){7,}/gu;
@@ -66,9 +71,14 @@ export function limparTextoDaPessoa(
   };
   const semEmail = texto.replace(EMAIL, trocar);
   const livre = cliente ? semDadosDoCliente(semEmail, cliente, trocar) : semEmail;
-  const limpo = livre.replace(DADO_NUMERICO, (trecho) =>
-    trecho.startsWith('R$') || listaDeMedidas(trecho) ? trecho : trocar(),
-  );
+  // Um telefone reagrupado pode parecer uma lista de medidas.
+  const semContatos = livre.replace(CONTATO_OU_DOCUMENTO, (_trecho, rotulo: string) => rotulo + trocar());
+  const limpo = semContatos.replace(DADO_NUMERICO, (trecho, i: number) => {
+    if (trecho.startsWith('R$') || listaDeMedidas(trecho)) return trecho;
+    if (UNIDADE_ANTES.test(semContatos.slice(0, i))) return trecho;
+    if (UNIDADE_DEPOIS.test(semContatos.slice(i + trecho.length))) return trecho;
+    return trocar();
+  });
   return { texto: limpo, removidos };
 }
 
@@ -240,6 +250,22 @@ function pedeParaTirarValor(fala: string) {
     /\b(?:volt[ae]|restaur[ae])r?\s+(?:(?:ao|pro|para|o|a)\s+)*(?:valor|preco|total|calculado|recomendado|calculo)\b/.test(s);
 }
 
+// Tanto "5 por 4" quanto "em cm 320 280 260" são medidas, mesmo sem unidade em cada número.
+const QUANTIDADE = '\\d+(?:[.,]\\d+)*';
+const LADO = `${QUANTIDADE}(?:\\s*${UNIDADE_MEDIDA.source})?`;
+const DIMENSOES = new RegExp(`${LADO}(?:\\s*(?:por|x|×)\\s*${LADO})+`, 'giu');
+const GRUPO = `${QUANTIDADE}(?:\\s+${QUANTIDADE})*`;
+const COM_MEDIDA = new RegExp(
+  `(?<!\\p{L})${UNIDADE_MEDIDA.source}\\s*:?\\s*${GRUPO}|${GRUPO}\\s*${UNIDADE_MEDIDA.source}`, 'giu',
+);
+
+function valoresDaMensagem(ultima: string, anterior?: PedidoConversa['historico'][number]) {
+  const confirma = /^(sim|isso|pode|ok|confirmo)[.!]*$/i.test(ultima.trim());
+  const fala = confirma && anterior?.de === 'ia' ? anterior.texto : ultima;
+  const livre = emDigitos(fala).replace(DIMENSOES, ' ').replace(COM_MEDIDA, ' ');
+  return new Set((livre.match(EM_ALGARISMOS) ?? []).map(emNumero));
+}
+
 function dinheiroDito(m: Mudanca, numeros: Set<number>, ultima: string) {
   if (m.tipo === 'valor-final') return m.reais === null ? pedeParaTirarValor(ultima) : numeros.has(m.reais);
   if (m.tipo !== 'equipe') return true;
@@ -369,7 +395,11 @@ function mensagensDe(
   ];
 }
 
-function lerResposta(recebido: string, daPessoa: string[]): RespostaConversa {
+function lerResposta(
+  recebido: string,
+  daPessoa: string[],
+  anterior?: PedidoConversa['historico'][number],
+): RespostaConversa {
   let json: unknown;
   try {
     json = JSON.parse(entreChaves(recebido));
@@ -386,12 +416,11 @@ function lerResposta(recebido: string, daPessoa: string[]): RespostaConversa {
       !Object.hasOwn(item, 'reais')),
   );
   const lidas = lerMudancas(itens);
-  // Na mudança estruturada vale o número escrito, mesmo em "300 dia".
-  const falas = daPessoa.map(emDigitos);
-  const numeros = new Set((falas.join('\n').match(EM_ALGARISMOS) ?? []).map(emNumero));
-  const mudancas = lidas.mudancas.filter((m) => dinheiroDito(m, numeros, daPessoa.at(-1) ?? ''));
+  const ultima = daPessoa.at(-1) ?? '';
+  const numeros = valoresDaMensagem(ultima, anterior);
+  const mudancas = lidas.mudancas.filter((m) => dinheiroDito(m, numeros, ultima));
   const faltouValor = itens.length < lida.data.mudancas.length || mudancas.length < lidas.mudancas.length;
-  const medidas = medidasDitas(falas);
+  const medidas = medidasDitas(daPessoa.map(emDigitos));
   const supostas = mudancas.flatMap((m) => medidasSupostas(m, medidas));
   const repetidas = new Set(supostas.flatMap(({ texto, medida }) => [texto.toLowerCase(), medida]));
   const suposicoes = lida.data.suposicoes
@@ -452,5 +481,5 @@ export async function conversar(c: PedidoDeConversa): Promise<RespostaConversa &
       ? new ErroIA('indisponivel', MODELO_NAO_ACEITOU)
       : erro;
   });
-  return { ...lerResposta(texto, daPessoa), ...uso, removidos };
+  return { ...lerResposta(texto, daPessoa, historico.at(-2)), ...uso, removidos };
 }

@@ -21,8 +21,9 @@ escrever, tocar nos botões e voltar a escrever.
 1. Não dá total, área, litros, horas, dias nem preço. Se perguntarem, o app responde com o que
    calculou. O app descarta frases e suposições da IA com valores em reais, m², litros,
    horas ou dias que não reconhece nas falas da pessoa. Para mudar diárias, transporte, alimentação
-   ou valor final, o número precisa constar nessas falas. Só apaga o valor final a pedido expresso
-   na última mensagem.
+   ou valor final, o número precisa estar na última fala da pessoa, fora de uma medida como
+   "5 m" ou "5 por 4". Se a fala for só "sim", "isso", "pode", "ok" ou "confirmo", vale o número
+   da mensagem imediatamente anterior do app. Só apaga o valor final a pedido expresso na última mensagem.
 2. A IA deve deixar medidas desconhecidas em branco. Se devolver uma medida que o app não
    reconhece nas falas, ela pode entrar na conta, mas aparece em "Supus". Sem medidas, o cômodo
    novo usa uma referência "no olho". Com só um lado medido, o outro continua estimado, com folga.
@@ -96,11 +97,15 @@ lojas da região. É a ação principal depois que há material calculado.
 3. A IA pesquisa os materiais com consumo positivo que não ficam por conta do cliente. Procura
    primeiro nessas lojas e depois em outras que atendam a cidade. Pede-se um preço por tamanho
    que sirva para todas as cores. Só vale preço lido na página, sem estimativa. O link precisa
-   constar da busca. A pessoa confere o preço na página.
+   constar da busca. A finalidade precisa bater com a do material. Tinta de parede, tinta de piso,
+   esmalte, verniz e fundo não se substituem. A pessoa confere o preço na página.
 4. O app compara preços por litro, quilo ou unidade. Marca a oferta mais barata de cada tamanho.
    Quando há referência, só marca preços entre a metade e o dobro dela. Se já há preço digitado
-   ou de loja, nada vem marcado para aquele material. O cartão **"Cotação"** mostra as marcadas
-   primeiro, com embalagem, loja, distância e link. Sem distância, pede para confirmar se a loja
+   ou de loja, nada vem marcado para aquele material. Sem tamanho no título, a oferta aparece
+   desmarcada. Se já há preço da IA para o mesmo material e tamanho, só marca um preço menor.
+   O cartão **"Cotação"** mostra as marcadas primeiro, com embalagem, loja, distância e link.
+   Só usa o nome e a distância do mapa se o nome da oferta e o site da página corresponderem à
+   loja do id informado. Caso contrário, mantém o nome da oferta e pede para confirmar se a loja
    atende a cidade.
 5. Loja do mapa sem preço na internet é o caso comum em cidade pequena. O cartão lista até 5, da
    mais perto, com telefone e site, em "Sem preço na internet: ligue e pergunte". O app não inventa
@@ -119,7 +124,10 @@ lojas da região. É a ação principal depois que há material calculado.
   sites de até 15 lojas, sem o histórico.
 - Aviso curto na primeira vez, junto do campo: "O que você escrever aqui vai para <provedor>, com a
   sua chave. Não escreva dados do cliente." O app troca dados pessoais que reconhece por
-  "[removido]" antes do envio e avisa. O filtro pode falhar.
+  "[removido]" antes do envio e avisa. Após um indicador de contato ou documento (zap, whats,
+  telefone, celular, fone, contato, CPF, CNPJ ou RG), os dígitos saem mesmo com pontuação ou
+  agrupamento incomum. Sem esse indicador, grupos junto de uma unidade de medida ou moeda e
+  valores de diária são preservados. O filtro pode falhar.
 - A conversa fica com o orçamento (rascunho e salvo), só neste aparelho; apaga junto com ele. A cópia de
   segurança **não** leva a conversa. A chave segue a regra R8.
 
