@@ -38,7 +38,7 @@ import {
   rolosDeFita,
   tudoAzulejado,
 } from './medidas';
-import { GERADO } from './perguntas';
+import { EQUIPE_DITA, GERADO } from './perguntas';
 import type { Diagnostico, Peca, RespostasGuia } from './tipos';
 
 const FITA = 'sinapi:12815';
@@ -346,7 +346,7 @@ function comFita(o: Orcamento): Orcamento {
   return { ...o, servicos, insumos: [...o.insumos, novo] };
 }
 
-function equipeDoPerfil(p: PerfilProfissional): Equipe {
+export function equipeDoPerfil(p: PerfilProfissional): Equipe {
   const { ferramentas, equipamentos, outras } = p.despesasMes;
   return {
     voce: diariaDoPerfil(p),
@@ -484,12 +484,14 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
 
   // O perfil vale para o orçamento que começa; depois, quem manda é o que está nele.
   const comecando = !o.equipe || o.servicos.length === 0;
+  // A equipe dita na conversa vale mais que o perfil, mesmo antes do primeiro serviço.
+  const dita = r.respondidas.includes(EQUIPE_DITA) ? o.equipe : undefined;
   const pronto: Orcamento = {
     ...atual,
     versao: 2,
     insumos,
     extras,
-    equipe: comecando ? equipeDoPerfil(perfil) : o.equipe,
+    equipe: dita ?? (comecando ? equipeDoPerfil(perfil) : o.equipe),
     percentuais: comecando
       ? {
           ...o.percentuais,

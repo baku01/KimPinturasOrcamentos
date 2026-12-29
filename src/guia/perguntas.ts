@@ -142,6 +142,12 @@ const opcao = (valor: string, rotulo: string, icone: Icone, ajuda?: string): Opc
 /** Prefixo das anotações de `montar` em `respondidas`. */
 export const GERADO = 'gerado:';
 
+/**
+ * Em `respondidas`: a equipe foi dita na conversa, e `montar` não volta à do perfil. Com
+ * `:<pergunta de perfil>`, ela foi coberta só neste orçamento e não faz o guia abrir as outras.
+ */
+export const EQUIPE_DITA = 'equipe-dita';
+
 const SIM_NAO = [opcao('sim', 'Sim', 'sim'), opcao('nao', 'Não', 'nao')];
 
 const IMOVEIS = [
@@ -294,13 +300,20 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
   };
 
   // Depois da primeira resposta o perfil já existe, mas as três continuam neste orçamento.
-  const perfilNovo = c.perfil === null || r.respondidas.some((id) => id.startsWith('perfil-'));
-  if (perfilNovo) {
+  const soNeste = (id: string): boolean => r.respondidas.includes(`${EQUIPE_DITA}:${id}`);
+  const perfilNovo =
+    c.perfil === null ||
+    r.respondidas.some((id) => id.startsWith('perfil-') && !soNeste(id));
+  if (perfilNovo || soNeste('perfil-diaria')) {
     perguntar('perfil-diaria', 'voce', 'dinheiro', 'Quanto você quer ganhar por dia?');
+  }
+  if (perfilNovo || soNeste('perfil-ajudante')) {
     perguntar('perfil-ajudante', 'voce', 'contadores', 'Trabalha com ajudante?', {
       ajuda: 'Quantos, e a diária de cada um.',
       opcoes: [opcao('ajudante', 'Ajudante', 'pintor')],
     });
+  }
+  if (perfilNovo || soNeste('perfil-gastos')) {
     const gastos = 'Quanto gasta por dia com transporte e alimentação?';
     perguntar('perfil-gastos', 'voce', 'dinheiro', gastos, {
       ajuda: 'Somando todos que vão à obra.',
@@ -840,7 +853,10 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   return {
     ...r,
     respondidas: r.respondidas.filter(
-      (id) => id.startsWith(GERADO) || (validas.has(id) && !refazer.has(id)),
+      (id) =>
+        id.startsWith(GERADO) ||
+        id.startsWith(EQUIPE_DITA) ||
+        (validas.has(id) && !refazer.has(id)),
     ),
   };
 }
@@ -863,7 +879,7 @@ const decimal = (x: number | null): string =>
 const rotulos = (opcoes: readonly Opcao[], valores: readonly string[]): string =>
   valores.map((v) => opcoes.find((o) => o.valor === v)?.rotulo ?? v).join(', ');
 
-function tamanhoEmTexto(t: Tamanho | null | undefined): string {
+export function tamanhoEmTexto(t: Tamanho | null | undefined): string {
   if (!t) return '';
   if (t.modo === 'direto') {
     return [
