@@ -41,8 +41,10 @@ import {
   REFERENCIAS,
   areaDeAlvenaria,
   areaExterna,
+  areasSomaveis,
   dimensoes,
   faltaIdentificarArea,
+  somarMedidasDeArea,
   vaosPadrao,
 } from './medidas';
 import type {
@@ -166,6 +168,7 @@ export const GASTO_EM_ABERTO = 'gasto-em-aberto:';
 export const PESQUISA_FEITA = 'entrevista:pesquisa-feita';
 // Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
 export const MEDIDA_DITA = 'medida-dita:';
+export const somaDaArea = (id: string): string => `${MEDIDA_DITA}${id}:soma:`;
 
 export function quemCompraTinta(r: RespostasGuia): 'cliente' | 'profissional' {
   if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'profissional';
@@ -479,6 +482,7 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     }
   }
 
+  const [primeiraOutraLegada] = areasSomaveis(r.externas, 'outros');
   for (const area of r.externas) {
     const faltaIdentificar = faltaIdentificarArea(area);
     const texto = faltaIdentificar
@@ -488,8 +492,10 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       alvo: area.id,
       ajuda: 'Largura e altura, ou os metros quadrados.',
     });
-    if ((area.id === area.elemento || (area.elemento === 'outros' && area.material !== undefined)) &&
-        areaDeAlvenaria(area)) {
+    const diagnosticoProprio = area.elemento === 'outros'
+      ? area.material !== undefined || area === primeiraOutraLegada
+      : area.id === area.elemento;
+    if (diagnosticoProprio && areaDeAlvenaria(area)) {
       diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
     }
   }
@@ -772,25 +778,27 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
         }
         return { ...x, ...dados };
       });
-      // A segunda área só se junta à primeira quando conhecemos as duas medidas.
       const area = externas.find((x) => x.id === alvo);
-      // As áreas novas têm preparos próprios. As antigas ainda somam no primeiro ambiente.
-      if (!somar || (area?.elemento === 'outros' && area.material !== undefined)) return { ...r, externas };
-      const [primeira, outra] = externas.filter((x) =>
-        x.elemento === area?.elemento && (x.elemento !== 'outros' || x.material === undefined),
-      );
-      if (!primeira || !outra || !(areaExterna(primeira) > 0 && areaExterna(outra) > 0)) {
-        return { ...r, externas };
-      }
+      const respondidas = r.respondidas.filter((x) => !x.startsWith(somaDaArea(alvo ?? '')));
+      const atualizado = { ...r, externas, respondidas };
+      if (!somar || !area) return atualizado;
+      const [primeira, segunda] = areasSomaveis(externas, area.elemento);
+      if (!primeira || !segunda || (area !== primeira && area !== segunda)) return atualizado;
+      const outra = area === primeira ? segunda : primeira;
+      const medida = areaExterna(area);
+      const medidaDaOutra = areaExterna(outra);
+      if (!(medida > 0 && medidaDaOutra > 0)) return atualizado;
+      const areaM2 = somarMedidasDeArea(medida, medidaDaOutra);
       return {
-        ...r,
-        respondidas:
-          alvo === outra.id ? [...r.respondidas, `${MEDIDA_DITA}${primeira.id}:todos`] : r.respondidas,
-        externas: externas.filter((x) => x !== outra).map((x) => {
-          if (x.id !== outra.elemento) return x;
-          const areaM2 = Math.round((areaExterna(x) + areaExterna(outra)) * 100) / 100;
-          return { ...x, areaM2, larguraM: null, alturaM: null };
-        }),
+        ...atualizado,
+        respondidas: [
+          ...respondidas.filter((x) => !x.startsWith(somaDaArea(primeira.id))),
+          `${MEDIDA_DITA}${primeira.id}:todos`,
+          `${somaDaArea(primeira.id)}${outra.id}:${medidaDaOutra}:${medida}`,
+        ],
+        externas: externas.filter((x) => x !== segunda).map((x) =>
+          x === primeira ? { ...x, areaM2, larguraM: null, alturaM: null } : x,
+        ),
       };
     }
     case 'peca': {

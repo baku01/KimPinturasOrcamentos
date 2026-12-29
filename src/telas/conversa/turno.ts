@@ -9,7 +9,14 @@ import {
   pular,
   supostasDoPulo,
 } from '../../guia/entrevista';
-import { ambienteDoComodo, areaExterna, dimensoes, REFERENCIAS, tudoAzulejado } from '../../guia/medidas';
+import {
+  ambienteDoComodo,
+  areaComMedidaAvancada,
+  areasSomaveis,
+  dimensoes,
+  REFERENCIAS,
+  tudoAzulejado,
+} from '../../guia/medidas';
 import { montar } from '../../guia/montar';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
 import { novasRespostas, perguntarImovel, perguntas, PULADA, type Pergunta } from '../../guia/perguntas';
@@ -37,13 +44,12 @@ export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia 
   if (p.tipo !== 'tamanho' && p.tipo !== 'area') return g;
   const m = o.ambientes.find((a) => a.id === p.alvo)?.medidas;
   if (p.tipo === 'area') {
-    if (m?.tipo !== 'area' || !Number.isFinite(m.areaM2)) return g;
     const atual = g.externas.find((a) => a.id === p.alvo);
-    if (!atual || areaExterna(atual) === m.areaM2) return g;
-    const externas = g.externas.map((a) =>
-      a === atual ? { ...a, larguraM: null, alturaM: null, areaM2: m.areaM2 } : a,
-    );
-    return { ...g, externas };
+    if (!atual) return g;
+    const areas = areasSomaveis(g.externas, atual.elemento);
+    const alvos = areas.includes(atual) ? areas : [atual];
+    const externas = g.externas.map((a) => alvos.includes(a) ? areaComMedidaAvancada(o, a) : a);
+    return externas.every((a, i) => a === g.externas[i]) ? g : { ...g, externas };
   }
 
   const c = g.comodos.find((x) => x.id === p.alvo);

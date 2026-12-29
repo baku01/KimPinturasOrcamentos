@@ -191,6 +191,50 @@ describe('respostas por botões', () => {
     expect(madeira).toContain('Verniz');
   });
 
+  it.each([
+    ['legado puro', 'outros', false],
+    ['legado com pergolado', 'outros', true],
+    ['muro', 'muro', false],
+    ['fachada', 'fachada', false],
+  ] as const)('soma a segunda área de %s sobre a primeira medida na edição avançada', (_, elemento, misto) => {
+    const g = responder(novasRespostas(), 'elementos', [elemento]);
+    const segunda = `${elemento}-2`;
+    const o = montar(vazio(), {
+      ...g,
+      externas: [
+        { id: elemento, elemento, nome: 'Primeira área', areaM2: 12, larguraM: null, alturaM: null, diagnostico: null },
+        { id: segunda, elemento, nome: 'Segunda área', areaM2: null, larguraM: null, alturaM: null, diagnostico: null },
+        ...(misto ? [{
+          id: 'pergolado', elemento: 'outros' as const, nome: 'Pergolado', material: 'madeira' as const,
+          areaM2: 10, larguraM: null, alturaM: null, diagnostico: null,
+        }] : []),
+      ],
+    }, perfil);
+    if (!o.guia) throw new Error('Faltou o guia da obra');
+    const base: Orcamento = {
+      ...o,
+      ambientes: o.ambientes.map((a) =>
+        a.id === elemento ? { ...a, medidas: { tipo: 'area', areaM2: 16 } } : a,
+      ),
+    };
+    const p = pergunta(`area:${segunda}`, { tipo: 'area', alvo: segunda });
+    const formulario = respostasDoFormulario(base, p);
+    expect(formulario.externas[0]?.areaM2).toBe(16);
+    expect(o.guia.externas[0]?.areaM2).toBe(12);
+
+    // Assim como a tela, o cartão envia só os campos do segundo alvo.
+    const novo = montar(base, responder(o.guia, p.id, {
+      areaM2: 6, alturaM: null, larguraM: null,
+      ...(elemento === 'outros' ? { nome: 'Segunda área', material: 'alvenaria' } : {}),
+    }), perfil);
+    expect(novo.guia?.externas[0]?.areaM2).toBe(22);
+    expect(novo.ambientes.find((a) => a.id === elemento)?.medidas).toEqual({ tipo: 'area', areaM2: 22 });
+    expect(novo.ambientes.some((a) => a.id === segunda)).toBe(false);
+    if (misto) expect(novo.ambientes.find((a) => a.id === 'pergolado')?.medidas).toEqual({
+      tipo: 'area', areaM2: 10,
+    });
+  });
+
   it('N14: mudar só a largura mantém o comprimento ajustado na edição avançada', () => {
     const p = pergunta('tamanho:quarto-1', { tipo: 'tamanho', alvo: 'quarto-1' });
     const elementos = responder(novasRespostas(), 'elementos', ['paredes-internas', 'tetos']);

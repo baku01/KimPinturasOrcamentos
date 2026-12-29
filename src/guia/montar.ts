@@ -32,15 +32,17 @@ import {
 } from './diagnostico';
 import {
   ambienteDoComodo,
+  areaComMedidaAvancada,
   areaDaPeca,
   areaDeAlvenaria,
   areaDoPiso,
   areaExterna,
   faltaIdentificarArea,
   rolosDeFita,
+  somarMedidasDeArea,
   tudoAzulejado,
 } from './medidas';
-import { EQUIPE_DITA, GERADO, MEDIDA_DITA, quemCompraTinta } from './perguntas';
+import { EQUIPE_DITA, GERADO, MEDIDA_DITA, quemCompraTinta, somaDaArea } from './perguntas';
 import type { Diagnostico, Peca, RespostasGuia } from './tipos';
 
 const FITA = 'sinapi:12815';
@@ -487,7 +489,31 @@ function incluirServico(o: Orcamento, item: Item): Orcamento {
   return com === base ? o : { ...com, ambientes: o.ambientes };
 }
 
-export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissional): Orcamento {
+/** O botão envia só a área editada. A outra mantém a medida vigente ao fazer a soma. */
+function completarSomasDeArea(o: Orcamento, r: RespostasGuia): RespostasGuia {
+  if (!r.respondidas.some((x) => x.startsWith(MEDIDA_DITA) && x.includes(':soma:'))) return r;
+  const externas = r.externas.map((a) => {
+    const prefixo = somaDaArea(a.id);
+    const marca = r.respondidas.find((x) => x.startsWith(prefixo));
+    if (!marca) return a;
+    const [id, medidaUsada, medidaEditada] = marca.slice(prefixo.length).split(':');
+    const outra = o.guia?.externas.find((x) => x.id === id);
+    const medida = Number(medidaEditada);
+    // Por texto a soma pode já ter usado a medida avançada.
+    if (!outra || areaExterna(outra) !== Number(medidaUsada) || !Number.isFinite(medida) || !(medida > 0)) {
+      return a;
+    }
+    const ajustada = areaComMedidaAvancada(o, outra);
+    return ajustada === outra ? a : {
+      ...a,
+      areaM2: somarMedidasDeArea(areaExterna(ajustada), medida),
+    };
+  });
+  return { ...r, externas };
+}
+
+export function montar(o: Orcamento, respostas: RespostasGuia, perfil: PerfilProfissional): Orcamento {
+  const r = completarSomasDeArea(o, respostas);
   const plano = planejar(r);
   const antes = o.guia ? planejar(o.guia) : null;
 

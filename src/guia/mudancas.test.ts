@@ -1625,6 +1625,91 @@ describe('outra coisa por área', () => {
     expect(calcular(pronto)).toMatchObject({ prazo: { dias: 2, horasPintor: 15.87 }, total: 40_000 });
   });
 
+  describe.each([false, true])('duas áreas legadas com pergolado (%s)', (misto) => {
+    function obra(primeiraM2: number | null, segundaM2: number | null): Orcamento {
+      const guia = guiaLegado();
+      const o = montar(vazio(), {
+        ...guia,
+        externas: guia.externas.map((a) => ({
+          ...a, areaM2: a.id === 'outros' ? primeiraM2 : segundaM2,
+        })),
+      }, perfil);
+      return misto ? aplicar([area({
+        nome: 'Pergolado', material: 'madeira', areaM2: 10, acabamento: 'verniz',
+      })], o).orcamento : o;
+    }
+
+    function medir(o: Orcamento, id: string, areaM2: number, modo: 'IA' | 'botões'): Orcamento {
+      const alvo = o.guia?.externas.find((a) => a.id === id);
+      if (!o.guia || !alvo) throw new Error('Faltou a área legada');
+      if (modo === 'IA') {
+        const volta = aplicar([area({ acao: 'mudar', nome: alvo.nome, areaM2 })], o);
+        expect(volta.recusadas).toEqual([]);
+        return volta.orcamento;
+      }
+      return montar(o, responder(o.guia, `area:${id}`, {
+        areaM2, larguraM: null, alturaM: null, nome: alvo.nome, material: 'alvenaria',
+      }), perfil);
+    }
+
+    it.each([
+      ['IA', null, 8, 'outros', 12], ['botões', null, 8, 'outros', 12],
+      ['IA', 12, null, 'outros-2', 8], ['botões', 12, null, 'outros-2', 8],
+    ] as const)('soma 20 m² por %s ao completar as medidas %s e %s', (modo, primeira, segunda, id, medida) => {
+      const o = obra(primeira, segunda);
+      const pronto = medir(o, id, medida, modo);
+      expect(pronto.guia?.externas.filter((a) => a.material === undefined)).toEqual([
+        expect.objectContaining({ id: 'outros', areaM2: 20 }),
+      ]);
+      const r = calcular(pronto);
+      const raspagem = doLugar(pronto, 'outros', 'raspagem');
+      expect(raspagem).toBeDefined();
+      expect(r.areas.find((a) => a.servicoId === raspagem?.id)?.areaM2).toBe(5);
+      if (misto) expect(pronto.guia?.externas.find((a) => a.nome === 'Pergolado')?.areaM2).toBe(10);
+    });
+
+    it.each([
+      ['Outra área', 'outros-2', 'Outra área 2'],
+      ['Outra área 2', 'outros', 'Outra área'],
+    ] as const)('tirar %s preserva o serviço e os ajustes da sobrevivente', (retirada, id, nome) => {
+      const o = obra(12, 6);
+      const servico = doLugar(o, id, 'pintura-parede-externa');
+      if (!servico) throw new Error('Faltou o serviço da área sobrevivente');
+      const ajustado: Orcamento = {
+        ...o,
+        ambientes: o.ambientes.map((a) => a.id === id
+          ? { ...a, medidas: { tipo: 'area', areaM2: 16 } }
+          : a),
+        servicos: o.servicos.map((s) => s.id === servico.id ? { ...s, demaos: 4 } : s),
+      };
+      const volta = aplicar([area({ acao: 'tirar', nome: retirada })], ajustado);
+      expect(volta.recusadas).toEqual([]);
+      const pronto = volta.orcamento;
+      if (!pronto.guia) throw new Error('Faltou o guia após a retirada');
+      const sobrevivente = pronto.guia.externas.find((a) => a.nome === nome);
+      expect(sobrevivente).toEqual(o.guia?.externas.find((a) => a.nome === nome));
+      expect(pronto.guia.externas.some((a) => a.nome === retirada)).toBe(false);
+      const fila = perguntas(pronto.guia, { perfil, temRegiao: true }).map((p) => p.id);
+      expect(fila).toEqual(expect.arrayContaining([`estado:${id}`, `cor:${id}`]));
+      expect(pronto.ambientes.find((a) => a.id === id)?.medidas).toEqual({ tipo: 'area', areaM2: 16 });
+      expect(doLugar(pronto, id, 'pintura-parede-externa')).toMatchObject({ id: servico.id, demaos: 4 });
+      if (misto) expect(pronto.guia.externas.find((a) => a.nome === 'Pergolado')?.areaM2).toBe(10);
+    });
+
+    it.each(['IA', 'botões'] as const)('mede a sobrevivente por %s e soma a próxima inclusão', (modo) => {
+      const o = obra(12, null);
+      const retirado = aplicar([area({ acao: 'tirar', nome: 'Outra área' })], o).orcamento;
+      const medido = medir(retirado, 'outros-2', 6, modo);
+      const volta = aplicar([area({ areaM2: 8 })], medido);
+      expect(volta.recusadas).toEqual([]);
+      expect(volta.feitas).toContain('Outra área 2: 14 m²');
+      expect(volta.orcamento.guia?.externas.filter((a) => a.material === undefined)).toEqual([
+        expect.objectContaining({ id: 'outros-2', nome: 'Outra área 2', areaM2: 14 }),
+      ]);
+      if (misto) expect(volta.orcamento.guia?.externas.find((a) => a.nome === 'Pergolado')?.areaM2).toBe(10);
+    });
+  });
+
   it('soma a medida avançada à segunda área legada mesmo com uma peça nova na obra', () => {
     const guia = guiaLegado();
     const o = montar(vazio(), guia, perfil);
