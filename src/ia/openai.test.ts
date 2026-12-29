@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pedirSugestao, type PedidoIA } from './index';
+import { sseDeEventos, sseOpenAI } from './sseDeTeste';
 
 // Todos os dados são fictícios; `fetch` é simulado.
 const CHAVE = 'chave-ficticia-openai';
@@ -40,7 +41,7 @@ const texto = (t: string) => ({ type: 'output_text', text: t, annotations: [] })
 
 const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
 const ok = (output: object[], resto: object = {}) =>
-  json({
+  sseOpenAI({
     status: 'completed',
     output: [{ type: 'reasoning', summary: [] }, ...output],
     usage: { input_tokens: 100, output_tokens: 20 },
@@ -89,6 +90,7 @@ describe('OpenAI', () => {
     expect(corpo).toMatchObject({
       model: 'gpt-6.3-astra',
       reasoning: { effort: 'high' },
+      stream: true,
       store: false,
       max_output_tokens: 64000,
       max_tool_calls: 6,
@@ -155,12 +157,101 @@ describe('OpenAI', () => {
       'resposta_invalida',
     ],
     ['com falha', ok([], { status: 'failed' }), 'indisponivel'],
+    [
+      'barrada pelo filtro',
+      ok([], { status: 'incomplete', incomplete_details: { reason: 'content_filter' } }),
+      'recusa',
+    ],
     ['sem mensagem', ok([busca]), 'resposta_invalida'],
     ['com JSON inválido', ok([mensagem(texto('{'))]), 'resposta_invalida'],
-    ['fora do formato', json({ inesperado: true }), 'resposta_invalida'],
+    ['fora do formato', sseOpenAI({ inesperado: true }), 'resposta_invalida'],
   ])('resposta %s', async (_nome, simulada, codigo) => {
     fetchFalso.mockResolvedValueOnce(simulada);
     await falha(codigo);
+  });
+
+  it.each([
+    ['insufficient_quota', 'saldo'],
+    ['project_spend_limit_exceeded', 'saldo'],
+    ['rate_limit_exceeded', 'limite'],
+    ['server_error', 'indisponivel'],
+    [null, 'indisponivel'],
+  ])('evento `error` com código %s, sem repassar o texto do provedor', async (code, codigo) => {
+    const message = `eco ${CHAVE}`;
+    fetchFalso.mockResolvedValueOnce(
+      sseDeEventos([{ type: 'error', code, message, param: null, sequence_number: 1 }]),
+    );
+    await falha(codigo);
+    expect(fetchFalso).toHaveBeenCalledTimes(1);
+  });
+
+  it('reconhece o evento pelo `type` dos dados, sem a linha `event:`', async () => {
+    const fim = {
+      type: 'response.completed',
+      response: { status: 'completed', output: [mensagem(texto(resposta))] },
+    };
+    fetchFalso.mockResolvedValueOnce(new Response(`data: ${JSON.stringify(fim)}\n\n`));
+    await expect(pedir()).resolves.toMatchObject({ buscas: 0 });
+  });
+
+  const comeco = new TextEncoder().encode(
+    'data: {"type":"response.output_text.delta","delta":"a"}\n\n',
+  );
+
+  it.each([
+    ['fecha', (c: ReadableStreamDefaultController) => c.close()],
+    ['falha', (c: ReadableStreamDefaultController) => c.error(new TypeError(`caiu ${CHAVE}`))],
+  ])('conexão que %s no meio, sem evento final, é erro de rede', async (_nome, acabar) => {
+    let lidos = 0;
+    fetchFalso.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull: (c) => (lidos++ === 0 ? c.enqueue(comeco) : acabar(c)),
+        }),
+      ),
+    );
+    await falha('rede');
+  });
+
+  /** Começa a responder e para. Abortar o sinal derruba a leitura, como no navegador. */
+  function pararNoMeio() {
+    const parado: { corpo?: ReadableStream<Uint8Array> } = {};
+    fetchFalso.mockImplementation(async (_url, opcoes) => {
+      parado.corpo = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(comeco);
+          opcoes?.signal?.addEventListener('abort', () =>
+            c.error(new DOMException('abortado', 'AbortError')),
+          );
+        },
+      });
+      return new Response(parado.corpo);
+    });
+    return parado;
+  }
+
+  it('cancelamento durante a leitura dá `cancelado` e solta o leitor', async () => {
+    const parado = pararNoMeio();
+    const controle = new AbortController();
+    const espera = expect(pedir(controle.signal)).rejects.toMatchObject({ codigo: 'cancelado' });
+    await vi.waitFor(() => expect(parado.corpo?.locked).toBe(true));
+    controle.abort();
+    await espera;
+    expect(parado.corpo?.locked).toBe(false);
+  });
+
+  it('o limite de 20 minutos cobre também a leitura', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const parado = pararNoMeio();
+    const espera = expect(pedir()).rejects.toMatchObject({
+      codigo: 'indisponivel',
+      message: 'A IA demorou demais para responder.',
+    });
+    await vi.advanceTimersByTimeAsync(20 * 60 * 1000 - 1);
+    expect(parado.corpo?.locked).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await espera;
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   /** `fetch` que só termina quando o sinal recebido é abortado. */

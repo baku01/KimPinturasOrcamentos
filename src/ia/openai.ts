@@ -1,4 +1,5 @@
-// Chamada à Responses API da OpenAI com um único `fetch`, sem streaming.
+// Chamada à Responses API da OpenAI com um único `fetch`, recebida em streaming: esperando a
+// resposta inteira, o navegador desiste por falta de dados (o Firefox, em 5 min).
 import { z } from 'zod';
 import { ORIGENS } from '../rede';
 import {
@@ -13,6 +14,7 @@ import {
   type ChamadaConversa,
   type Turno,
 } from './esquema';
+import { lerSSE } from './sse';
 
 // Esforço alto com busca demora, e resposta abandonada é paga e perdida. Dá para cancelar.
 const LIMITE_MS = 20 * 60 * 1000;
@@ -51,6 +53,11 @@ const formatoErro = z.object({
 });
 
 const SEM_SALDO = /^(insufficient_quota|credit_balance_exhausted)$|_(spend|usage)_limit_exceeded$/;
+const LIMITE_DE_USO = /^rate_limit_(exceeded|error)$/;
+
+// Os três trazem em `response` o mesmo objeto de um pedido sem streaming.
+const FINAIS = ['response.completed', 'response.incomplete', 'response.failed'];
+const formatoEvento = z.object({ type: z.string(), code: z.unknown(), response: z.unknown() });
 
 function lerJson(texto: string): unknown {
   try {
@@ -69,6 +76,22 @@ function erroHttp(status: number, corpo: unknown): ErroIA {
   return erroPorStatus(status);
 }
 
+/** O evento `error` não tem status HTTP: vale o código. O texto do provedor não é repassado. */
+function erroNoStream(codigo: unknown): ErroIA {
+  const c = typeof codigo === 'string' ? codigo : '';
+  if (SEM_SALDO.test(c)) return new ErroIA('saldo');
+  return new ErroIA(LIMITE_DE_USO.test(c) ? 'limite' : 'indisponivel');
+}
+
+/** A resposta do evento que encerra o stream. Os outros eventos não interessam. */
+function eventoFinal(dados: string): { resposta: unknown } | undefined {
+  const lido = formatoEvento.safeParse(lerJson(dados));
+  if (!lido.success) return undefined;
+  const { type, code, response } = lido.data;
+  if (type === 'error') throw erroNoStream(code);
+  return FINAIS.includes(type) ? { resposta: response } : undefined;
+}
+
 /** Um `fetch`, com cancelamento e tempo limite; só devolve resposta concluída e com texto. */
 async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
   // Sem `AbortSignal.any`, que falta no Safari anterior ao 17.4: um controle só para o
@@ -77,18 +100,21 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
   const abortar = () => controle.abort();
   sinal.addEventListener('abort', abortar);
   const temporizador = setTimeout(abortar, LIMITE_MS);
-  let status: number;
-  let texto: string;
+  let recebida: unknown;
   try {
     const resposta = await fetch(`${ORIGENS.openai}/v1/responses`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(pedido),
+      body: JSON.stringify({ ...pedido, stream: true }),
       signal: controle.signal,
     });
-    status = resposta.status;
-    texto = await resposta.text();
-  } catch {
+    // Pedido recusado vem em JSON, não em eventos.
+    if (!resposta.ok) throw erroHttp(resposta.status, lerJson(await resposta.text()));
+    const fim = resposta.body && (await lerSSE(resposta.body, eventoFinal));
+    if (!fim) throw new Error('sem evento final');
+    recebida = fim.resposta;
+  } catch (erro) {
+    if (erro instanceof ErroIA) throw erro;
     // O erro original não é repassado: pode conter o cabeçalho com a chave.
     if (sinal.aborted) throw new ErroIA('cancelado');
     // Abortado sem cancelamento do usuário: foi o temporizador.
@@ -101,10 +127,7 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
     sinal.removeEventListener('abort', abortar);
   }
 
-  const corpo = lerJson(texto);
-  if (status < 200 || status >= 300) throw erroHttp(status, corpo);
-
-  const lida = formatoResposta.safeParse(corpo);
+  const lida = formatoResposta.safeParse(recebida);
   if (!lida.success) throw new ErroIA('resposta_invalida');
   const { output, usage, status: situacao, incomplete_details: incompleta } = lida.data;
 

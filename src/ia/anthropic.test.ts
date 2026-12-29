@@ -139,6 +139,19 @@ describe('Anthropic', () => {
     ]);
   });
 
+  it('na continuação de `pause_turn`, modelo e esforço seguem iguais', async () => {
+    fetchFalso
+      .mockResolvedValueOnce(sse(busca, 'pause_turn'))
+      .mockResolvedValueOnce(sse([texto(resposta)], 'end_turn'));
+    await pedir();
+    for (const chamada of [0, 1]) {
+      expect(corpoEnviado(chamada)).toMatchObject({
+        model: 'claude-sonnet-5-6',
+        output_config: { effort: 'high' },
+      });
+    }
+  });
+
   it('desiste depois de duas retomadas', async () => {
     fetchFalso.mockImplementation(async () => sse(busca, 'pause_turn'));
     await falha('resposta_invalida');

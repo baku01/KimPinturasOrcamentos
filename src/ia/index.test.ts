@@ -9,6 +9,7 @@ import {
   pedirSugestao,
   type Sugestao,
 } from './index';
+import { sseOpenAI } from './sseDeTeste';
 
 // Todos os dados são fictícios.
 const HOJE = '2026-01-02';
@@ -563,7 +564,7 @@ describe('pedirSugestao', () => {
     const corpo = { status: 'completed', output: [{ type: 'message', content }] };
     vi.stubGlobal(
       'fetch',
-      vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(corpo))),
+      vi.fn<typeof fetch>().mockResolvedValue(sseOpenAI(corpo)),
     );
     const resposta = await pedirSugestao({
       provedor: 'openai',

@@ -10,7 +10,7 @@ import {
   INSTRUCOES_COTACAO,
 } from './cotacao';
 import { MODELO } from './modelo';
-import { sse } from './sseDeTeste';
+import { sse, sseOpenAI } from './sseDeTeste';
 
 // Lojas, ofertas e dados pessoais fictícios. Só o cálculo e a tabela de referência são do app.
 const CHAVE = 'chave-ficticia-cotacao';
@@ -105,7 +105,7 @@ function resposta(provedor: Provedor, precos: unknown[], urls = [PAGINA], simple
     const blocos = simples ? [text.slice(0, 25), text.slice(25)] : [text];
     return sse([...busca, ...blocos.map((t) => ({ type: 'text', text: t }))], 'end_turn');
   }
-  return Response.json({
+  return sseOpenAI({
     status: 'completed',
     usage: { input_tokens: 100, output_tokens: 20 },
     output: [
@@ -155,6 +155,7 @@ const esperado = {
     model: 'gpt-6.3-astra',
     max_output_tokens: 64000,
     reasoning: { effort: 'high' },
+    stream: true,
     store: false,
     max_tool_calls: 12,
     instructions: INSTRUCOES_COTACAO,

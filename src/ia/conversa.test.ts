@@ -11,7 +11,7 @@ import {
   type PedidoConversa,
 } from './conversa';
 import { MODELO } from './modelo';
-import { sse } from './sseDeTeste';
+import { sse, sseOpenAI } from './sseDeTeste';
 
 // Todos os dados são fictícios; `fetch` é simulado.
 const CHAVE = 'chave-ficticia-conversa';
@@ -27,7 +27,7 @@ const json = (corpo: unknown, status = 200) =>
   });
 
 const saidaOpenAI = (output: object[], resto: object = {}) =>
-  json({
+  sseOpenAI({
     status: 'completed',
     output,
     usage: { input_tokens: 100, output_tokens: 20 },
@@ -270,6 +270,7 @@ describe('pedido enviado', () => {
       store: false,
       max_output_tokens: 32000,
       reasoning: { effort: 'high' },
+      stream: true,
       prompt_cache_options: { mode: 'explicit' },
       text: {
         format: {
@@ -1017,6 +1018,7 @@ describe('modo simples', () => {
       store: false,
       max_output_tokens: 32000,
       reasoning: { effort: 'high' },
+      stream: true,
       input: [{ role: 'developer', content: INSTRUCOES_SIMPLES }, ...mensagens],
     }),
   };
