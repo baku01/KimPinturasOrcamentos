@@ -170,19 +170,41 @@ describe('OpenAI', () => {
     await falha(codigo);
   });
 
+  const eco = `eco ${CHAVE}`;
+
   it.each([
-    ['insufficient_quota', 'saldo'],
-    ['project_spend_limit_exceeded', 'saldo'],
-    ['rate_limit_exceeded', 'limite'],
-    ['server_error', 'indisponivel'],
-    [null, 'indisponivel'],
-  ])('evento `error` com código %s, sem repassar o texto do provedor', async (code, codigo) => {
-    const message = `eco ${CHAVE}`;
+    // Plano, como na documentação.
+    [{ code: 'insufficient_quota' }, 'saldo'],
+    [{ code: 'project_spend_limit_exceeded' }, 'saldo'],
+    [{ code: 'rate_limit_exceeded' }, 'limite'],
+    [{ code: 'too_many_requests' }, 'limite'],
+    [{ code: 'server_error' }, 'indisponivel'],
+    [{ code: null }, 'indisponivel'],
+    // Aninhado, como o serviço manda.
+    [{ error: { type: 'insufficient_quota', code: 'credit_balance_exhausted' } }, 'saldo'],
+    [{ error: { type: 'insufficient_quota', code: null } }, 'saldo'],
+    [{ error: { type: 'invalid_request_error', code: 'rate_limit_exceeded' } }, 'limite'],
+    [{ error: { type: 'rate_limit_error' } }, 'limite'],
+    [{ error: { type: 'server_error', code: 'codigo_novo', message: eco } }, 'indisponivel'],
+    [{ error: null }, 'indisponivel'],
+  ])('evento `error` %o, sem repassar o texto do provedor', async (campos, codigo) => {
     fetchFalso.mockResolvedValueOnce(
-      sseDeEventos([{ type: 'error', code, message, param: null, sequence_number: 1 }]),
+      sseDeEventos([{ type: 'error', message: eco, sequence_number: 1, ...campos }]),
     );
     await falha(codigo);
     expect(fetchFalso).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ error: { code: 'insufficient_quota', message: eco } }, 'saldo'],
+    [{ error: { code: 'rate_limit_exceeded', message: eco } }, 'limite'],
+    [{ error: { code: 'server_error', message: eco } }, 'indisponivel'],
+    [{ error: { message: eco } }, 'indisponivel'],
+    [{ error: null }, 'indisponivel'],
+    [{}, 'indisponivel'],
+  ])('`response.failed` com %o', async (campos, codigo) => {
+    fetchFalso.mockResolvedValueOnce(ok([], { status: 'failed', ...campos }));
+    await falha(codigo);
   });
 
   it('reconhece o evento pelo `type` dos dados, sem a linha `event:`', async () => {

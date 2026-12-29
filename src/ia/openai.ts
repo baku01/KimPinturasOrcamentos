@@ -19,10 +19,14 @@ import { lerSSE } from './sse';
 // Esforço alto com busca demora, e resposta abandonada é paga e perdida. Dá para cancelar.
 const LIMITE_MS = 20 * 60 * 1000;
 
+// Como o provedor identifica um erro: no HTTP, no evento `error` e em `response.failed`.
+const detalhe = z.object({ type: z.string().nullish(), code: z.string().nullish() });
+
 // Só o que se usa; o resto da resposta é ignorado.
 const link = z.object({ url: z.string().nullish() });
 const formatoResposta = z.object({
   status: z.string(),
+  error: detalhe.nullish().catch(null),
   incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
   output: z.array(
     z.object({
@@ -48,19 +52,19 @@ const formatoResposta = z.object({
   usage: z.object({ input_tokens: z.number(), output_tokens: z.number() }).nullish(),
 });
 
-const formatoErro = z.object({
-  error: z.object({ type: z.string().nullish(), code: z.string().nullish() }),
-});
+const formatoErro = z.object({ error: detalhe });
 
 const SEM_SALDO = /^(insufficient_quota|credit_balance_exhausted)$|_(spend|usage)_limit_exceeded$/;
-const LIMITE_DE_USO = /^rate_limit_(exceeded|error)$/;
+const LIMITE_DE_USO = /^(rate_limit_(exceeded|error)|too_many_requests)$/;
 
 // Os três trazem em `response` o mesmo objeto de um pedido sem streaming.
 const FINAIS = ['response.completed', 'response.incomplete', 'response.failed'];
 // Sem `.optional()`, o zod 4.6 recusa o evento em que a chave falta, e cada um traz só a sua.
+// O `error` vem com `code` no topo (documentação) ou dentro de `error` (serviço real).
 const formatoEvento = z.object({
   type: z.string(),
   code: z.unknown().optional(),
+  error: detalhe.nullish().catch(null),
   response: z.unknown().optional(),
 });
 
@@ -72,28 +76,27 @@ function lerJson(texto: string): unknown {
   }
 }
 
+/** Saldo ou limite, pelo tipo ou código. O texto do provedor nunca é repassado. */
+function erroPorCodigo(...codigos: unknown[]): ErroIA | null {
+  const textos = codigos.filter((c) => typeof c === 'string');
+  if (textos.some((c) => SEM_SALDO.test(c))) return new ErroIA('saldo');
+  return textos.some((c) => LIMITE_DE_USO.test(c)) ? new ErroIA('limite') : null;
+}
+
 function erroHttp(status: number, corpo: unknown): ErroIA {
   const lido = formatoErro.safeParse(corpo);
   const erro = lido.success ? lido.data.error : null;
-  if (erro && [erro.type, erro.code].some((v) => v && SEM_SALDO.test(v))) {
-    return new ErroIA('saldo');
-  }
-  return erroPorStatus(status);
-}
-
-/** O evento `error` não tem status HTTP: vale o código. O texto do provedor não é repassado. */
-function erroNoStream(codigo: unknown): ErroIA {
-  const c = typeof codigo === 'string' ? codigo : '';
-  if (SEM_SALDO.test(c)) return new ErroIA('saldo');
-  return new ErroIA(LIMITE_DE_USO.test(c) ? 'limite' : 'indisponivel');
+  return erroPorCodigo(erro?.type, erro?.code) ?? erroPorStatus(status);
 }
 
 /** A resposta do evento que encerra o stream. Os outros eventos não interessam. */
 function eventoFinal(dados: string): { resposta: unknown } | undefined {
   const lido = formatoEvento.safeParse(lerJson(dados));
   if (!lido.success) return undefined;
-  const { type, code, response } = lido.data;
-  if (type === 'error') throw erroNoStream(code);
+  const { type, code, error, response } = lido.data;
+  if (type === 'error') {
+    throw erroPorCodigo(code, error?.type, error?.code) ?? new ErroIA('indisponivel');
+  }
   return FINAIS.includes(type) ? { resposta: response } : undefined;
 }
 
@@ -140,7 +143,10 @@ async function enviar(chave: string, pedido: object, sinal: AbortSignal) {
   if (partes.some((p) => p.type === 'refusal') || incompleta?.reason === 'content_filter') {
     throw new ErroIA('recusa');
   }
-  if (situacao === 'failed') throw new ErroIA('indisponivel');
+  if (situacao === 'failed') {
+    const erro = lida.data.error;
+    throw erroPorCodigo(erro?.type, erro?.code) ?? new ErroIA('indisponivel');
+  }
   if (situacao !== 'completed') throw new ErroIA('resposta_invalida');
 
   const mensagem = output.filter((item) => item.type === 'message').at(-1);
