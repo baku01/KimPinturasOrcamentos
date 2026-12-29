@@ -649,6 +649,15 @@ describe('proposta ao cliente', () => {
     const comodo = { tipo: 'comodo', comprimentoM: 3, larguraM: 3, peDireitoM: 2.6 } as const;
     return {
       ...orcamento(),
+      guia: {
+        ...novasRespostas(),
+        imovel: 'casa',
+        elementos: ['paredes-externas', 'paredes-internas', 'tetos', 'portas'],
+        pecas: [{
+          id: 'portas', elemento: 'portas', quantidade: 2, larguraM: 1.25, alturaM: 2,
+          material: 'madeira', forma: 'sem-batente', estado: 'boa', acabamento: 'esmalte',
+        }],
+      },
       ambientes: [
         { id: 'c1', nome: 'Quarto', medidas: comodo, vaos: [] },
         { id: 'c2', nome: 'Cozinha', medidas: comodo, vaos: [] },
@@ -671,11 +680,17 @@ describe('proposta ao cliente', () => {
     };
   };
 
-  it('a proposta simples de uma casa comum cabe em uma página', async () => {
+  it('a proposta simples de uma casa comum com portas de madeira cabe em uma página', async () => {
     const o = { ...casaComum(), condicoesPagamento: '', inicioPrevisto: '', observacoes: '' };
+    const d = montarDocumento(o, calcular(o), HOJE);
+    expect(comChave(d.content, 'headlineLevel')).toContainEqual({
+      text: ['Portas', { text: ' · Material: madeira · Acabamento: esmalte', style: 'detalhe', bold: false }],
+      style: 'ambiente', headlineLevel: 1,
+    });
     const arquivo = await gerarPdf(o, HOJE);
     const paginas = (await arquivo.text()).match(/\/Type \/Page\b/g);
     expect(paginas).toHaveLength(1);
+    expect(await textoSemRodape(arquivo, o.id)).toContain('Portas · Material: madeira · Acabamento: esmalte');
   }, 30_000);
 
   const diagnostico = {

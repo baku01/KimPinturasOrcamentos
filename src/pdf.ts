@@ -233,7 +233,11 @@ const DETALHE = 9.5;
 const larguraUtilTabela = (colunas: number): number => LARGURA - 2 * RECUO_CELULA * colunas;
 
 const secao = (texto: string): Content => ({ text: texto, style: 'secao', headlineLevel: 1 });
-const titulo = (texto: string): Content => ({ text: texto, style: 'ambiente', headlineLevel: 1 });
+const nomeComDetalhes = (nome: string, detalhes: string): ContentText['text'] =>
+  detalhes ? [nome, { text: ` · ${detalhes}`, style: 'detalhe', bold: false }] : nome;
+const titulo = (nome: string, detalhes = ''): Content => ({
+  text: nomeComDetalhes(nome, detalhes), style: 'ambiente', headlineLevel: 1,
+});
 
 const pincelada = (): Content => ({
   canvas: [
@@ -366,8 +370,7 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     return {
       unbreakable: curto,
       stack: [
-        titulo(nome),
-        ...(detalhes ? [{ text: detalhes, style: 'detalhe' }] : []),
+        titulo(nome, detalhes),
         ...(medida ? [{ text: medida, style: 'detalhe' }] : []),
         ...(cor ? [amostra(cor)] : []),
         { ul: linhas },
@@ -797,10 +800,9 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
     o.prestador.nome && `Prestador: ${o.prestador.nome}`,
     o.cliente.nome && `Cliente: ${o.cliente.nome}`,
   ]);
-  const areas = detalhesDasPecas(o).flatMap(({ nome, detalhes }): Content[] => [
-    { text: nome },
-    { text: detalhes, style: 'detalhe' },
-  ]);
+  const areas = detalhesDasPecas(o).map(({ nome, detalhes }): Content => ({
+    text: nomeComDetalhes(nome, detalhes),
+  }));
   return pagina('Lista de compras', o.id.slice(0, 8), [
     pincelada(),
     { text: 'Lista de compras', style: 'titulo' },
