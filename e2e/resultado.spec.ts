@@ -75,6 +75,9 @@ async function noPdfDaLista(page: Page, lista: Locator, destino: string): Promis
   return textoDoPdf(await readFile(destino));
 }
 
+/** No PDF, só o último separador vira a divisão entre as colunas. */
+const itemNoPdf = (item: string) => item.replace(/: ([^:]*)$/, '$1').replaceAll(' ', '');
+
 test('o preço de tabela entra com "Eu compro" e sai com o cliente', async ({ page }, info) => {
   test.slow();
   await comPerfil(page);
@@ -99,9 +102,8 @@ test('o preço de tabela entra com "Eu compro" e sai com o cliente', async ({ pa
 
     const arquivo = `lista-${grupoDosMateriais.replaceAll(' ', '-')}.pdf`;
     const noPdf = await noPdfDaLista(page, lista, artefato(info, arquivo));
-    for (const item of [grupoDosMateriais, ...ITENS, ...FERRAMENTAS]) {
-      expect(noPdf).toContain(item.replaceAll(' ', ''));
-    }
+    expect(noPdf).toContain(grupoDosMateriais.replaceAll(' ', ''));
+    for (const item of [...ITENS, ...FERRAMENTAS]) expect(noPdf).toContain(itemNoPdf(item));
     expect(noPdf).not.toContain('R$');
   };
 
@@ -162,7 +164,7 @@ test('com cor escolhida, a lista separa parede e teto e avisa do preço', async 
   const texto = await doWhatsapp(lista);
   for (const item of porCor) expect(texto).toContain(`- ${item}`);
   const noPdf = await noPdfDaLista(page, lista, artefato(info, 'lista-com-cor.pdf'));
-  for (const item of porCor) expect(noPdf).toContain(item.replaceAll(' ', ''));
+  for (const item of porCor) expect(noPdf).toContain(itemNoPdf(item));
 });
 
 // A tabela tem todos os preços de SP: a falta vem de apagar o da tinta na edição avançada.

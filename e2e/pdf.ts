@@ -16,8 +16,12 @@ function lerMapa(cmap: string): Map<number, string> {
   return mapa;
 }
 
-/** Texto das páginas sem nenhum espaço, para comparar sem depender de como foi quebrado. */
-export function textoDoPdf(pdf: Buffer): string {
+interface OpcoesDeTexto {
+  preservarEspacos?: boolean;
+}
+
+/** Por padrão, remove espaços. O modo literal mantém os glifos de espaço do PDF. */
+export function paginasDoPdf(pdf: Buffer, { preservarEspacos = false }: OpcoesDeTexto = {}): string[] {
   const objetos = new Map<string, string>();
   for (const [, numero = '', corpo = ''] of pdf
     .toString('latin1')
@@ -51,10 +55,11 @@ export function textoDoPdf(pdf: Buffer): string {
     }
   }
 
-  let texto = '';
+  const paginas: string[] = [];
   for (const corpo of objetos.values()) {
     const conteudo = /\/Type \/Page\b/.test(corpo) && /\/Contents (\d+) 0 R/.exec(corpo)?.[1];
     if (!conteudo) continue;
+    let texto = '';
     let fonte: Map<number, string> | undefined;
     for (const [, nome, trecho = ''] of fluxo(conteudo).matchAll(
       /\/(F\d+) [\d.]+ Tf|\[([^\]]*)\] TJ/g,
@@ -69,6 +74,10 @@ export function textoDoPdf(pdf: Buffer): string {
         }
       }
     }
+    paginas.push(preservarEspacos ? texto : texto.replace(/\s/g, ''));
   }
-  return texto.replace(/\s/g, '');
+  return paginas;
 }
+
+export const textoDoPdf = (pdf: Buffer, opcoes?: OpcoesDeTexto): string =>
+  paginasDoPdf(pdf, opcoes).join('');

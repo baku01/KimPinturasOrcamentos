@@ -298,15 +298,23 @@ Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita 
 
 ### 4.5 PDF (`pdf.ts`)
 
-```ts
-export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions; // pura
-export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;  // chama calcular()
-```
+`montarDocumento` usa o resultado do cálculo. Se houver nome do profissional, ele fica em
+destaque e **Orçamento de pintura** vira subtítulo. O resumo no topo mostra total, prazo
+estimado quando houver e validade. Prazo e validade aparecem só ali. Na proposta simples,
+o resumo também separa **Mão de obra** e **Materiais** quando o custo dos materiais for
+positivo e menor que o total. O quadro **Valor** no fim, as medidas dos ambientes, as
+quantidades e os preços aparecem só no PDF detalhado.
 
-Conteúdo: cliente, região, data e validade, ambientes e áreas, materiais (embalagens,
-preço unitário, subtotal), mão de obra, extras, despesas, imposto, lucro, total,
-condições e origem e data de cada preço. Com pendência, o botão de PDF fica desativado
-e a tela lista o que falta.
+**Informações** aparece apenas se houver pagamento, início, término ou observações. O texto
+sai como digitado, inclusive “A combinar”. Datas em `AAAA-MM-DD` aparecem em `DD/MM/AAAA`.
+Chaves Pix, e-mails e links saem sem espaços inseridos. O PDF informa serviços por ambiente,
+demãos, cores e materiais incluídos ou comprados pelo cliente. Mantém o aviso de orçamento
+preliminar e as exclusões por umidade quando se aplicam. Sai sem assinatura, aprovação, seção
+de responsabilidades, custos internos ou origem dos preços.
+
+As cores do logo são azul-marinho `#0E1F42` nos títulos, laranjas `#FB7A04` e `#FD9002`
+nos detalhes e quase branco `#FAF7F6` nos fundos. `gerarPdf` chama `calcular`, gera o arquivo
+no navegador e bloqueia a geração se faltar algo para fechar o total.
 
 ## 5. Telas e fluxo
 

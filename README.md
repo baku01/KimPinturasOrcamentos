@@ -109,7 +109,7 @@ No resultado aparecem o **mínimo** (custo e despesas, sem reserva nem lucro), a
 
 ## Proposta e lista de compras
 
-O PDF para o cliente é a **proposta**: tipo de imóvel, serviços por ambiente em linguagem simples, cor, o que é material incluso, responsabilidades, prazo, condições, validade (10 dias, se você não mudar), valor e espaço para assinatura. O valor sai em **Mão de obra** e **Materiais**, ou só o total. Diária, reserva e lucro **não** vão para o cliente.
+O PDF explica o orçamento ao cliente com as cores do logo. Mostra os serviços por ambiente, a cor, os materiais, o valor e as informações da obra, como prazo, pagamento e validade. Os materiais indicam o que está incluído e o que o cliente compra. O PDF sai sem assinatura, campo de aprovação ou seção de responsabilidades. Diária, reserva e lucro ficam na tela do profissional.
 
 Ligando **Mostrar detalhes dos custos**, o PDF leva também quantidades e preços, com a mão de obra numa linha só.
 

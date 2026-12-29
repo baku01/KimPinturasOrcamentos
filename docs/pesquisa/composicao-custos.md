@@ -307,6 +307,8 @@ O PDF deve ter [REC]:
 
 Condições de pagamento e datas devem ser campos obrigatórios antes de gerar o PDF.
 
+Em 29/12/2026, o usuário decidiu deixar o campo de aprovação fora do PDF do orçamento.
+
 ## 6. O que não foi confirmado
 
 - Licença específica para redistribuir os relatórios mensais do SINAPI.
