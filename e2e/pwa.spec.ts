@@ -1,4 +1,5 @@
 // PWA: manifesto, uso sem internet, conteúdo do cache e atualização de versão.
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import {
   ORIGEM,
@@ -10,8 +11,10 @@ import {
   baixarPdf,
   barra,
   botao,
+  caixaDeDetalhes,
   campo,
   expect,
+  fluxoOpenAI,
   grupo,
   guardarChave,
   menu,
@@ -23,7 +26,7 @@ import {
   usarCidade,
 } from './apoio';
 import type { Resposta } from './apoio';
-import { BASE, comPerfil, conversar, perguntaAtiva, resultado, total } from './conversa';
+import { BASE, MEDIDO, comPerfil, conversar, perguntaAtiva, resultado, total } from './conversa';
 import { textoDoPdf } from './pdf';
 import { iniciarServidor } from './servidor';
 import type { Servidor } from './servidor';
@@ -166,7 +169,7 @@ async function vigiarPedidosDeAtivacao(page: Page, modo?: 'adiar' | 'descartar-p
   return () => page.evaluate(() => Number(sessionStorage.getItem('pedidos-de-ativacao')));
 }
 
-const TEMPO_DE_RETORNO = 30 * 60_000;
+const AUSENCIA_PROLONGADA = 45 * 60_000;
 
 async function controlarVisibilidade(page: Page) {
   await page.addInitScript(() => {
@@ -190,8 +193,9 @@ async function simularRetornoAoApp(page: Page) {
   const visibilidade = await controlarVisibilidade(page);
   let agora = Date.UTC(2026, 0, 1);
   await page.clock.setFixedTime(agora);
-  return async (tempo: number) => {
+  return async (tempo: number, enquantoOculta?: () => void | Promise<void>) => {
     await visibilidade('hidden');
+    await enquantoOculta?.();
     agora += tempo;
     await page.clock.setFixedTime(agora);
     await verificarAposRecarga(() => visibilidade('visible'));
@@ -208,6 +212,11 @@ const haVersaoEsperando = (page: Page) =>
   page.evaluate(async () =>
     Boolean((await navigator.serviceWorker.getRegistration())?.waiting),
   );
+
+async function verificarVersaoEmEspera(page: Page) {
+  await verificarAposRecarga(() => procurarDeNovo(page));
+  await verificarAposRecarga(() => haVersaoEsperando(page), (espera) => expect(espera).toBe(true));
+}
 
 /** Publica e espera a versão nova terminar de instalar e ficar parada. */
 async function publicarEEsperar(page: Page, servidor: Servidor): Promise<void> {
@@ -432,6 +441,7 @@ test.describe('com servidor próprio', () => {
     // O provedor simulado nunca responde.
     rede.simular(ORIGEM.anthropic, () => new Promise<Resposta>(() => {}));
     const visto = await vigiarAtualizacao(page);
+    await comPerfil(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
     const cachesAnteriores = await nomesDosCaches(page);
@@ -491,86 +501,149 @@ test.describe('com servidor próprio', () => {
     await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
 
-  for (const comTexto of [false, true]) {
-    const caso = comTexto ? 'com texto por enviar' : 'com campo vazio';
-    test(`voltar à conversa sem pergunta aberta após 30 minutos, ${caso}`, async ({ page }) => {
-      test.slow();
-      const visto = await vigiarAtualizacao(page);
-      const pedidosDeAtivacao = await vigiarPedidosDeAtivacao(page);
-      const voltarDepoisDe = await simularRetornoAoApp(page);
-      await comPerfil(page);
-      if (comTexto) await guardarChave(page, 'anthropic', false, servidor.url);
-      await page.goto(`${servidor.url}#/`);
-      await aguardarControle(page);
-      if (comTexto) {
-        await page.getByRole('link', { name: 'Responder por botões', exact: true }).click();
-      }
-      await conversar(page, BASE);
-      await expect(resultado(page)).toBeVisible();
-      const totalDaConversa = await total(page).innerText();
+  test('voltar à conversa concluída preserva o PDF pronto e os detalhes marcados', async ({ page }) => {
+    test.slow();
+    const visto = await vigiarAtualizacao(page);
+    const voltarDepoisDe = await simularRetornoAoApp(page);
+    await comPerfil(page);
+    await page.goto(`${servidor.url}#/`);
+    await aguardarControle(page);
+    await conversar(page, BASE);
+    await expect(resultado(page)).toBeVisible();
+    const totalDaConversa = await total(page).innerText();
+    await expect(perguntaAtiva(page)).toHaveCount(0);
 
-      const texto = 'Pintar a sala';
-      const campoDaConversa = campo(page, 'Conte a obra do seu jeito');
-      if (comTexto) {
-        await botao(page, 'Voltar à conversa').click();
-        await campoDaConversa.fill(texto);
-      }
-      await expect(perguntaAtiva(page)).toHaveCount(0);
-      await publicarEEsperar(page, servidor);
-      await visto.semAvisoNemPergunta(1);
+    const detalhes = caixaDeDetalhes(page);
+    const pronto = page.getByText('PDF pronto.', { exact: true });
+    const baixar = botao(page, 'Baixar PDF');
+    await detalhes.check();
+    await botao(page, 'Gerar PDF').click();
+    await expect(pronto).toBeVisible();
+    await expect(baixar).toBeEnabled();
+    await publicarEEsperar(page, servidor);
 
-      const aindaEspera = async () => {
-        await verificarAposRecarga(() => procurarDeNovo(page));
-        await verificarAposRecarga(pedidosDeAtivacao, (pedidos) => expect(pedidos).toBe(0));
-        await visto.semAvisoNemPergunta(1);
-      };
+    await voltarDepoisDe(AUSENCIA_PROLONGADA);
+    await verificarVersaoEmEspera(page);
+    await visto.semAvisoNemPergunta(1);
+    await expect(total(page)).toHaveText(totalDaConversa);
+    await expect(detalhes).toBeChecked();
+    await expect(pronto).toBeVisible();
+    const download = page.waitForEvent('download');
+    await baixar.click();
+    const arquivo = await readFile(await (await download).path());
+    expect(textoDoPdf(arquivo)).toContain('Mãodeobra');
 
-      await voltarDepoisDe(TEMPO_DE_RETORNO - 1_000);
-      await aindaEspera();
+    await menu(page, 'Orçamentos');
+    await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
+    await expect(titulo(page, 'Orçamentos')).toBeVisible();
+    await menu(page, 'Conversa');
+    await expect(total(page)).toHaveText(totalDaConversa);
+    await visto.semAvisoNemPergunta(2, 'um recarregamento só');
+  });
 
-      if (comTexto) {
-        await voltarDepoisDe(TEMPO_DE_RETORNO);
-        await aindaEspera();
-        await expect(campoDaConversa).toHaveValue(texto);
-        const podeFechar = await page.evaluate(() =>
-          window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
-        );
-        expect(podeFechar, 'texto por enviar não impede fechar a aba').toBe(true);
-        await campoDaConversa.clear();
-      } else {
-        await botao(page, 'Mudar: Qual o tipo de imóvel?').click();
-        await expect(perguntaAtiva(page)).toBeVisible();
-        await voltarDepoisDe(TEMPO_DE_RETORNO);
-        await aindaEspera();
-        await expect(perguntaAtiva(page)).toBeVisible();
-        await botao(page, 'Deixar como estava').click();
+  test('voltar à conversa preserva Desfazer depois de um ajuste pela IA', async ({
+    page,
+    rede,
+    browserName,
+  }) => {
+    test.skip(browserName === 'webkit', SEM_SIMULACAO);
+    test.slow();
+    const visto = await vigiarAtualizacao(page);
+    const voltarDepoisDe = await simularRetornoAoApp(page);
+    await comPerfil(page);
+    const ajuste = {
+      texto: 'Corrigi a altura do quarto.',
+      mudancas: [{
+        tipo: 'comodo',
+        acao: 'mudar',
+        comodo: 'quarto',
+        nome: null,
+        quantidade: null,
+        comprimentoM: null,
+        larguraM: null,
+        alturaM: 2.8,
+        paredesM2: null,
+        tetoM2: null,
+        porte: null,
+        portas: null,
+        janelas: null,
+        azulejoAteM: null,
+      }],
+      suposicoes: [],
+      pergunta: '',
+      respostas: [],
+      puladas: [],
+      acao: 'nenhuma',
+    };
+    rede.simular(ORIGEM.openai, () =>
+      fluxoOpenAI({
+        status: 'completed',
+        output: [{ type: 'output_text', text: JSON.stringify(ajuste) }],
+        usage: { input_tokens: 100, output_tokens: 50 },
+      }),
+    );
+    await guardarChave(page, 'openai', false, servidor.url);
+    await page.goto(`${servidor.url}#/`);
+    await aguardarControle(page);
+    await page.getByRole('link', { name: 'Responder por botões', exact: true }).click();
+    await conversar(page, [...MEDIDO, ...BASE]);
+    const totalOriginal = await total(page).innerText();
+    await botao(page, 'Voltar à conversa').click();
+    await campo(page, 'Conte a obra do seu jeito').fill('A altura do quarto é 2,80 m.');
+    await botao(page, 'Enviar').click();
+    const historico = page.getByRole('list', { name: 'Conversa', exact: true });
+    const desfazer = botao(historico, 'Desfazer');
+    const medidaAjustada = grupo(page, 'Anotei').getByText('Quarto: 4 × 3 m, altura 2,8 m');
+    await expect(historico).toContainText(ajuste.texto);
+    await expect(medidaAjustada).toBeVisible();
+    await expect(desfazer).toBeEnabled();
+    await publicarEEsperar(page, servidor);
 
-        const quemAssina = campo(page, 'Seu nome ou empresa');
-        await quemAssina.focus();
-        await expect(quemAssina).toBeFocused();
-        await expect(perguntaAtiva(page)).toHaveCount(0);
-        await voltarDepoisDe(TEMPO_DE_RETORNO);
-        await aindaEspera();
-        await quemAssina.blur();
-      }
+    await voltarDepoisDe(AUSENCIA_PROLONGADA);
+    await verificarVersaoEmEspera(page);
+    await visto.semAvisoNemPergunta(1);
+    await expect(desfazer).toBeEnabled();
+    await desfazer.click();
+    await expect(historico).toContainText('Desfiz: a obra voltou ao que era antes daquela mensagem.');
+    await expect(total(page)).toHaveText(totalOriginal);
+    await expect(desfazer).toHaveCount(0);
+    expect(rede.pedidos.filter((pedido) => pedido.origem === ORIGEM.openai)).toHaveLength(1);
+    await verificarVersaoEmEspera(page);
+    await visto.semAvisoNemPergunta(1);
+  });
 
-      await expect(perguntaAtiva(page)).toHaveCount(0);
-      await voltarDepoisDe(TEMPO_DE_RETORNO);
-      await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
-      await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
-      await expect(page).toHaveURL(`${servidor.url}#/`);
-      await expect(total(page)).toHaveText(totalDaConversa);
-      await expect(perguntaAtiva(page)).toHaveCount(0);
-      await verificarAposRecarga(() => procurarDeNovo(page));
-      await visto.semAvisoNemPergunta(2, 'um recarregamento só');
-    });
-  }
+  test('voltar preserva o texto por enviar e limpar o campo não libera a recarga', async ({ page }) => {
+    const visto = await vigiarAtualizacao(page);
+    const voltarDepoisDe = await simularRetornoAoApp(page);
+    await comPerfil(page);
+    await guardarChave(page, 'anthropic', false, servidor.url);
+    await page.goto(`${servidor.url}#/`);
+    await aguardarControle(page);
+    const texto = campo(page, 'Conte a obra do seu jeito');
+    await texto.fill('Pintar a sala');
+    await publicarEEsperar(page, servidor);
+
+    await voltarDepoisDe(AUSENCIA_PROLONGADA);
+    await verificarVersaoEmEspera(page);
+    await visto.semAvisoNemPergunta(1);
+    await expect(texto).toHaveValue('Pintar a sala');
+    const podeFechar = await page.evaluate(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    );
+    expect(podeFechar, 'texto por enviar não impede fechar a aba').toBe(true);
+
+    await texto.clear();
+    await voltarDepoisDe(AUSENCIA_PROLONGADA);
+    await verificarVersaoEmEspera(page);
+    await expect(texto).toHaveValue('');
+    await visto.semAvisoNemPergunta(1);
+  });
 
   for (const { tela, rota, secaoDoCep } of [
     { tela: 'Novo orçamento', rota: '#/orcamento/novo', secaoDoCep: 'Cliente e região' },
     { tela: 'Configurações', rota: '#/config', secaoDoCep: 'De onde você sai' },
   ]) {
-    test(`voltar após 30 minutos preserva o CEP digitado em ${tela}`, async ({ page }) => {
+    test(`voltar à tela tocada preserva o CEP digitado em ${tela}`, async ({ page }) => {
       const visto = await vigiarAtualizacao(page);
       const voltarDepoisDe = await simularRetornoAoApp(page);
       await page.goto(`${servidor.url}${rota}`);
@@ -579,16 +652,15 @@ test.describe('com servidor próprio', () => {
       const cep = campo(secao(page, secaoDoCep), 'CEP');
       await cep.fill('12345678');
       await publicarEEsperar(page, servidor);
-      await voltarDepoisDe(TEMPO_DE_RETORNO);
-      await verificarAposRecarga(() => procurarDeNovo(page));
+      await voltarDepoisDe(AUSENCIA_PROLONGADA);
+      await verificarVersaoEmEspera(page);
       await visto.semAvisoNemPergunta(1);
       await expect(cep).toHaveValue('12345678');
 
-      // Mesmo depois de sair do campo, a tela não declarou que é seguro recarregar.
+      // Tirar o foco do CEP não apaga o toque na tela.
       await cep.blur();
-      await voltarDepoisDe(TEMPO_DE_RETORNO);
-      await verificarAposRecarga(() => procurarDeNovo(page));
-      await verificarAposRecarga(() => haVersaoEsperando(page), (espera) => expect(espera).toBe(true));
+      await voltarDepoisDe(AUSENCIA_PROLONGADA);
+      await verificarVersaoEmEspera(page);
       await visto.semAvisoNemPergunta(1);
       await expect(cep).toHaveValue('12345678');
 
@@ -599,9 +671,10 @@ test.describe('com servidor próprio', () => {
     });
   }
 
-  test('voltar à conversa após 30 minutos mantém a pergunta dos botões aberta', async ({ page }) => {
+  test('voltar à conversa tocada mantém a pergunta aberta, inclusive ao usar Mudar', async ({ page }) => {
     const visto = await vigiarAtualizacao(page);
     const voltarDepoisDe = await simularRetornoAoApp(page);
+    await comPerfil(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
     const pergunta = grupo(page, 'Qual o tipo de imóvel?');
@@ -609,16 +682,61 @@ test.describe('com servidor próprio', () => {
     await page.keyboard.press('Shift');
     await publicarEEsperar(page, servidor);
 
-    await voltarDepoisDe(TEMPO_DE_RETORNO);
-    await verificarAposRecarga(() => procurarDeNovo(page));
-    await verificarAposRecarga(() => haVersaoEsperando(page), (espera) => expect(espera).toBe(true));
+    await voltarDepoisDe(AUSENCIA_PROLONGADA);
+    await verificarVersaoEmEspera(page);
     await visto.semAvisoNemPergunta(1);
     await expect(pergunta).toBeVisible();
+
+    await botao(pergunta, 'Casa').click();
+    await botao(page, 'Mudar: Qual o tipo de imóvel?').click();
+    const deixarComoEstava = botao(page, 'Deixar como estava');
+    await expect(deixarComoEstava).toBeVisible();
+    await voltarDepoisDe(AUSENCIA_PROLONGADA);
+    await verificarVersaoEmEspera(page);
+    await visto.semAvisoNemPergunta(1);
+    await expect(pergunta).toBeVisible();
+    await expect(deixarComoEstava).toBeVisible();
 
     await menu(page, 'Orçamentos');
     await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
     await expect(titulo(page, 'Orçamentos')).toBeVisible();
     await visto.semAvisoNemPergunta(2);
+  });
+
+  test('voltar à tela intocada aplica a versão que ficou em espera enquanto havia foco no CEP', async ({ page }) => {
+    const visto = await vigiarAtualizacao(page);
+    const voltarDepoisDe = await simularRetornoAoApp(page);
+    await page.goto(`${servidor.url}#/config`);
+    await aguardarControle(page);
+    await expect(titulo(page, 'Configurações')).toBeVisible();
+    const cep = campo(secao(page, 'De onde você sai'), 'CEP');
+    // Focar pelo teste não envia clique, tecla ou entrada para a tela.
+    await cep.focus();
+    await expect(cep).toBeFocused();
+    await publicarEEsperar(page, servidor);
+    await visto.semAvisoNemPergunta(1);
+
+    await voltarDepoisDe(AUSENCIA_PROLONGADA, () => cep.blur());
+    await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
+    await expect(titulo(page, 'Configurações')).toBeVisible();
+    await verificarAposRecarga(() => haVersaoEsperando(page), (espera) => expect(espera).toBe(false));
+    await visto.semAvisoNemPergunta(2, 'um recarregamento só');
+  });
+
+  test('voltar à tela intocada procura e aplica uma versão publicada no segundo plano', async ({ page }) => {
+    const visto = await vigiarAtualizacao(page);
+    const voltarDepoisDe = await simularRetornoAoApp(page);
+    await page.goto(servidor.url);
+    await aguardarControle(page);
+    await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+    await visto.semAvisoNemPergunta(1);
+
+    await voltarDepoisDe(AUSENCIA_PROLONGADA, () => {
+      servidor.publicarVersao('versao-de-teste');
+    });
+    await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
+    await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+    await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
 
   for (const gatilho of ['ao voltar ao app', 'ao trocar de tela'] as const) {
