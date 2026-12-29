@@ -338,10 +338,21 @@ export async function menu(page: Page, nome: string): Promise<void> {
   await linkDoMenu(page, nome).click();
 }
 
+/** O app foca o título na troca de rota, depois de montar a tela. */
+export async function irParaTela(page: Page, endereco: string, nome: string): Promise<void> {
+  const anterior = page.url();
+  const resposta = await page.goto(endereco);
+  const cabecalho = titulo(page, nome);
+  if (resposta === null && page.url() !== anterior) {
+    await expect(cabecalho).toBeFocused();
+  } else {
+    await expect(cabecalho).toBeVisible();
+  }
+}
+
 /** Edição avançada em branco; a tela inicial é a conversa. */
 export async function novoOrcamento(page: Page, inicio = './'): Promise<void> {
-  await page.goto(`${inicio}#/orcamento/novo`);
-  await expect(titulo(page, 'Novo orçamento')).toBeVisible();
+  await irParaTela(page, `${inicio}#/orcamento/novo`, 'Novo orçamento');
 }
 
 export async function usarCidade(page: Page): Promise<void> {
@@ -604,7 +615,7 @@ export async function guardarChave(
   lembrar = false,
   inicio = './',
 ): Promise<void> {
-  await page.goto(`${inicio}#/config`);
+  await irParaTela(page, `${inicio}#/config`, 'Configurações');
   await campo(page, 'Provedor de IA').selectOption(provedor);
   await campo(page, ROTULO_CHAVE[provedor]).fill(CHAVE[provedor]);
   await page.getByLabel('Lembrar neste aparelho').setChecked(lembrar);

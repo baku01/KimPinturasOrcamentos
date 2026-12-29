@@ -30,6 +30,7 @@ import {
   grupo,
   guardarChave,
   historico,
+  irParaTela,
   json,
   legivel,
   menoresQue44,
@@ -299,7 +300,7 @@ const cotacao = (page: Page) => grupo(page, NOMES.cotacao);
 
 async function abrirSemPerfil(page: Page, provedor: Provedor): Promise<void> {
   await guardarChave(page, provedor);
-  await page.goto('./');
+  await irParaTela(page, './', TITULO_CONVERSA);
   await expect(escrever(page)).toBeVisible();
 }
 
@@ -1381,6 +1382,7 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   // Na edição avançada dá para preencher também o endereço da obra.
   await verDetalhes(page).click();
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
   await campo(page, 'Nome do cliente').fill('Zuleica Inventada');
   await campo(page, 'Contato do cliente').fill('(21) 91234-5678');
   await campo(page, 'Endereço da obra').fill('Rua Fictícia, 123');
@@ -2737,6 +2739,7 @@ test('orçamento começado com IA segue pelos botões até o PDF sem chave, incl
   await conta(page, 'Casa, quarto de 4 por 3, pé-direito 2,50, sem vãos; o cliente compra', 'Anotei o quarto.');
   await verDetalhes(page).click();
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
   const nome = 'Cliente da conversa transferida';
   await campo(page, 'Nome do cliente').fill(nome);
   await salvar(page);

@@ -193,6 +193,7 @@ test('"Mudar" refaz o preço sem dobrar serviço nem perder o ajuste à mão', a
 
   // Ajuste à mão num item que a conversa criou.
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await expect(titulo(page, 'Novo orçamento')).toBeFocused();
   await campo(servico(page, PINTURA, 'paredes'), 'Demãos').fill('3');
   await expect(barra(page)).toContainText('R$ 580,35');
   await page.goto('./#/');

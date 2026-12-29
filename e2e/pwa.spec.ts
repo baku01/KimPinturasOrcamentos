@@ -19,6 +19,7 @@ import {
   fluxoOpenAI,
   guardarChave,
   historico,
+  irParaTela,
   menu,
   novoOrcamento,
   rotaDaConversa,
@@ -570,7 +571,7 @@ test.describe('com servidor próprio', () => {
     await aguardarControle(page);
     const cachesAnteriores = await nomesDosCaches(page);
     await guardarChave(page, 'anthropic', false, servidor.url);
-    await page.goto(`${servidor.url}#/`);
+    await irParaTela(page, `${servidor.url}#/`, TITULO_CONVERSA);
     // Aqui o pedido e o toque seguram a troca juntos; o pedido sozinho fica no teste unitário.
     await campo(page, 'Conte a obra do seu jeito').fill('Quero pintar um portão');
     await botao(page, 'Enviar').click();
@@ -759,7 +760,7 @@ test.describe('com servidor próprio', () => {
     const voltarDepoisDe = await simularRetornoAoApp(page);
     await comPerfil(page);
     await guardarChave(page, 'anthropic', false, servidor.url);
-    await page.goto(`${servidor.url}#/`);
+    await irParaTela(page, `${servidor.url}#/`, TITULO_CONVERSA);
     await aguardarControle(page);
     const texto = campo(page, 'Conte a obra do seu jeito');
     await texto.fill('Pintar a sala');

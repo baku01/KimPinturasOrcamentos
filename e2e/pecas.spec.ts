@@ -4,6 +4,7 @@ import {
   ELEMENTOS_DA_OBRA,
   ORIGEM,
   PRIMEIRA_PERGUNTA_DA_OBRA,
+  TITULO_CONVERSA,
   artefato,
   baixarPdf,
   botao,
@@ -12,6 +13,7 @@ import {
   fluxoOpenAI,
   gerarEBaixarPdf,
   guardarChave,
+  irParaTela,
   json,
   secao,
   test,
@@ -184,7 +186,7 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
 
   await comPerfil(page);
   await guardarChave(page, 'openai');
-  await page.goto('./#/nova');
+  await irParaTela(page, './#/nova', TITULO_CONVERSA);
   const enviar = async (mensagem: string) => {
     await campo(page, 'Conte a obra do seu jeito').fill(mensagem);
     await botao(page, 'Enviar').click();
