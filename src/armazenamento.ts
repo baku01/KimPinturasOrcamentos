@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import type { Diagnostico, RespostasGuia } from './guia/tipos';
 import type {
+  MensagemConversa,
   Orcamento,
   PerfilProfissional,
   Prestador,
@@ -24,6 +25,7 @@ export interface Config {
   base: Regiao | null; // de onde o prestador sai para as obras
   veiculo: { consumoKmPorL: number; precoLitro: Centavos; outrosPorDia: Centavos } | null;
   perfil: PerfilProfissional | null; // não vai na cópia de segurança nem para a IA
+  avisoIaVisto: boolean; // o aviso de que o texto vai ao provedor já apareceu
 }
 
 export class ErroArmazenamento extends Error {
@@ -37,6 +39,8 @@ const PREFIXO_ORCAMENTO = 'orc:v1:orcamento:';
 const CHAVE_CONFIG = 'orc:v1:config';
 const PREFIXO_RASCUNHO = 'orc:v1:rascunho:';
 const FORMATO_COPIA = 'orcamentos-de-pintura';
+const MAX_MENSAGENS = 200;
+const MAX_TEXTO_MENSAGEM = 2000;
 const chaveDe = (provedor: Provedor) => `orc:v1:chave:${provedor}`;
 
 // --- esquemas -------------------------------------------------------------
@@ -240,6 +244,16 @@ const equipe = z.object({
   diasInformados: z.number().nullable(),
 });
 
+// Sem limites aqui: conversa longa é aparada ao gravar, nunca recusa o orçamento.
+const mensagem = z.object({
+  id: texto,
+  de: z.enum(['pessoa', 'ia']),
+  texto,
+  anotado: z.array(texto).optional(),
+  supostos: z.array(texto).optional(),
+  recusados: z.array(texto).optional(),
+});
+
 const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
   versao: z.union([z.literal(1), z.literal(2)]),
   id: texto.min(1),
@@ -329,6 +343,8 @@ const esquemaOrcamento: z.ZodType<Orcamento> = z.object({
   observacoes: texto,
   materiaisPor: z.enum(['profissional', 'cliente']).optional(),
   guia: respostas.optional(),
+  // Conversa ilegível é descartada sozinha: o orçamento continua abrindo.
+  conversa: z.array(mensagem).optional().catch(undefined),
 });
 
 const perfil: z.ZodType<PerfilProfissional> = z.object({
@@ -355,6 +371,7 @@ const esquemaConfig: z.ZodType<Config> = z.object({
   base: regiao.nullable().default(null),
   veiculo: veiculo.nullable().default(null),
   perfil: perfil.nullable().default(null),
+  avisoIaVisto: z.boolean().default(false),
 });
 
 const esquemaCopia = z.object({
@@ -458,8 +475,18 @@ function usaCampoNovo(o: Orcamento): boolean {
   );
 }
 
+/** A conversa longa perde as mensagens mais antigas e o fim de um texto enorme. */
+const aparar = (conversa: MensagemConversa[]): MensagemConversa[] =>
+  conversa
+    .slice(-MAX_MENSAGENS)
+    .map((m) => ({ ...m, texto: m.texto.slice(0, MAX_TEXTO_MENSAGEM) }));
+
 const paraGravar = (o: Orcamento): string =>
-  JSON.stringify(usaCampoNovo(o) ? { ...o, versao: 2 } : o);
+  JSON.stringify({
+    ...o,
+    versao: usaCampoNovo(o) ? 2 : o.versao,
+    conversa: o.conversa && aparar(o.conversa),
+  });
 
 export function salvar(o: Orcamento): void {
   // Valida o que será lido depois: nada é salvo se não puder ser reaberto.
@@ -525,6 +552,7 @@ export function lerConfig(): Config {
       base: null,
       veiculo: null,
       perfil: null,
+      avisoIaVisto: false,
     }
   );
 }
@@ -561,12 +589,13 @@ export function chaveLembrada(p: Provedor): boolean {
 // --- cópia de segurança ---------------------------------------------------
 
 /**
- * A configuração (base e veículo) não entra. Do extra de deslocamento saem também os km e os
- * dados do veículo usados na conta; a linha com dias e custo continua.
+ * A configuração (base e veículo) e a conversa não entram. Do extra de deslocamento saem também
+ * os km e os dados do veículo usados na conta; a linha com dias e custo continua.
  */
 export function exportarDados(): string {
   const orcamentos = listar().map((o) => ({
     ...o,
+    conversa: undefined,
     extras: o.extras.map((x) => ({ ...x, deslocamento: undefined })),
   }));
   return JSON.stringify({ formato: FORMATO_COPIA, versao: 1, orcamentos }, null, 2);
@@ -590,7 +619,10 @@ export function importarDados(json: string): { importados: number; ignorados: nu
   let importados = 0;
   let ignorados = 0;
   for (const item of copia.data.orcamentos) {
-    const orcamento = esquemaOrcamento.safeParse(item);
+    // A conversa não vem de arquivo: o que vier é ignorado.
+    const semConversa =
+      typeof item === 'object' && item !== null ? { ...item, conversa: undefined } : item;
+    const orcamento = esquemaOrcamento.safeParse(semConversa);
     if (!orcamento.success || ler('localStorage', PREFIXO_ORCAMENTO + orcamento.data.id) !== null) {
       ignorados++;
       continue;

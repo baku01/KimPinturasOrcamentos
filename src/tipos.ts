@@ -212,6 +212,16 @@ export interface Prestador {
   contato: string;
 }
 
+/** Uma fala da conversa com a IA. Fica só neste aparelho (docs/conversa-ia.md). */
+export interface MensagemConversa {
+  id: string;
+  de: 'pessoa' | 'ia';
+  texto: string;
+  anotado?: string[];
+  supostos?: string[];
+  recusados?: string[];
+}
+
 export interface Orcamento extends EntradaCalculo {
   versao: 1 | 2; // 2: usa algum campo do orçamento guiado
   id: string;
@@ -227,6 +237,7 @@ export interface Orcamento extends EntradaCalculo {
   observacoes: string;
   materiaisPor?: 'profissional' | 'cliente';
   guia?: RespostasGuia;
+  conversa?: MensagemConversa[]; // não muda a versão nem o total, e não vai na cópia
 }
 
 export interface Linha {

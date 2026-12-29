@@ -23,7 +23,7 @@ import {
 } from './armazenamento';
 import { calcular } from './calculo';
 import type { Diagnostico } from './guia/tipos';
-import type { Orcamento } from './tipos';
+import type { MensagemConversa, Orcamento } from './tipos';
 
 class ArmazenamentoFalso {
   itens = new Map<string, string>();
@@ -720,5 +720,97 @@ describe('orçamento guiado', () => {
     expect(lerConfig().perfil).toEqual(perfil);
     salvar(exemplo());
     expect(exportarDados()).not.toContain('rendaMensal');
+  });
+});
+
+describe('conversa guardada', () => {
+  const conversa: MensagemConversa[] = [
+    { id: 'm1', de: 'pessoa', texto: 'Pintar a sala fictícia' },
+    {
+      id: 'm2',
+      de: 'ia',
+      texto: 'Anotei a sala.',
+      anotado: ['Sala: 5 × 4 m'],
+      supostos: ['altura de 2,60 m'],
+      recusados: ['cor não reconhecida'],
+    },
+  ];
+
+  it('vai no rascunho e no salvo, sem mudar a versão nem o total', () => {
+    const o = { ...exemplo(), conversa };
+    salvar(o);
+    expect(obter(o.id)?.conversa).toEqual(conversa);
+    expect(obter(o.id)?.versao).toBe(1);
+    expect(calcular(obter(o.id)!).total).toBe(calcular(exemplo()).total);
+
+    expect(gravarRascunho(o)).toBe(true);
+    expect(lerRascunho(o.id)?.conversa).toEqual(conversa);
+  });
+
+  it('não vai na cópia de segurança', () => {
+    salvar({ ...exemplo(), conversa });
+    const copia = exportarDados();
+    expect(copia).not.toContain('conversa');
+    expect(copia).not.toContain('Pintar a sala fictícia');
+  });
+
+  it.each<[string, unknown]>([
+    ['bem formada', conversa],
+    ['malformada', 'isto não é uma conversa'],
+  ])('a que vier num arquivo, %s, é ignorada', (_, deFora) => {
+    const copia = JSON.stringify({
+      formato: 'orcamentos-de-pintura',
+      versao: 1,
+      orcamentos: [{ ...exemplo(), conversa: deFora }],
+    });
+    expect(importarDados(copia)).toEqual({ importados: 1, ignorados: 0 });
+    expect(obter('teste-1')?.conversa).toBeUndefined();
+  });
+
+  it('passando do limite, saem as mais antigas e o orçamento é gravado assim mesmo', () => {
+    const longa: MensagemConversa[] = Array.from({ length: 205 }, (_, i) => ({
+      id: `m${String(i)}`,
+      de: 'pessoa',
+      texto: 'a'.repeat(2500),
+    }));
+    const o = { ...exemplo(), conversa: longa };
+    salvar(o);
+    expect(gravarRascunho(o)).toBe(true);
+
+    for (const lido of [obter(o.id), lerRascunho(o.id)]) {
+      expect(lido?.conversa).toHaveLength(200);
+      expect(lido?.conversa?.[0]?.id).toBe('m5');
+      expect(lido?.conversa?.[199]?.id).toBe('m204');
+      expect(lido?.conversa?.[0]?.texto).toHaveLength(2000);
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ['não é uma lista', 'isto não é uma conversa'],
+    ['tem uma mensagem inválida', [...conversa, { id: 'm3', de: 'outro', texto: 'x' }]],
+  ])('gravada no aparelho que %s: sai só ela, o orçamento abre', (_, ruim) => {
+    const gravado = JSON.stringify({ ...exemplo(), conversa: ruim });
+    local.setItem('orc:v1:orcamento:teste-1', gravado);
+    local.setItem('orc:v1:rascunho:teste-1', gravado);
+
+    for (const lido of [obter('teste-1'), lerRascunho('teste-1')]) {
+      expect(lido).toEqual(exemplo());
+    }
+    expect(itensIgnorados()).toBe(0);
+    expect(rascunhosIlegiveis()).toBe(0);
+  });
+
+  it('o aviso da IA começa não visto, também em configuração antiga, e fica gravado', () => {
+    local.setItem(
+      'orc:v1:config',
+      JSON.stringify({
+        provedor: null,
+        modelos: { anthropic: 'modelo-a', openai: 'modelo-b' },
+        prestador: { nome: '', documento: '', contato: '' },
+      }),
+    );
+    expect(lerConfig().avisoIaVisto).toBe(false);
+    salvarConfig({ ...lerConfig(), avisoIaVisto: true });
+    expect(lerConfig().avisoIaVisto).toBe(true);
   });
 });
