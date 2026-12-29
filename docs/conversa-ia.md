@@ -28,25 +28,33 @@ e a IA escolhe as palavras. Assim ela nunca esquece uma pergunta nem repete a qu
    sem as puladas. Primeiro a obra (imóvel, o que pintar, cômodos, tamanhos, estado, cor), depois
    móveis e acesso, depois a diária e os gastos (só se o perfil não tem), por fim quem compra o
    material e a cidade. O conserto da umidade fica fora da fila: só se confirma pelo botão.
+   Uma pergunta só sai quando foi mesmo respondida: citar cômodos não responde "O que vai pintar?",
+   só o pé-direito não responde o tamanho, e ajudante sem diária continua em aberto. Transporte e
+   alimentação são perguntados um de cada vez, para um número só ter um destino.
 3. **Cada resposta da IA** traz uma frase curta sobre o que entendeu e **uma** pergunta sobre o começo
    da fila. O mesmo assunto em vários cômodos vira uma pergunta só ("Quantas portas e janelas tem
    cada um?"). Se a IA não perguntar e a fila não estiver vazia, o app faz a pergunta do guia.
+   A fala guarda de qual pergunta da fila tratava. Se ela for respondida por outro caminho (botões),
+   o app troca pela próxima. Valor recusado repete a mesma pergunta, nunca passa adiante.
 4. **Respostas prontas:** até 4 botões curtos sugeridos pela IA, mais **"Não sei"**. Tocar envia. Nunca
-   trazem dinheiro. Só os da última pergunta ficam ativos.
+   trazem dinheiro. Só os da última pergunta ficam ativos. Quando é o app que pergunta, só há botão
+   se tocar nele responde a pergunta inteira.
 5. **"Não sei", "tanto faz", "pula":** a pergunta sai da fila e não volta. O app usa o valor comum e
-   mostra em "Supus". Sem medida nenhuma vale o tamanho médio, no olho. Quem compra o material, sem
+   mostra em "Supus" tudo o que assumiu e que mexe no preço. Sem medida nenhuma vale o tamanho médio, no olho. Quem compra o material, sem
    resposta, é o profissional. Diária e cidade puladas ficam pendentes, e o app diz o que falta.
 6. **"Fechar com o que já tem"** pula o resto da fila de uma vez.
 7. **Fim.** Quando a fila esvazia, a IA pesquisa sozinha, sem toque: "Já tenho tudo. Vou pesquisar
    os preços em <cidade>." **Parar** continua à mão. Isso acontece uma vez por orçamento; depois,
    só a pedido ou pelo botão. Não pesquisa se a mensagem teve recusa, se falta a cidade ou se não há
-   material a comprar pelo profissional. Neste caso, segue direto para o PDF.
+   material a comprar pelo profissional. Neste caso, segue direto para o PDF. Só diz "Já tenho tudo"
+   se nada além dos preços impede o PDF; senão diz o que falta, e com medida em aberto não pesquisa.
+   Mensagem que não muda a obra nem esvazia a fila ("quanto deu?") não dispara a pesquisa.
 8. **Depois da pesquisa** a pessoa confere e toca em "Usar estes preços". É a única confirmação: preço
    lido na internet pode estar errado. Em seguida o app oferece o PDF.
 
 Orçamento feito na edição avançada, com serviços e sem guia, não tem entrevista nem pesquisa
 automática: a conversa ajusta o que existe e "Cotar" segue por toque. Marcar a pesquisa nunca cria
-um guia. A pesquisa pedida por toque ou por escrito também conta como a do orçamento.
+um guia num orçamento que já tem serviços. A pesquisa pedida por toque ou por escrito também conta como a do orçamento.
 
 ## 2. O que a IA nunca faz
 
