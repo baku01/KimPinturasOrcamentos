@@ -278,6 +278,15 @@ export const botao = (escopo: Page | Locator, nome: string) =>
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
 export const titulo = (page: Page, nome: string) =>
   page.getByRole('heading', { level: 1, name: nome, exact: true });
+export const ROTA_DE_CONVERSA = /^#\/conversa\/[^/]+$/;
+
+export async function rotaDaConversa(link: Locator): Promise<string> {
+  await expect(link).toHaveAttribute('href', ROTA_DE_CONVERSA);
+  const href = await link.getAttribute('href');
+  if (!href) throw new Error('link da conversa sem endereço');
+  return href;
+}
+
 export const lado = (page: Page) => page.locator('#menu-lateral');
 export const historico = (page: Page) =>
   lado(page).getByRole('navigation', { name: 'Histórico', exact: true });

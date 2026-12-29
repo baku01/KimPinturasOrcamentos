@@ -116,7 +116,7 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   // O item atual não troca de tela. A rota colada, sim, e abre o salvo sem rascunho.
   await expect(titulo(page, 'Orçamento')).toBeVisible();
   await page.goto(`./${endereco}`);
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(new URL(endereco, page.url()).href);
   await expect(resultado(page)).toBeVisible();
   await expect(total(page)).toHaveText('R$ 290,17');
   await expect(page.locator('header.topo')).toContainText(nomeSalvo);

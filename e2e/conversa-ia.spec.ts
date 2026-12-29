@@ -33,6 +33,7 @@ import {
   menoresQue44,
   menu,
   novoOrcamento,
+  rotaDaConversa,
   salvarSimples,
   salvar,
   secao,
@@ -2294,6 +2295,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   rede,
   isMobile,
 }) => {
+  test.slow();
   const primeira = 'Quero pintar  a sala\ncom tinta lavável e recuperar as paredes do corredor';
   const nomeA = 'Quero pintar a sala com tinta lavável e…';
   const nomeB = 'O quarto fica no apartamento';
@@ -2320,23 +2322,28 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await conta(page, primeira, 'Anotei a primeira obra.');
   await expect(topo(page)).toContainText(nomeA);
   await abrirMenu(page);
-  await expect(itemA).toHaveAttribute('href', /^#\/conversa\/[^/]+$/);
+  const rotaA = await rotaDaConversa(itemA);
+  const enderecoA = new URL(rotaA, page.url()).href;
+  await expect(page).toHaveURL(enderecoA);
   await expect(itemA).toHaveAttribute('aria-current', 'true');
   await expect(itemA).toHaveAttribute('title', nomeA);
   await expect(links).toHaveCount(1);
-  const rotaA = await itemA.getAttribute('href');
   if (isMobile) await botao(page, 'Fechar menu').click();
 
   await novaNoTopo(page).click();
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(/#\/nova$/);
   await expect(topo(page)).toContainText('Kim Pinturas');
   await conta(page, nomeB, 'Anotei a segunda obra.');
+  await expect(escrever(page)).toBeFocused();
   await abrirMenu(page);
   await expect(links).toHaveText([nomeB, nomeA]);
+  const rotaB = await rotaDaConversa(itemB);
+  const enderecoB = new URL(rotaB, page.url()).href;
+  await expect(page).toHaveURL(enderecoB);
   await expect(itemB).toHaveAttribute('aria-current', 'true');
   await expect(itemA).not.toHaveAttribute('aria-current', 'true');
   await itemA.click();
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(enderecoA);
   await expect(lista(page)).toContainText('Anotei a primeira obra.');
   await expect(lista(page)).not.toContainText('Anotei a segunda obra.');
   await expect(topo(page)).toContainText(nomeA);
@@ -2344,12 +2351,47 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await abrirMenu(page);
   await expect(links).toHaveText([nomeB, nomeA]);
   await itemB.click();
+  await expect(page).toHaveURL(enderecoB);
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
   await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
   await expect(topo(page)).toContainText(nomeB);
 
+  // Voltar e Avançar recuperam cada entrada do Histórico.
+  await page.goBack();
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+  await expect(lista(page)).not.toContainText('Anotei a segunda obra.');
+  await page.goForward();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
+
+  // Uma recarga em qualquer um dos endereços mantém a conversa ali indicada.
+  await page.reload();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await abrirMenu(page);
+  await itemA.click();
+  await expect(page).toHaveURL(enderecoA);
+  await page.reload();
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+
+  // Registra A → B no mesmo documento para testar o Voltar do app com um pedido pendente.
+  await abrirMenu(page);
+  await itemB.click();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+
   await dizer(page, 'Também precisa de duas demãos');
   await expect.poll(() => pedidos().length).toBe(3);
+  const voltarRecusado = confirmacao(page, false);
+  await page.goBack();
+  expect(await voltarRecusado).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await expect(botao(page, 'Parar')).toBeVisible();
+
   await abrirMenu(page);
   const perguntas: string[] = [];
   const anotarPergunta = (dialogo: Dialog) => {
@@ -2368,7 +2410,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   const recusada = confirmacao(page, false);
   await itemA.click();
   expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(enderecoB);
   await expect(topo(page)).toContainText(nomeB);
   if (isMobile && await botao(page, 'Fechar menu').isVisible()) {
     await botao(page, 'Fechar menu').click();
@@ -2377,11 +2419,14 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   pendente.soltar({ texto: 'Resposta cancelada.' });
   await expect(escrever(page)).toHaveValue('Também precisa de duas demãos');
 
-  // Endereço colado reabre o rascunho como conversa atual, inclusive após recarregar.
-  await page.goto(`./${rotaA}`);
-  await expect(page).toHaveURL(/#\/$/);
-  await expect(lista(page)).toContainText('Anotei a primeira obra.');
-  await page.reload();
+  // A rota abreviada adota o endereço da conversa atual da aba.
+  await page.goto('./#/');
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+
+  // Um endereço colado reabre a conversa indicada mesmo quando outra estava atual.
+  await page.goto(enderecoA);
+  await expect(page).toHaveURL(enderecoA);
   await expect(lista(page)).toContainText('Anotei a primeira obra.');
 
   // Um endereço válido na forma, mas inexistente, abre vazia e preserva os dois itens.
@@ -2609,9 +2654,9 @@ test('orçamento começado com IA segue pelos botões até o PDF sem chave, incl
   const terminar = async (nomeDoPdf: string) => {
     await abrirMenu(page);
     const entrada = historico(page).getByRole('link', { name: nome, exact: true });
-    await expect(entrada).toHaveAttribute('href', /^#\/conversa\/[^/]+$/);
+    const rota = await rotaDaConversa(entrada);
     await entrada.click();
-    await expect(page).toHaveURL(/#\/$/);
+    await expect(page).toHaveURL(new URL(rota, page.url()).href);
     await expect(topo(page)).toContainText(nome);
     const tipoRespondido = page.getByRole('listitem').filter({
       has: page.getByRole('button', { name: /^Mudar: .*tipo de imóvel/i }),
@@ -2669,9 +2714,9 @@ test('orçamento começado por botões pode continuar na IA depois de guardar a 
   const rascunhoNoMenu = historico(page).getByRole('link', {
     name: /^Orçamento de \d{2}\/\d{2}\/\d{4}$/,
   });
-  await expect(rascunhoNoMenu).toHaveAttribute('href', /^#\/conversa\/[^/]+$/);
+  const rota = await rotaDaConversa(rascunhoNoMenu);
   await rascunhoNoMenu.click();
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(new URL(rota, page.url()).href);
   const mensagem = 'Vou pintar as paredes de dentro';
   await conta(page, mensagem, resposta);
   expect(pedidos()).toHaveLength(1);

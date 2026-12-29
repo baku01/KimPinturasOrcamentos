@@ -21,6 +21,7 @@ import {
   historico,
   menu,
   novoOrcamento,
+  rotaDaConversa,
   salvar,
   secao,
   test,
@@ -55,7 +56,6 @@ const SEM_SIMULACAO =
 
 const CACHE_NOVO = 'orc-pintura:/subcaminho/:versao-de-teste';
 const PERGUNTA_IMOVEL = 'Qual o tipo de imóvel?';
-const ROTA_DE_CONVERSA = /^#\/conversa\/[^/]+$/;
 const perguntaDeImovel = (page: Page) => perguntaAtiva(page).getByRole('heading', {
   name: PERGUNTA_IMOVEL,
   exact: true,
@@ -451,8 +451,8 @@ test.describe('com servidor próprio', () => {
       const visto = await vigiarAtualizacao(page);
       const voltarDepoisDe = await simularRetornoAoApp(page);
       await comPerfil(page);
-      const enderecoNormalizado = `${servidor.url}#/`;
-      await page.goto(enderecoNormalizado);
+      const enderecoNova = `${servidor.url}#/nova`;
+      await page.goto(`${servidor.url}#/`);
       await aguardarControle(page);
       const cachesAnteriores = await nomesDosCaches(page);
 
@@ -462,15 +462,14 @@ test.describe('com servidor próprio', () => {
       await expect(respostaDeImovel(page)).toContainText('Apartamento');
       await abrirMenu(page);
       const atual = conversaAtualNoHistorico(page);
-      await expect(atual).toHaveAttribute('href', ROTA_DE_CONVERSA);
-      const href = await atual.getAttribute('href');
-      if (!href) throw new Error('a primeira conversa ficou sem endereço no histórico');
+      const href = await rotaDaConversa(atual);
+      await expect(page).toHaveURL(new URL(href, servidor.url).href);
       const primeira = historico(page).getByRole('link').and(
         page.locator(`a[href=${JSON.stringify(href)}]`),
       );
 
       await menu(page, 'Nova conversa');
-      await expect(page).toHaveURL(enderecoNormalizado);
+      await expect(page).toHaveURL(enderecoNova);
       await expect(perguntaDeImovel(page)).toBeVisible();
       await expect(respostaDeImovel(page)).toHaveCount(0);
       await opcao(perguntaAtiva(page), 'Casa').click();
@@ -489,12 +488,14 @@ test.describe('com servidor próprio', () => {
       await abrirMenu(page);
       await expect(primeira).toBeVisible();
       await expect(primeira).not.toHaveAttribute('aria-current', 'true');
-      await expect(atual).toHaveAttribute('href', ROTA_DE_CONVERSA);
-      const outroHref = await atual.getAttribute('href');
+      const outroHref = await rotaDaConversa(atual);
+      const enderecoAtual = new URL(outroHref, servidor.url).href;
       expect(outroHref).not.toBe(href);
+      await expect(page).toHaveURL(enderecoAtual);
 
       // O item atual só fecha a gaveta. A versão continua esperando uma troca real.
       await atual.click();
+      await expect(page).toHaveURL(enderecoAtual);
       await verificarVersaoEmEspera(page);
       await visto.semAvisoNemPergunta(1);
 
@@ -506,7 +507,10 @@ test.describe('com servidor próprio', () => {
       }
 
       await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
-      await expect(page).toHaveURL(enderecoNormalizado);
+      const enderecoDestino = destino === 'Nova conversa'
+        ? enderecoNova
+        : new URL(href, servidor.url).href;
+      await expect(page).toHaveURL(enderecoDestino);
       await conferirCachesDaAtualizacao(page, cachesAnteriores);
       expect(await marcada(page)).toBe(false);
       await verificarAposRecarga(() => haVersaoEsperando(page), (espera) => expect(espera).toBe(false));
@@ -657,9 +661,9 @@ test.describe('com servidor próprio', () => {
     await expect(titulo(page, 'Orçamentos')).toBeVisible();
     await abrirMenu(page);
     const retomada = historico(page).getByRole('link', { name: nome, exact: true });
-    await expect(retomada).toHaveAttribute('href', ROTA_DE_CONVERSA);
+    const rota = await rotaDaConversa(retomada);
     await retomada.click();
-    await expect(page).toHaveURL(`${servidor.url}#/`);
+    await expect(page).toHaveURL(new URL(rota, servidor.url).href);
     await expect(resultado(page)).toBeVisible();
     await expect(perguntaAtiva(page)).toHaveCount(0);
     await expect(campo(resultadoDaConversa, 'Nome do cliente')).toHaveValue(nome);
