@@ -185,11 +185,12 @@ export function usePdf() {
 export type EstadoPdf = ReturnType<typeof usePdf>;
 
 // O compartilhamento exige um toque recente, depois da geração.
-export function Pdf({ o, r, pdf, curto }: {
+export function Pdf({ o, r, pdf, curto, avisosVisiveis = [] }: {
   o: Orcamento;
   r: Resultado;
   pdf: EstadoPdf;
   curto?: { destaque: boolean };
+  avisosVisiveis?: string[];
 }) {
   const { total } = r;
   const bloqueado = total === null;
@@ -199,7 +200,7 @@ export function Pdf({ o, r, pdf, curto }: {
       ? resultado
       : null;
   const arquivo = pronto?.arquivo;
-  const avisos = avisosDaProposta(o, r);
+  const avisos = avisosDaProposta(o, r).filter((texto) => !avisosVisiveis.includes(texto));
 
   return (
     <div className="pdf" id={curto ? 'pdf-total' : 'pdf-proposta'} tabIndex={-1}>

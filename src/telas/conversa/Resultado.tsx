@@ -86,6 +86,8 @@ export function ResultadoDaConversa({
   pdf: EstadoPdf;
 }) {
   const haConta = temConta(o);
+  const [base] = useState(() => lerConfig().base?.coords ?? null);
+  const alertas = verificar(o, r, base);
 
   return (
     <section className="resultado" aria-labelledby="titulo-resultado">
@@ -99,7 +101,14 @@ export function ResultadoDaConversa({
         <p className="aviso">Ainda não há serviço para somar. Mude uma resposta ou inclua um item.</p>
       )}
 
-      <Alertas o={o} r={r} perfil={perfil} mudar={mudar} abrirPergunta={abrirPergunta} />
+      <Alertas
+        alertas={alertas}
+        o={o}
+        r={r}
+        perfil={perfil}
+        mudar={mudar}
+        abrirPergunta={abrirPergunta}
+      />
       <Resolvidos o={o} r={r} mudar={mudar} />
 
       {haConta ? (
@@ -129,7 +138,7 @@ export function ResultadoDaConversa({
           aoMudar={(contato) => mudar((a) => ({ ...a, cliente: { ...a.cliente, contato } }))}
         />
       </div>
-      <Pdf o={o} r={r} pdf={pdf} />
+      <Pdf o={o} r={r} pdf={pdf} avisosVisiveis={alertas.map((a) => a.texto)} />
       <div id="lista-de-compras">
         <ListaCompras o={o} r={r} />
       </div>
@@ -199,20 +208,20 @@ function Preco({ o, r, cor }: { o: Orcamento; r: Resultado; cor: string | undefi
 }
 
 function Alertas({
+  alertas,
   o,
   r,
   perfil,
   mudar,
   abrirPergunta,
 }: {
+  alertas: Alerta[];
   o: Orcamento;
   r: Resultado;
   perfil: PerfilProfissional;
   mudar: Mudar;
   abrirPergunta: (id: string) => boolean;
 }) {
-  const [base] = useState(() => lerConfig().base?.coords ?? null);
-  const alertas = verificar(o, r, base);
   const semPreco = new Set(
     r.pendencias.filter((p) => p.motivo === 'preco').map((p) => p.itemId),
   );
