@@ -2048,7 +2048,9 @@ test('orçamento que já estava completo: "quanto deu?" mostra a resposta e não
   await page.goto('./');
   await botao(page, NOMES.voltar).click();
   await conta(page, 'quanto deu?', resposta);
-  await expect(lista(page)).not.toContainText('Já tenho tudo');
+  // A conversa convida ao toque, mas não anuncia nem começa a pesquisa.
+  await expect(lista(page)).toContainText('Toque em Cotar materiais para eu pesquisar os preços.');
+  await expect(lista(page)).not.toContainText('Vou pesquisar');
   await expect(cotar(page)).toBeEnabled();
   await expect(total(page)).toHaveText('R$ 828,18');
   expect((await obra(page)).guia.respondidas).not.toContain(PESQUISA_FEITA);
@@ -2093,4 +2095,125 @@ test('sem internet, fechar com o que já tem não gasta a pesquisa', async ({
   expect(pedidos()).toHaveLength(1);
   expect(pedidosDoMapa(rede)).toEqual([]);
   await context.setOffline(false);
+});
+
+// --- 13. Segunda revisão --------------------------------------------------------------------
+
+test('perfil com ajudante sem diária: "Não sei" não vira "sem ajudante" e a diária é cobrada', async ({
+  page,
+  rede,
+}) => {
+  const diaria = 'Qual a diária do ajudante?';
+  simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei a obra.', mudancas: OBRA },
+    { texto: 'Deixei em aberto.', puladas: [1] },
+  );
+  await abrirComIA(page, 'openai', 30000);
+  // Configurações aceita um ajudante com a diária dele em branco.
+  await page.evaluate(() => {
+    const config = JSON.parse(localStorage.getItem('orc:v1:config') ?? '') as {
+      perfil: { ajudantes: number };
+    };
+    config.perfil.ajudantes = 1;
+    localStorage.setItem('orc:v1:config', JSON.stringify(config));
+  });
+  await page.reload();
+  await conta(page, OBRA_DITA, 'Anotei a obra.');
+  expect((await obra(page)).equipe).toMatchObject({
+    outros: [{ funcao: 'ajudante', quantidade: 1, diaria: null }],
+  });
+
+  await botao(grupo(page, diaria), 'Não sei').click();
+  await expect(lista(page).locator(':scope > li').last()).toContainText(
+    /falta[^.]*(diária do ajudante|diária de quem trabalha)/i,
+  );
+  await expect(lista(page)).not.toContainText(/sem ajudante/i);
+  await expect(barra(page)).toContainText('Total parcial');
+  await expect(botao(barra(page), 'Gerar PDF')).toBeDisabled();
+});
+
+test('fila fechada pelos botões: ao voltar o app manda tocar em Cotar e nada sai sozinho', async ({
+  page,
+  rede,
+}) => {
+  const materiais = 'Quem compra o material?';
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei o quarto.',
+      mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, CIDADE],
+    },
+    precos('openai'),
+  );
+  await abrirComIA(page, 'openai');
+  await conta(page, `${DESCRICAO} É em Cidade de Teste, SP.`, 'Anotei o quarto.');
+  await expect(grupo(page, materiais)).toBeVisible();
+
+  await porBotoes(page).click();
+  await conversar(page, [[/compra o material/, tocar('Eu compro')], ...BASE]);
+  await botao(page, NOMES.voltar).click();
+
+  await expect(lista(page)).toContainText(
+    'Já tenho tudo. Toque em Cotar materiais para eu pesquisar os preços.',
+  );
+  await expect(grupo(page, materiais)).toHaveCount(0);
+  await expect(cotar(page)).toBeEnabled();
+  expect((await obra(page)).guia.respondidas).not.toContain(PESQUISA_FEITA);
+  expect(pedidos()).toHaveLength(1);
+  expect(pedidosDoMapa(rede)).toEqual([]);
+
+  await cotar(page).click();
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  expect(pedidos()).toHaveLength(2);
+  expect(pedidos()[1]?.corpo).toContain('web_search');
+});
+
+test('com a cotação aberta, só "Usar estes preços" é botão principal', async ({ page, rede }) => {
+  simularIA(
+    rede,
+    'openai',
+    {
+      texto: 'Anotei a obra.',
+      mudancas: [
+        CASA, PAREDES_DE_DENTRO, QUARTO, ...PAREDES, ...ACESSO, material('profissional'), CIDADE,
+      ],
+    },
+    precos('openai'),
+  );
+  await abrirComIA(page, 'openai');
+  await dizer(page, `${DESCRICAO} Eu compro tudo, Cidade de Teste, SP.`);
+  await expect(botao(cotacao(page), NOMES.usar)).toBeEnabled();
+  await expect(page.locator('.principal:visible')).toHaveText([NOMES.usar]);
+});
+
+test('"Supus" diz de qual cômodo é o "bom estado" quando outro tem estado próprio', async ({
+  page,
+  rede,
+}) => {
+  simularIA(rede, 'openai', {
+    texto: 'Anotei os cômodos.',
+    mudancas: [
+      CASA,
+      PAREDES_DE_DENTRO,
+      QUARTO,
+      medido('sala', 5, 4, { alturaM: 2.5 }),
+      estado({ comodo: 'quarto', condicoes: ['descascando'], parte: '25' }),
+      material('cliente'),
+      CIDADE,
+    ],
+  });
+  await abrirComIA(page, 'openai');
+  await conta(
+    page,
+    'Casa, paredes de um quarto 4x3 e de uma sala 5x4, altura 2,50. O quarto está descascando. ' +
+      'O cliente compra o material, Cidade de Teste, SP',
+    'Anotei os cômodos.',
+  );
+  await botao(page, NOMES.fechar).click();
+  await expect(lista(page).getByText(/^Supus: /).last()).toContainText(
+    'Sala: paredes em bom estado',
+  );
 });
