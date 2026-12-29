@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, RefObject } from 'react';
+import { guardarMenuRecolhido, lerMenuRecolhido } from './armazenamento';
 import { REFERENCIA } from './padroes';
 import {
   abrirTela,
@@ -159,6 +160,8 @@ export function App() {
   const botaoAbrir = useRef<HTMLButtonElement>(null);
   const botaoFechar = useRef<HTMLButtonElement>(null);
   const gaveta = useGaveta(botaoAbrir, botaoFechar);
+  // Lido já no primeiro render: o menu recolhido nunca aparece aberto.
+  const [recolhido, setRecolhido] = useState(lerMenuRecolhido);
   const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
   useEffect(() => registrarPwa(), []);
@@ -168,13 +171,30 @@ export function App() {
   // Sem troca de endereço não há novo título para receber o foco.
   const escolheu = (e: MouseEvent<HTMLAnchorElement>) =>
     gaveta.recolher(e.currentTarget.hash === (window.location.hash || '#/'));
+  // Só no computador; o botão não existe na gaveta do celular.
+  const alternarMenu = (e: MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.focus(); // o Safari não foca o botão clicado
+    guardarMenuRecolhido(!recolhido);
+    setRecolhido(!recolhido);
+  };
+  const classes = ['app', gaveta.aberta && 'gaveta', recolhido && 'recolhido'];
 
   return (
-    <div className={gaveta.aberta ? 'app gaveta' : 'app'}>
+    <div className={classes.filter(Boolean).join(' ')}>
       <div className="lado" id="menu-lateral">
         <div className="lado-cabeca">
           <img src={MARCA} alt="" width={28} height={28} />
           <span>Kim Pinturas</span>
+          <button
+            type="button"
+            className="icone recolher"
+            aria-label={recolhido ? 'Expandir menu' : 'Recolher menu'}
+            aria-expanded={!recolhido}
+            aria-controls="menu-lateral"
+            onClick={alternarMenu}
+          >
+            <Icone nome="painel" />
+          </button>
           <button
             type="button"
             className="icone fechar"
@@ -194,7 +214,7 @@ export function App() {
               onClick={escolheu}
             >
               <Icone nome={item.icone} />
-              {item.nome}
+              <span className="nome">{item.nome}</span>
             </a>
           ))}
         </nav>

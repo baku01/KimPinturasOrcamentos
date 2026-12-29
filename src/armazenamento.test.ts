@@ -9,10 +9,12 @@ import {
   exportarDados,
   gravarRascunho,
   guardarChave,
+  guardarMenuRecolhido,
   importarDados,
   itensIgnorados,
   lerChave,
   lerConfig,
+  lerMenuRecolhido,
   lerRascunho,
   listar,
   listarRascunhos,
@@ -876,5 +878,31 @@ describe('conversa guardada', () => {
     expect(lerConfig().avisoIaVisto).toBe(false);
     salvarConfig({ ...lerConfig(), avisoIaVisto: true });
     expect(lerConfig().avisoIaVisto).toBe(true);
+  });
+});
+
+describe('menu recolhido', () => {
+  it('começa aberto e guarda a escolha na chave própria', () => {
+    expect(lerMenuRecolhido()).toBe(false);
+    guardarMenuRecolhido(true);
+    expect(lerMenuRecolhido()).toBe(true);
+    expect([...local.itens.keys()]).toEqual(['orc:v1:menu']);
+    guardarMenuRecolhido(false);
+    expect(lerMenuRecolhido()).toBe(false);
+  });
+
+  it('não entra na configuração nem na cópia exportada', () => {
+    const antes = { config: lerConfig(), copia: exportarDados() };
+    guardarMenuRecolhido(true);
+    expect({ config: lerConfig(), copia: exportarDados() }).toEqual(antes);
+  });
+
+  it('com o armazenamento bloqueado não lança erro', () => {
+    const bloqueado = () => {
+      throw new Error('SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: bloqueado, setItem: bloqueado });
+    expect(lerMenuRecolhido()).toBe(false);
+    expect(() => guardarMenuRecolhido(true)).not.toThrow();
   });
 });
