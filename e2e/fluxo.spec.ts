@@ -254,7 +254,7 @@ test('orçamento com preço pendente, SINAPI, preço digitado e lata real; mesmo
   await conferirPdf('orcamento');
 
   await menu(page, 'Orçamentos');
-  const cartao = page.getByRole('listitem').filter({ hasText: CLIENTE });
+  const cartao = page.locator('main').getByRole('listitem').filter({ hasText: CLIENTE });
   await expect(cartao).toContainText('R$ 745,74');
   await foto(page, info, 'lista');
   await page.reload();
@@ -553,7 +553,7 @@ test('exportar e importar, sem sobrescrever e sem aceitar link perigoso', async 
   await expect(page.getByText('O arquivo não é um JSON válido.')).toBeVisible();
 
   await menu(page, 'Orçamentos');
-  await expect(page.getByRole('listitem').filter({ hasText: 'Cliente Exportado' })).toContainText(
+  await expect(page.locator('main').getByRole('listitem').filter({ hasText: 'Cliente Exportado' })).toContainText(
     'R$ 111,70',
   );
 

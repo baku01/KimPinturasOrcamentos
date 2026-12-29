@@ -388,6 +388,28 @@ const esquemaCopia = z.object({
 
 type Onde = 'localStorage' | 'sessionStorage';
 
+const MUDANCA_DE_ORCAMENTOS = 'mudanca-de-orcamentos';
+const chaveDeOrcamento = (chave: string) =>
+  chave.startsWith(PREFIXO_ORCAMENTO) || chave.startsWith(PREFIXO_RASCUNHO);
+
+export function observarOrcamentos(avisar: () => void): () => void {
+  const outraAba = (evento: StorageEvent) => {
+    if (evento.key === null || chaveDeOrcamento(evento.key) || evento.key === CHAVE_CONFIG) avisar();
+  };
+  window.addEventListener(MUDANCA_DE_ORCAMENTOS, avisar);
+  window.addEventListener('storage', outraAba);
+  return () => {
+    window.removeEventListener(MUDANCA_DE_ORCAMENTOS, avisar);
+    window.removeEventListener('storage', outraAba);
+  };
+}
+
+function avisarMudanca(onde: Onde, chave: string): void {
+  if (onde === 'localStorage' && (chaveDeOrcamento(chave) || chave === CHAVE_CONFIG)) {
+    globalThis.window?.dispatchEvent(new Event(MUDANCA_DE_ORCAMENTOS));
+  }
+}
+
 // Com cookies bloqueados, o simples acesso ao armazenamento lança erro.
 function ler(onde: Onde, chave: string): string | null {
   try {
@@ -400,6 +422,7 @@ function ler(onde: Onde, chave: string): string | null {
 function gravar(onde: Onde, chave: string, valor: string): void {
   try {
     globalThis[onde].setItem(chave, valor);
+    avisarMudanca(onde, chave);
   } catch {
     throw new ErroArmazenamento();
   }
@@ -408,6 +431,7 @@ function gravar(onde: Onde, chave: string, valor: string): void {
 function remover(onde: Onde, chave: string): void {
   try {
     globalThis[onde].removeItem(chave);
+    avisarMudanca(onde, chave);
   } catch {
     // Armazenamento indisponível: não há o que apagar.
   }

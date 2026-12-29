@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent, RefObject } from 'react';
 import { guardarMenuRecolhido, lerMenuRecolhido } from './armazenamento';
-import { REFERENCIA } from './padroes';
 import {
   abrirTela,
   atualizarSePuder,
@@ -14,7 +13,10 @@ import { TelaConfig } from './telas/Config';
 import { TelaConversa } from './telas/conversa/Conversa';
 import { Icone } from './telas/icones';
 import { Lista } from './telas/Lista';
+import { Historico } from './telas/MenuHistorico';
+import { Privacidade } from './telas/Privacidade';
 import { TelaOrcamento } from './telas/Orcamento';
+import { observarRota, paginaDe } from './telas/rotas';
 
 const MARCA = 'icones/icone-192.png';
 const TELA_LARGA = '(min-width: 64rem)';
@@ -24,22 +26,15 @@ interface Rota {
   vez: number; // muda a cada troca de tela, para remontar
 }
 
-function useRota(): Rota {
+function useRota(recolher: (voltarAoBotao: boolean) => void): Rota {
   // Lido só no `hashchange`: trocar o endereço ao salvar não remonta a tela.
   const [rota, setRota] = useState(() => ({ endereco: window.location.hash, vez: 0 }));
-  useEffect(() => {
-    const ler = (evento: HashChangeEvent) => {
-      if (!podeSair()) {
-        window.history.replaceState(null, '', evento.oldURL);
-        return;
-      }
-      abrirTela();
-      setRota(({ vez }) => ({ endereco: window.location.hash, vez: vez + 1 }));
-      window.scrollTo(0, 0);
-    };
-    window.addEventListener('hashchange', ler);
-    return () => window.removeEventListener('hashchange', ler);
-  }, []);
+  useEffect(() => observarRota(podeSair, (endereco) => {
+    recolher(false);
+    abrirTela();
+    setRota(({ vez }) => ({ endereco, vez: vez + 1 }));
+    window.scrollTo(0, 0);
+  }, () => recolher(true)), [recolher]);
 
   // Ao trocar de tela, o foco vai para o título. Os efeitos da tela nova já rodaram, então o que
   // ela marcou como não gravado segura a atualização.
@@ -52,33 +47,45 @@ function useRota(): Rota {
   return rota;
 }
 
-type Pagina = 'conversa' | 'orcamentos' | 'config' | 'edicao';
+type MostrarOrcamento = (id: string, nome?: string) => void;
 
-function paginaDe(endereco: string): { pagina: Pagina; parametro: string | null } {
-  const config = /^#\/config(?:\/([^/]+))?$/.exec(endereco);
-  if (config) return { pagina: 'config', parametro: config[1] ?? null };
-  const edicao = /^#\/orcamento\/([^/]+)$/.exec(endereco);
-  if (edicao?.[1]) return { pagina: 'edicao', parametro: edicao[1] };
-  if (endereco === '#/orcamentos') return { pagina: 'orcamentos', parametro: null };
-  return { pagina: 'conversa', parametro: endereco === '#/nova' ? 'nova' : null };
-}
-
-function Tela({ endereco, vez }: Rota) {
+function Tela({ endereco, vez, mostrarOrcamento }: Rota & { mostrarOrcamento: MostrarOrcamento }) {
   const { pagina, parametro } = paginaDe(endereco);
   if (pagina === 'config') return <TelaConfig key={vez} voltar={parametro} />;
   if (pagina === 'edicao') {
-    return <TelaOrcamento key={vez} id={parametro === 'novo' ? null : parametro} />;
+    return <TelaOrcamento key={vez} id={parametro} mostrarOrcamento={mostrarOrcamento} />;
   }
   if (pagina === 'orcamentos') return <Lista key={vez} />;
-  return <TelaConversa key={vez} nova={parametro === 'nova'} />;
+  if (pagina === 'privacidade') return <Privacidade key={vez} />;
+  return (
+    <TelaConversa
+      key={vez}
+      endereco={endereco}
+      nova={endereco === '#/nova'}
+      id={parametro}
+      mostrarOrcamento={mostrarOrcamento}
+    />
+  );
 }
 
-const ITENS = [
+const PRINCIPAL = [
   { href: '#/nova', nome: 'Nova conversa', icone: 'compose', pagina: null },
   { href: '#/', nome: 'Conversa', icone: 'roller', pagina: 'conversa' },
   { href: '#/orcamentos', nome: 'Orçamentos', icone: 'file', pagina: 'orcamentos' },
+] as const;
+
+const PREFERENCIAS = [
+  { href: '#/privacidade', nome: 'Privacidade e fontes', icone: 'escudo', pagina: 'privacidade' },
   { href: '#/config', nome: 'Configurações', icone: 'sliders', pagina: 'config' },
 ] as const;
+
+const telaLarga = () => window.matchMedia(TELA_LARGA).matches;
+
+function observarLargura(mudou: () => void) {
+  const consulta = window.matchMedia(TELA_LARGA);
+  consulta.addEventListener('change', mudou);
+  return () => consulta.removeEventListener('change', mudou);
+}
 
 /** Menu fixo no computador e gaveta no celular. */
 function useGaveta(
@@ -88,12 +95,7 @@ function useGaveta(
   const [aberta, setAberta] = useState(false);
   const devolver = useRef(false);
 
-  useEffect(() => {
-    const larga = window.matchMedia(TELA_LARGA);
-    const mudou = () => setAberta(false);
-    larga.addEventListener('change', mudou);
-    return () => larga.removeEventListener('change', mudou);
-  }, []);
+  useEffect(() => observarLargura(() => setAberta(false)), []);
 
   useEffect(() => {
     if (aberta) {
@@ -112,10 +114,10 @@ function useGaveta(
     return undefined;
   }, [aberta, abrir, fechar]);
 
-  const recolher = (voltarAoBotao: boolean) => {
+  const recolher = useCallback((voltarAoBotao: boolean) => {
     devolver.current = voltarAoBotao && aberta;
     setAberta(false);
-  };
+  }, [aberta]);
   return { aberta, mostrar: () => setAberta(true), recolher };
 }
 
@@ -124,10 +126,18 @@ function useCampoVisivel() {
   useEffect(() => {
     const janela = window.visualViewport;
     document.addEventListener('focusin', revelarCampo);
-    janela?.addEventListener('resize', revelarCampo);
+    const ajustarAltura = () => {
+      if (janela) {
+        document.documentElement.style.setProperty('--altura-visivel', `${janela.height}px`);
+      }
+      revelarCampo();
+    };
+    ajustarAltura();
+    janela?.addEventListener('resize', ajustarAltura);
     return () => {
       document.removeEventListener('focusin', revelarCampo);
-      janela?.removeEventListener('resize', revelarCampo);
+      janela?.removeEventListener('resize', ajustarAltura);
+      document.documentElement.style.removeProperty('--altura-visivel');
     };
   }, []);
 }
@@ -156,10 +166,16 @@ function Instalar() {
 
 export function App() {
   const online = useOnline();
-  const rota = useRota();
   const botaoAbrir = useRef<HTMLButtonElement>(null);
   const botaoFechar = useRef<HTMLButtonElement>(null);
   const gaveta = useGaveta(botaoAbrir, botaoFechar);
+  const rota = useRota(gaveta.recolher);
+  const { vez } = rota;
+  const larga = useSyncExternalStore(observarLargura, telaLarga, () => true);
+  const [aberto, setAberto] = useState<{ vez: number; id: string; nome?: string }>();
+  const mostrarOrcamento = useCallback<MostrarOrcamento>((id, nome) => {
+    setAberto({ vez, id, nome });
+  }, [vez]);
   // Lido já no primeiro render: o menu recolhido nunca aparece aberto.
   const [recolhido, setRecolhido] = useState(lerMenuRecolhido);
   const [anuncio, setAnuncio] = useState('');
@@ -167,21 +183,44 @@ export function App() {
   useEffect(() => registrarPwa(), []);
   useEffect(() => ouvirAnuncios(setAnuncio), []);
 
-  const { pagina } = paginaDe(rota.endereco);
-  // Sem troca de endereço não há novo título para receber o foco.
-  const escolheu = (e: MouseEvent<HTMLAnchorElement>) =>
-    gaveta.recolher(e.currentTarget.hash === (window.location.hash || '#/'));
+  const { pagina, parametro } = paginaDe(rota.endereco);
+  const atual = aberto?.vez === vez ? aberto : null;
+  const nomeNoTopo = (pagina === 'conversa' && atual?.nome) || 'Kim Pinturas';
+  const escolheu = (e: MouseEvent<HTMLAnchorElement>, id?: string) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const hash = window.location.hash;
+    const conversaJaNaTela = pagina === 'conversa' &&
+      (parametro === null || atual !== null || hash !== rota.endereco);
+    const mesmo = id === undefined
+      ? (conversaJaNaTela && e.currentTarget.hash === '#/') || e.currentTarget.hash === (hash || '#/')
+      : id === atual?.id;
+    if (!mesmo) return;
+    e.preventDefault();
+    gaveta.recolher(true);
+  };
+  const faixaRecolhida = larga && recolhido;
+  const linkDoMenu = (item: typeof PRINCIPAL[number] | typeof PREFERENCIAS[number]) => (
+    <a
+      key={item.href}
+      href={item.href}
+      aria-current={item.pagina === pagina ? 'page' : undefined}
+      onClick={escolheu}
+    >
+      <Icone nome={item.icone} />
+      <span className="nome">{item.nome}</span>
+    </a>
+  );
   // Só no computador; o botão não existe na gaveta do celular.
   const alternarMenu = (e: MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.focus(); // o Safari não foca o botão clicado
     guardarMenuRecolhido(!recolhido);
     setRecolhido(!recolhido);
   };
-  const classes = ['app', gaveta.aberta && 'gaveta', recolhido && 'recolhido'];
+  const classes = ['app', gaveta.aberta && 'gaveta', recolhido && 'recolhido', pagina === 'conversa' && 'com-topo'];
 
   return (
     <div className={classes.filter(Boolean).join(' ')}>
-      <div className="lado" id="menu-lateral">
+      <div className="lado" id="menu-lateral" inert={!larga && !gaveta.aberta}>
         <div className="lado-cabeca">
           <img src={MARCA} alt="" width={28} height={28} />
           <span>Kim Pinturas</span>
@@ -206,17 +245,13 @@ export function App() {
           </button>
         </div>
         <nav aria-label="Principal">
-          {ITENS.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              aria-current={item.pagina === pagina ? 'page' : undefined}
-              onClick={escolheu}
-            >
-              <Icone nome={item.icone} />
-              <span className="nome">{item.nome}</span>
-            </a>
-          ))}
+          {PRINCIPAL.filter((item) => item.pagina !== 'conversa' || faixaRecolhida).map(linkDoMenu)}
+        </nav>
+        {(larga ? !recolhido : gaveta.aberta) ? (
+          <Historico aberto={atual?.id ?? null} escolher={escolheu} />
+        ) : null}
+        <nav className="lado-pe" aria-label="Preferências">
+          {PREFERENCIAS.map(linkDoMenu)}
         </nav>
       </div>
       <div className="veu" onClick={() => gaveta.recolher(true)} />
@@ -234,40 +269,23 @@ export function App() {
           >
             <Icone nome="menu" />
           </button>
-          <img src={MARCA} alt="" width={28} height={28} />
-          <span>Kim Pinturas</span>
+          <span className="topo-nome" title={nomeNoTopo}>{nomeNoTopo}</span>
+          <a href="#/nova" className="icone" aria-label="Nova conversa" title="Nova conversa">
+            <Icone nome="compose" />
+          </a>
         </header>
 
         <main>
           {!online ? (
             <p className="faixa" role="status">
-              Sem internet. Você pode criar, editar, salvar e gerar PDF; lojas, CEP e IA ficam
-              indisponíveis.
+              Sem internet. Você pode criar, editar, salvar e gerar PDF.
+              {' '}{pagina === 'conversa' ? 'Lojas e CEP' : 'Lojas, CEP e IA'} ficam indisponíveis.
             </p>
           ) : null}
           <Instalar />
-          <Tela {...rota} />
+          <Tela {...rota} mostrarOrcamento={mostrarOrcamento} />
           <div className="so-leitor" aria-live="polite">{anuncio}</div>
         </main>
-
-        <footer>
-          <p>
-            Seus dados ficam só neste aparelho. A localização, o CEP, a rua desse CEP e a cidade vão
-            para os serviços de mapa e de CEP quando você busca. Com a IA, o que você escreve, a obra,
-            a cidade, os itens e as lojas vão para o provedor escolhido.
-          </p>
-          <p>
-            Preços de referência: {REFERENCIA.fonte}, {REFERENCIA.mes}. Mapas e lojas:{' '}
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
-              © colaboradores do OpenStreetMap
-            </a>
-          </p>
-          <p>
-            <a href="licencas-de-terceiros.txt" target="_blank" rel="noopener noreferrer">
-              Licenças de terceiros
-            </a>
-          </p>
-        </footer>
       </div>
     </div>
   );

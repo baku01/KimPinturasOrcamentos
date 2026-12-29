@@ -2,6 +2,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   TITULO_CONVERSA,
+  abrirMenu,
   adicionarComodo,
   adicionarExtra,
   adicionarLata,
@@ -10,9 +11,11 @@ import {
   barra,
   botao,
   campo,
+  confirmacao,
   expect,
   grupo,
   guardarChave,
+  lado,
   linkDoMenu,
   menoresQue44,
   menu,
@@ -28,7 +31,7 @@ import {
   usarCidade,
 } from './apoio';
 
-test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede }) => {
+test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede, isMobile }) => {
   const falhas: string[] = [];
   context.on('response', (r) => {
     if (r.status() >= 400) falhas.push(`${r.status()} ${r.url()}`);
@@ -40,12 +43,26 @@ test('cada rota abre e recarrega sob o subcaminho', async ({ page, context, rede
     ['./', TITULO_CONVERSA],
     ['./#/orcamentos', 'Orçamentos'],
     ['./#/config', 'Configurações'],
+    ['./#/privacidade', 'Privacidade e fontes'],
     [salvo, 'Orçamento'],
     ['./#/orcamento/novo', 'Novo orçamento'],
   ] as const) {
     await page.goto(rota);
     await page.reload();
     await expect(titulo(page, nome)).toBeVisible();
+    await expect(page.locator('footer')).toHaveCount(0);
+
+    const topo = page.locator('header.topo');
+    if (isMobile || nome === TITULO_CONVERSA) {
+      await expect(topo).toBeVisible();
+      await expect(topo).toContainText('Kim Pinturas');
+      await expect(topo.getByRole('heading', { level: 1 })).toHaveCount(0);
+      await expect(topo.getByRole('link', { name: 'Nova conversa', exact: true }))
+        .toHaveAttribute('href', '#/nova');
+      expect(await menoresQue44(page, 'header.topo a, header.topo button', false)).toEqual([]);
+    } else {
+      await expect(topo).toBeHidden();
+    }
   }
   // Endereço colado numa aba nova.
   const aba = await context.newPage();
@@ -91,6 +108,29 @@ async function percorrerTelas(page: Page, verificar: (tela: string) => Promise<v
   await expect(secao(page, 'Rascunhos não salvos')).toBeVisible();
   await verificar('lista');
 }
+
+test('Privacidade e fontes reúne os avisos e os links do antigo rodapé', async ({ page }) => {
+  await page.goto('./');
+  await menu(page, 'Privacidade e fontes');
+  await expect(page).toHaveURL(/#\/privacidade$/);
+  await expect(titulo(page, 'Privacidade e fontes')).toBeVisible();
+  const conteudo = page.locator('main');
+  const dados = conteudo.getByText(/^Seus dados ficam só neste aparelho\./);
+  await expect(dados).toContainText(/localização.*CEP.*cidade.*serviços de mapa e de CEP/);
+  await expect(dados).toContainText(/IA.*cidade.*itens.*lojas.*provedor escolhido/);
+  await expect(conteudo.getByText(/^Preços de referência:/)).toContainText(/Mapas e lojas/);
+  await expect(conteudo.getByRole('link', { name: /OpenStreetMap/ })).toHaveAttribute(
+    'href', 'https://www.openstreetmap.org/copyright',
+  );
+  await expect(conteudo.getByRole('link', { name: 'Licenças de terceiros', exact: true }))
+    .toHaveAttribute('href', /(?:^|\/)licencas-de-terceiros\.txt$/);
+  await expect(page.locator('footer')).toHaveCount(0);
+  expect(await menoresQue44(page, 'main a[href]', false)).toEqual([]);
+  await semRolagemLateral(page, 'privacidade', [320, 360, 390, 768, 1023, 1024, 1280, 1440]);
+
+  await abrirMenu(page);
+  await expect(linkDoMenu(page, 'Privacidade e fontes')).toBeVisible();
+});
 
 // Roda também no iphone: o WebKit calcula o layout de outro jeito.
 test('sem rolagem horizontal de 320 a 1440 px', async ({ page }) => {
@@ -209,6 +249,63 @@ test('em 320 px, sem espaço e com o salvar falhando, o campo em foco continua �
   await expect(mensagens).toHaveCount(1);
 });
 
+for (const width of [320, 1440]) {
+  for (const comAviso of [false, true]) {
+    test(`Salvar, Descartar e Excluir no fim da edição a ${width}px ${comAviso ? 'com' : 'sem'} aviso`, async ({
+      page,
+    }) => {
+      const encher = await aparelhoSemEspaco(page);
+      await page.setViewportSize({ width, height: 740 });
+      await salvarSimples(page, 'Cliente dos botões finais');
+      await page.reload();
+      await expect(titulo(page, 'Orçamento')).toBeVisible();
+
+      await encher(comAviso);
+      const nome = campo(page, 'Nome do cliente');
+      await nome.fill('Cliente com alterações');
+      const mensagens = barra(page).getByRole('status').filter({ hasText: /\S/ });
+      if (comAviso) {
+        await expect(mensagens).toHaveText(['Rascunho não guardado. Gere o PDF antes de sair.']);
+      } else {
+        await expect(mensagens).toHaveCount(0);
+      }
+
+      const salvar = botao(page, 'Salvar orçamento');
+      const descartar = botao(page, 'Descartar alterações');
+      const excluir = botao(page, 'Excluir orçamento');
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // O aviso pode aparecer antes de o ResizeObserver atualizar a folga do fim.
+      await expect.poll(() => barra(page).evaluate((fita) => {
+        const rolagem = document.scrollingElement;
+        if (!rolagem) return false;
+        const reserva = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--barra'));
+        if (reserva !== (fita as HTMLElement).offsetHeight) return false;
+        window.scrollTo({ top: rolagem.scrollHeight, behavior: 'instant' });
+        return rolagem.scrollHeight - rolagem.clientHeight - rolagem.scrollTop <= 1;
+      }), { message: 'fim da página com a altura atual da barra reservada' }).toBe(true);
+      for (const acao of [salvar, descartar, excluir]) {
+        await expect(acao).toBeInViewport({ ratio: 1 });
+        await naoEncoberto(page, acao);
+      }
+
+      const descarte = confirmacao(page, false);
+      await descartar.click();
+      expect(await descarte).toBe('confirm: Descartar as alterações e manter o orçamento salvo?');
+      const exclusao = confirmacao(page, false);
+      await excluir.click();
+      expect(await exclusao).toBe('confirm: Excluir este orçamento? Não dá para desfazer.');
+      await expect(nome).toHaveValue('Cliente com alterações');
+
+      await salvar.click();
+      await expect(mensagens).toHaveText([
+        comAviso
+          ? 'Não foi possível gravar neste aparelho (sem espaço ou bloqueado).'
+          : 'Orçamento salvo neste aparelho.',
+      ]);
+    });
+  }
+}
+
 test('dá para montar e salvar só com o teclado', async ({ page }, info) => {
   test.skip(info.project.name !== 'computador', 'teclado físico');
   await page.goto('./');
@@ -299,9 +396,29 @@ test('campos de escolha têm a aparência e o tamanho dos campos de texto', asyn
 
 // --- menu lateral recolhível, só no computador (64rem ou mais) -------------------------
 
-const ITENS_DO_MENU = ['Nova conversa', 'Conversa', 'Orçamentos', 'Configurações'];
+const ITENS_DO_MENU = ['Nova conversa', 'Orçamentos', 'Privacidade e fontes', 'Configurações'];
+const ITENS_DA_FAIXA = ['Nova conversa', 'Conversa', ...ITENS_DO_MENU.slice(1)];
 const FAIXA = 72; // a faixa recolhida tem cerca de 60 px
-const lado = (page: Page) => page.locator('#menu-lateral');
+async function conferirItens(page: Page, recolhido: boolean): Promise<void> {
+  const itens = recolhido ? ITENS_DA_FAIXA : ITENS_DO_MENU;
+  const principal = lado(page).getByRole('navigation', { name: 'Principal', exact: true });
+  const enderecos: Record<string, string> = {
+    'Nova conversa': '#/nova',
+    Conversa: '#/',
+    Orçamentos: '#/orcamentos',
+    'Privacidade e fontes': '#/privacidade',
+    Configurações: '#/config',
+  };
+  const links = lado(page).getByRole('link');
+  await expect(links).toHaveCount(itens.length);
+  await expect(principal.getByRole('link')).toHaveCount(recolhido ? 3 : 2);
+  for (const [indice, nome] of itens.entries()) {
+    await expect(linkDoMenu(page, nome)).toBeVisible();
+    await expect(links.nth(indice)).toHaveAccessibleName(nome);
+    await expect(links.nth(indice)).toHaveAttribute('href', enderecos[nome]);
+  }
+}
+
 const larguraDe = async (alvo: Locator) => (await alvo.boundingBox())?.width ?? 0;
 const semFoco = (page: Page) =>
   page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -358,7 +475,7 @@ test.describe('menu no computador', () => {
       await expect(page.locator(`[id="${String(controlado)}"]`)).toHaveCount(1);
       if (recolhido) await expect.poll(() => larguraDe(lado(page))).toBeLessThanOrEqual(FAIXA);
       else await expect.poll(() => larguraDe(lado(page))).toBeGreaterThan(150);
-      for (const nome of ITENS_DO_MENU) await expect(linkDoMenu(page, nome)).toBeVisible();
+      await conferirItens(page, recolhido);
       expect(await menoresQue44(page, '#menu-lateral a, #menu-lateral button', false)).toEqual([]);
     }
 
@@ -378,12 +495,13 @@ test.describe('menu no computador', () => {
     await conferir(false);
   });
 
-  test('recolhido, os quatro itens levam à tela pelo nome e marcam a atual', async ({ page }) => {
+  test('recolhido, os cinco itens levam à tela pelo nome e marcam a atual', async ({ page }) => {
     await page.goto('./#/config');
     await recolherMenu(page);
     for (const [item, tela, atual] of [
       ['Orçamentos', 'Orçamentos', 'Orçamentos'],
       ['Configurações', 'Configurações', 'Configurações'],
+      ['Privacidade e fontes', 'Privacidade e fontes', 'Privacidade e fontes'],
       ['Conversa', TITULO_CONVERSA, 'Conversa'],
       ['Orçamentos', 'Orçamentos', 'Orçamentos'],
       ['Nova conversa', TITULO_CONVERSA, 'Conversa'],
@@ -395,7 +513,7 @@ test.describe('menu no computador', () => {
     }
     await page.mouse.move(900, 600);
     await semFoco(page);
-    for (const nome of ITENS_DO_MENU) {
+    for (const nome of ITENS_DA_FAIXA) {
       await expect.poll(() => nomeAVista(linkDoMenu(page, nome)), nome).toBe(false);
       expect(await larguraDe(linkDoMenu(page, nome)), nome).toBeLessThanOrEqual(FAIXA);
     }
@@ -422,7 +540,7 @@ test.describe('menu no computador', () => {
     await recolherMenu(page);
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
-      for (const nome of ITENS_DO_MENU) {
+      for (const nome of ITENS_DA_FAIXA) {
         const item = linkDoMenu(page, nome);
         const rotulo = `${nome}, ${colorScheme}`;
         await page.mouse.move(900, 600);
@@ -485,6 +603,7 @@ test.describe('menu no computador', () => {
     await expect(botao(page, 'Fechar menu')).toBeVisible();
     await expect(botao(page, 'Recolher menu')).toHaveCount(0);
     await expect(botao(page, 'Expandir menu')).toHaveCount(0);
+    await conferirItens(page, false);
     for (const nome of ITENS_DO_MENU) {
       await expect.poll(() => nomeAVista(linkDoMenu(page, nome)), nome).toBe(true);
       expect(await larguraDe(linkDoMenu(page, nome)), nome).toBeGreaterThan(150);
@@ -517,6 +636,7 @@ test('no celular não existe o botão de recolher o menu', async ({ page, isMobi
   await expect(botao(page, 'Abrir menu')).toBeVisible();
   await botao(page, 'Abrir menu').click();
   await expect(botao(page, 'Fechar menu')).toBeVisible();
+  await conferirItens(page, false);
   for (const nome of ITENS_DO_MENU) {
     await expect.poll(() => nomeAVista(linkDoMenu(page, nome)), nome).toBe(true);
   }

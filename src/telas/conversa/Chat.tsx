@@ -17,6 +17,7 @@ import {
 } from '../comum';
 import { Icone, Rolinho } from '../icones';
 import { Pdf, type EstadoPdf } from '../orcamento/Resumo';
+import { CreditoMapa } from '../Privacidade';
 import { tintaDe } from './cores';
 import { Desenho } from './Desenho';
 import {
@@ -305,7 +306,10 @@ export function Conta({ o, r, ia, pdf, entrevistando }: {
             <Icone nome="busca" />
             Cotar materiais{o.regiao?.cidade.trim() ? ` em ${o.regiao.cidade}` : ''}
           </button>
-          <p className="nota">Usa a internet e a sua chave.</p>
+          <p className="nota">
+            Usa a sua chave. A cidade vai para o provedor de IA e pode ir ao Nominatim.
+            A localização vai ao Overpass para buscar lojas.
+          </p>
         </>
       ) : null}
       <Pdf
@@ -413,6 +417,9 @@ export function Achados({
       ))}
       {semPreco.length ? <p>Não achei na internet: {[...new Set(semPreco)].join(', ')}.</p> : null}
       {cotacao.semPreco.length > 0 ? <SemPreco lojas={cotacao.semPreco} /> : null}
+      {cotacao.semPreco.length || comPreco.some((m) => m.opcoes.some((x) => x.distanciaM !== null)) ? (
+        <p className="nota">Dados das lojas do mapa: <CreditoMapa /></p>
+      ) : null}
       {cotacao.avisos.map((a) => (
         <p key={a} className="nota">
           {a}

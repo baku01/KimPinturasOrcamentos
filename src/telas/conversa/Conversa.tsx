@@ -1,12 +1,11 @@
 // Orçamento guiado: uma pergunta por vez, cada resposta vira uma bolha que dá para mudar. Com
 // chave de IA, a mesma obra também se conta escrevendo. As perguntas e a montagem do orçamento
 // são de src/guia; aqui só se mostra e se grava.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   apagarRascunho,
   gravarRascunho,
   lerConfig,
-  lerRascunho,
   obter,
   salvar,
   salvarConfig,
@@ -28,20 +27,18 @@ import type { Orcamento, PerfilProfissional, Regiao } from '../../tipos';
 import {
   anunciar,
   dinheiro,
-  hojeIso,
   irAte,
   marcarSemRascunho,
   medirBarra,
   mensagemDeErro,
   textoDoTotal,
-  trocarEndereco,
   useAviso,
 } from '../comum';
 import { Icone, Lata } from '../icones';
-import { quantosOrcamentos } from '../Lista';
+import { contarOrcamentosGuardados, nomeDoOrcamento } from '../historico';
 import { usePdf } from '../orcamento/Resumo';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
-import { guardarConversa, lerConversa } from './atual';
+import { adotarEnderecoDaConversa, guardarConversa, obterConversa } from './atual';
 import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
@@ -60,21 +57,25 @@ const PERGUNTA_CIDADE: Pergunta = {
 };
 
 /** A conversa aberta reabre de onde parou; o orçamento novo só é gravado na primeira resposta. */
-function carregar(nova: boolean): Orcamento {
-  if (nova) guardarConversa(null);
-  const id = lerConversa();
-  const guardado = id === null ? null : (lerRascunho(id) ?? obter(id));
+function carregar(nova: boolean, id: string | null): { o: Orcamento; guardado: boolean } {
+  const guardado = obterConversa(nova, id);
   const { prestador } = lerConfig();
-  if (!guardado) return { ...novoOrcamento(hojeIso(), prestador), versao: 2 };
+  if (!guardado) {
+    return { o: { ...novoOrcamento(new Date().toISOString(), prestador), versao: 2 }, guardado: false };
+  }
   // Nome informado em Configurações depois de começar também vale: sem ele o PDF sai anônimo.
-  return !guardado.prestador.nome && prestador.nome ? { ...guardado, prestador } : guardado;
+  const o = !guardado.prestador.nome && prestador.nome ? { ...guardado, prestador } : guardado;
+  return { o, guardado: true };
 }
 
 /** A pergunta inteira acima da barra fixa; o que não couber na tela começa pelo alto. */
 function mostrar(titulo: HTMLElement): void {
   const bloco = titulo.closest('li') ?? titulo.parentElement ?? titulo;
-  const altura = (seletor: string) => document.querySelector<HTMLElement>(seletor)?.offsetHeight ?? 0;
-  const livre = window.innerHeight - altura('.topo') - altura('.rodape') - 16;
+  const topo = document.querySelector<HTMLElement>('.topo');
+  const barra = document.querySelector<HTMLElement>('.rodape:not(.solto)');
+  const alturaDoTopo = topo && getComputedStyle(topo).position === 'sticky' ? topo.offsetHeight : 0;
+  const alturaVisivel = window.visualViewport?.height ?? window.innerHeight;
+  const livre = alturaVisivel - alturaDoTopo - (barra?.offsetHeight ?? 0) - 16;
   bloco.scrollIntoView({ block: bloco.offsetHeight > livre ? 'start' : 'nearest' });
 }
 
@@ -102,14 +103,26 @@ function textoDaResposta(o: Orcamento, g: RespostasGuia, p: Pergunta): string {
   }
 }
 
-export function TelaConversa({ nova }: { nova: boolean }) {
-  const [o, setO] = useState(() => carregar(nova));
+function AtalhoDosOrcamentos() {
+  const [guardados] = useState(contarOrcamentosGuardados);
+  return guardados > 0 ? (
+    <a className="botao" href="#/orcamentos">Seus orçamentos ({guardados})</a>
+  ) : null;
+}
+
+export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
+  endereco: string;
+  nova: boolean;
+  id: string | null;
+  mostrarOrcamento: (id: string, nome: string) => void;
+}) {
+  const [inicial] = useState(() => carregar(nova, id));
+  const [o, setO] = useState(inicial.o);
   const [perfil, setPerfil] = useState(() => lerConfig().perfil);
   const [editando, setEditando] = useState<string | null>(null);
   const [semRascunho, setSemRascunho] = useState(false);
   const [aviso, avisar] = useAviso();
   const pdf = usePdf();
-  const [guardados] = useState(quantosOrcamentos);
 
   const g = o.guia ?? novasRespostas();
   const contexto = { perfil, temRegiao: o.regiao !== null };
@@ -139,6 +152,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     setO(novo);
     const gravou = gravarRascunho(novo);
     guardarConversa(novo.id);
+    adotarEnderecoDaConversa(endereco, novo.id);
     marcarSemRascunho(!gravou);
     setSemRascunho(!gravou);
     avisar('');
@@ -178,6 +192,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     aoPedirCidade: () => setEditando('cotar'),
     aguardandoCidade: editando === 'cotar',
     aoEnviar: () => {
+      adotarEnderecoDaConversa(endereco, o.id);
       setEditando(null);
       setEscolhida(undefined);
     },
@@ -190,6 +205,15 @@ export function TelaConversa({ nova }: { nova: boolean }) {
       : falas > 0 || ia.esperando || o.guia || haConta
         ? 'conversa'
         : 'inicio';
+  const comecada = inicial.guardado || o.guia !== undefined || falas > 0;
+  const aberturaPorBotoes = modo === 'botoes' && !comecada;
+  const abertura = modo === 'inicio' || aberturaPorBotoes;
+  const nome = comecada ? nomeDoOrcamento(o) : null;
+  const idAberto = o.id;
+  useLayoutEffect(() => {
+    if (nome !== null) mostrarOrcamento(idAberto, nome);
+  }, [idAberto, nome, mostrarOrcamento]);
+
   // A cotação pode precisar da cidade antes de o guia perguntar quem compra o material.
   const ativa =
     editando === 'cotar'
@@ -241,9 +265,14 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     const mostrarInicio = estadoDosPrecos === 'resultado' && !esperando;
     novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
   }, [modo, ativa, falas, esperando, estadoDosPrecos]);
-  useEffect(() => {
-    if (nova) trocarEndereco('/');
-  }, [nova]);
+  useLayoutEffect(() => {
+    if (inicial.guardado) {
+      guardarConversa(inicial.o.id);
+      adotarEnderecoDaConversa(endereco, inicial.o.id);
+    } else if (nova) {
+      guardarConversa(null);
+    }
+  }, [endereco, nova, inicial]);
   useEffect(() => () => marcarSemRascunho(false), []);
 
   const aplicar = (
@@ -300,6 +329,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     const guardado = obter(o.id);
     if (
       !guardado &&
+      o.atualizadoEm !== o.criadoEm &&
       o.atualizadoEm.includes('T') &&
       !window.confirm('Este orçamento foi excluído em outra aba. Salvar vai criá-lo de novo. Continuar?')
     ) {
@@ -345,15 +375,35 @@ export function TelaConversa({ nova }: { nova: boolean }) {
     />
   );
 
-  return (
-    <div className={o.guia || falas > 0 ? 'conversa comecada' : 'conversa'}>
+  const porBotoesLink = modo !== 'botoes' && !esperando ? (
+    <a
+      className="por-botoes"
+      href="#perguntas"
+      onClick={(e) => {
+        e.preventDefault();
+        setEditando(null);
+        setPorBotoes(true);
+      }}
+    >
+      Responder por botões
+    </a>
+  ) : null;
+  const privacidade = !comecada && !esperando ? (
+    <p className="nota privacidade-na-conversa">
+      <span>Seus dados ficam só neste aparelho.</span> <a href="#/privacidade">Privacidade e fontes</a>
+    </p>
+  ) : null;
+
+  const classe = abertura ? 'conversa abertura' : 'conversa';
+  const conteudo = (
+    <div className={aberturaPorBotoes ? `${classe} guiada` : classe}>
       {modo === 'conversa' ? (
         <h1 tabIndex={-1} className="so-leitor">
           Que pintura vamos orçar?
         </h1>
       ) : (
         // Com IA, a abertura tem de caber na tela do celular: a marca já está no topo.
-        <div className={modo === 'inicio' ? 'heroi curto' : 'heroi'}>
+        <div className={abertura ? 'heroi curto' : 'heroi'}>
           {modo === 'inicio' ? null : (
             <img src="icones/icone-192.png" alt="" width={56} height={56} />
           )}
@@ -364,11 +414,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
               : 'Uma pergunta por vez. Dá para mudar qualquer resposta.'}
           </p>
           {/* Quem já usava o app abre numa conversa vazia: os orçamentos continuam à mão. */}
-          {o.guia === undefined && guardados > 0 ? (
-            <a className="botao" href="#/orcamentos">
-              Seus orçamentos ({guardados})
-            </a>
-          ) : null}
+          {aberturaPorBotoes ? <AtalhoDosOrcamentos /> : null}
         </div>
       )}
 
@@ -466,7 +512,13 @@ export function TelaConversa({ nova }: { nova: boolean }) {
         </div>
       ) : null}
 
-      <div className={modo === 'inicio' ? 'rodape solto' : 'rodape'} ref={medirBarra}>
+      {modo !== 'inicio' ? porBotoesLink : null}
+      {modo === 'botoes' ? privacidade : null}
+
+      <div
+        className={modo === 'inicio' ? 'rodape solto' : 'rodape'}
+        ref={modo === 'inicio' ? undefined : medirBarra}
+      >
         {acesso && modo !== 'botoes' ? (
           <Compositor
             ia={ia}
@@ -514,19 +566,14 @@ export function TelaConversa({ nova }: { nova: boolean }) {
         ) : null}
       </div>
 
-      {modo !== 'botoes' && !ia.esperando ? (
-        <a
-          className="por-botoes"
-          href="#perguntas"
-          onClick={(e) => {
-            e.preventDefault();
-            setEditando(null);
-            setPorBotoes(true);
-          }}
-        >
-          Responder por botões
-        </a>
-      ) : null}
+      {modo === 'inicio' ? porBotoesLink : null}
     </div>
+  );
+
+  return (
+    <>
+      {conteudo}
+      {modo === 'inicio' ? privacidade : null}
+    </>
   );
 }

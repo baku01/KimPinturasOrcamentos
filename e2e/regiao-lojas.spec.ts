@@ -24,6 +24,8 @@ test('GPS negado não bloqueia: o CEP define a região e os preços', async ({
   await context.grantPermissions([]); // nenhuma permissão: a localização é recusada
   await novoOrcamento(page);
   const regiao = secao(page, 'Cliente e região');
+  await expect(regiao.getByText(/Nominatim|OpenStreetMap/).first()).toBeVisible();
+  await expect(regiao.getByText(/BrasilAPI/).first()).toBeVisible();
   await botao(regiao, 'Usar minha localização').click();
   await expect(regiao).toContainText(
     'A permissão de localização foi negada. Use o CEP ou a cidade.',
@@ -93,6 +95,9 @@ test('lojas com e sem site, sem inventar endereço', async ({ page, rede }, info
   const lojas = secao(page, 'Lojas próximas');
   await botao(lojas, 'Buscar lojas').click();
   await expect(lojas).toContainText('Lojas encontradas: 3.');
+  await expect(lojas.getByRole('link', { name: /OpenStreetMap/ })).toHaveAttribute(
+    'href', 'https://www.openstreetmap.org/copyright',
+  );
 
   const cartao = (nome: string) =>
     lojas.getByRole('listitem').filter({ has: page.getByRole('heading', { name: nome }) });

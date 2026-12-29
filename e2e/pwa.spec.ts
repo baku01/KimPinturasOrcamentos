@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import {
   ORIGEM,
   TITULO_CONVERSA,
+  abrirHistorico,
   adicionarComodo,
   adicionarServico,
   aguardarControle,
@@ -17,8 +18,10 @@ import {
   fluxoOpenAI,
   grupo,
   guardarChave,
+  historico,
   menu,
   novoOrcamento,
+  rotaDaConversa,
   salvar,
   secao,
   test,
@@ -52,6 +55,16 @@ const SEM_SIMULACAO =
 // --- versão nova ------------------------------------------------------------------------
 
 const CACHE_NOVO = 'orc-pintura:/subcaminho/:versao-de-teste';
+const PERGUNTA_IMOVEL = 'Qual o tipo de imóvel?';
+const perguntaDeImovel = (page: Page) => perguntaAtiva(page).getByRole('heading', {
+  name: PERGUNTA_IMOVEL,
+  exact: true,
+});
+const respostaDeImovel = (page: Page) => page.getByRole('listitem').filter({
+  has: botao(page, `Mudar: ${PERGUNTA_IMOVEL}`),
+});
+const conversaAtualNoHistorico = (page: Page) =>
+  historico(page).getByRole('link').and(page.locator('a[aria-current="true"]'));
 const CONTEXTO_TROCADO = Symbol('contexto trocado durante a recarga');
 
 async function tentarDuranteRecarga<T>(
@@ -358,6 +371,10 @@ test.describe('com servidor próprio', () => {
     const pdf = await baixarPdf(page, artefato(info, 'orcamento-sem-internet.pdf'));
     expect(textoDoPdf(pdf.bytes)).toContain('R$584,48');
 
+    await menu(page, 'Privacidade e fontes');
+    await page.reload();
+    await expect(titulo(page, 'Privacidade e fontes')).toBeVisible();
+
     await page.goto(`${servidor.url}#/config`);
     await page.reload();
     await expect(titulo(page, 'Configurações')).toBeVisible();
@@ -429,6 +446,90 @@ test.describe('com servidor próprio', () => {
     await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
 
+  for (const destino of ['Nova conversa', 'Histórico'] as const) {
+    test(`versão em espera entra depois de trocar de conversa por ${destino}`, async ({ page }) => {
+      const visto = await vigiarAtualizacao(page);
+      const voltarDepoisDe = await simularRetornoAoApp(page);
+      await comPerfil(page);
+      const enderecoNova = `${servidor.url}#/nova`;
+      await page.goto(`${servidor.url}#/`);
+      await aguardarControle(page);
+      const cachesAnteriores = await nomesDosCaches(page);
+
+      // Duas conversas no mesmo dia podem ter o mesmo nome. Identifica a primeira pela rota.
+      await expect(perguntaDeImovel(page)).toBeVisible();
+      await opcao(perguntaAtiva(page), 'Apartamento').click();
+      await expect(respostaDeImovel(page)).toContainText('Apartamento');
+      await abrirHistorico(page);
+      const atual = conversaAtualNoHistorico(page);
+      const href = await rotaDaConversa(atual);
+      await expect(page).toHaveURL(new URL(href, servidor.url).href);
+      const primeira = historico(page).getByRole('link').and(
+        page.locator(`a[href=${JSON.stringify(href)}]`),
+      );
+
+      await menu(page, 'Nova conversa');
+      await expect(page).toHaveURL(enderecoNova);
+      await expect(perguntaDeImovel(page)).toBeVisible();
+      await expect(respostaDeImovel(page)).toHaveCount(0);
+      await opcao(perguntaAtiva(page), 'Casa').click();
+      await expect(respostaDeImovel(page)).toContainText('Casa');
+      const trocou = await vigiarTrocaDeControlador(page);
+      await marcar(page);
+
+      await publicarEEsperar(page, servidor);
+      await voltarDepoisDe(AUSENCIA_PROLONGADA);
+      await verificarVersaoEmEspera(page);
+      expect(await trocou()).toBe(false);
+      expect(await marcada(page)).toBe(true);
+      await expect(respostaDeImovel(page)).toContainText('Casa');
+      await visto.semAvisoNemPergunta(1, 'a conversa tocada continua aberta');
+
+      await abrirHistorico(page);
+      await expect(primeira).toBeVisible();
+      await expect(primeira).not.toHaveAttribute('aria-current', 'true');
+      const outroHref = await rotaDaConversa(atual);
+      const enderecoAtual = new URL(outroHref, servidor.url).href;
+      expect(outroHref).not.toBe(href);
+      await expect(page).toHaveURL(enderecoAtual);
+
+      // O item atual só fecha a gaveta. A versão continua esperando uma troca real.
+      await atual.click();
+      await expect(page).toHaveURL(enderecoAtual);
+      await verificarVersaoEmEspera(page);
+      await visto.semAvisoNemPergunta(1);
+
+      if (destino === 'Nova conversa') {
+        await menu(page, 'Nova conversa');
+      } else {
+        await abrirHistorico(page);
+        await primeira.click();
+      }
+
+      await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
+      const enderecoDestino = destino === 'Nova conversa'
+        ? enderecoNova
+        : new URL(href, servidor.url).href;
+      await expect(page).toHaveURL(enderecoDestino);
+      await conferirCachesDaAtualizacao(page, cachesAnteriores);
+      expect(await marcada(page)).toBe(false);
+      await verificarAposRecarga(() => haVersaoEsperando(page), (espera) => expect(espera).toBe(false));
+      if (destino === 'Nova conversa') {
+        await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+        await expect(perguntaDeImovel(page)).toBeVisible();
+        await expect(respostaDeImovel(page)).toHaveCount(0);
+        await expect(page.locator('header.topo')).toContainText('Kim Pinturas');
+      } else {
+        await expect(respostaDeImovel(page)).toContainText('Apartamento');
+        await expect(respostaDeImovel(page)).not.toContainText('Casa');
+        await abrirHistorico(page);
+        await expect(primeira).toHaveAttribute('aria-current', 'true');
+      }
+      await repetirAvisoDoControlador(page);
+      await visto.semAvisoNemPergunta(2, 'a troca de conversa recarrega uma vez');
+    });
+  }
+
   test('versão nova que já esperava entra sozinha ao abrir, sem toque', async ({ page }) => {
     const visto = await vigiarAtualizacao(page);
     await page.goto(servidor.url);
@@ -467,7 +568,7 @@ test.describe('com servidor próprio', () => {
     await guardarChave(page, 'anthropic', false, servidor.url);
     await page.goto(`${servidor.url}#/`);
     // Aqui o pedido e o toque seguram a troca juntos; o pedido sozinho fica no teste unitário.
-    await botao(grupo(page, 'Qual o tipo de imóvel?'), 'Casa').click();
+    await botao(grupo(page, PERGUNTA_IMOVEL), 'Casa').click();
     await expect
       .poll(() => rede.pedidos.filter((p) => p.origem === ORIGEM.anthropic).length)
       .toBe(1);
@@ -532,11 +633,14 @@ test.describe('com servidor próprio', () => {
     const totalDaConversa = await total(page).innerText();
     await expect(perguntaAtiva(page)).toHaveCount(0);
 
+    const nome = 'Cliente da conversa concluída';
+    const resultadoDaConversa = secao(page, 'Resultado');
+    await campo(resultadoDaConversa, 'Nome do cliente').fill(nome);
     const detalhes = caixaDeDetalhes(page);
-    const pronto = page.getByText('PDF pronto.', { exact: true });
-    const baixar = botao(page, 'Baixar PDF');
+    const pronto = resultadoDaConversa.getByText('PDF pronto.', { exact: true });
+    const baixar = botao(resultadoDaConversa, 'Baixar PDF');
     await detalhes.check();
-    await botao(page, 'Gerar PDF').click();
+    await botao(resultadoDaConversa, 'Gerar PDF').click();
     await expect(pronto).toBeVisible();
     await expect(baixar).toBeEnabled();
     await publicarEEsperar(page, servidor);
@@ -555,7 +659,14 @@ test.describe('com servidor próprio', () => {
     await menu(page, 'Orçamentos');
     await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
     await expect(titulo(page, 'Orçamentos')).toBeVisible();
-    await menu(page, 'Conversa');
+    await abrirHistorico(page);
+    const retomada = historico(page).getByRole('link', { name: nome, exact: true });
+    const rota = await rotaDaConversa(retomada);
+    await retomada.click();
+    await expect(page).toHaveURL(new URL(rota, servidor.url).href);
+    await expect(resultado(page)).toBeVisible();
+    await expect(perguntaAtiva(page)).toHaveCount(0);
+    await expect(campo(resultadoDaConversa, 'Nome do cliente')).toHaveValue(nome);
     await expect(total(page)).toHaveText(totalDaConversa);
     await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
@@ -703,10 +814,7 @@ test.describe('com servidor próprio', () => {
     await comPerfil(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
-    const nomeDaPergunta = 'Qual o tipo de imóvel?';
-    const turno = perguntaAtiva(page);
-    const pergunta = turno.getByRole('heading', { name: nomeDaPergunta, exact: true });
-    const casa = opcao(turno, 'Casa');
+    const pergunta = perguntaDeImovel(page);
     await expect(pergunta).toBeVisible();
     await page.keyboard.press('Shift');
     await publicarEEsperar(page, servidor);
@@ -716,15 +824,14 @@ test.describe('com servidor próprio', () => {
     await visto.semAvisoNemPergunta(1);
     await expect(pergunta).toBeVisible();
 
-    await casa.click();
-    await mudar(page, nomeDaPergunta);
-    const deixarComoEstava = botao(turno, 'Deixar como estava');
+    await opcao(perguntaAtiva(page), 'Casa').click();
+    await mudar(page, PERGUNTA_IMOVEL);
+    const deixarComoEstava = botao(page, 'Deixar como estava');
     await expect(deixarComoEstava).toBeVisible();
     await voltarDepoisDe(AUSENCIA_PROLONGADA);
     await verificarVersaoEmEspera(page);
     await visto.semAvisoNemPergunta(1);
     await expect(pergunta).toBeVisible();
-    await expect(casa).toHaveAttribute('aria-pressed', 'true');
     await expect(deixarComoEstava).toBeVisible();
 
     await menu(page, 'Orçamentos');

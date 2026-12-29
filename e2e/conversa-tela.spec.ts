@@ -1,6 +1,7 @@
 // A conversa como tela: recarregar e ficar sem internet, larguras, alvos de toque e teclado.
 import type { Locator, Page } from '@playwright/test';
 import {
+  ROTA_DE_CONVERSA,
   TITULO_CONVERSA,
   aguardarControle,
   artefato,
@@ -122,15 +123,38 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(resposta(outra, 'Casa')).toHaveCount(0);
 
   await menu(outra, 'Nova conversa');
-  await expect(outra).toHaveURL(/#\/$/);
+  await expect(outra).toHaveURL(/#\/nova$/);
   await expect(titulo(outra, TITULO_CONVERSA)).toBeVisible();
   await expect(inicio(outra)).toBeVisible();
   await outra.reload();
-  await expect(outra).toHaveURL(/#\/$/);
+  await expect(outra).toHaveURL(/#\/nova$/);
   await expect(inicio(outra)).toBeVisible();
   await expect(resposta(outra, 'Apartamento').or(resposta(outra, 'Casa'))).toHaveCount(0);
   await page.reload();
   await expect(resposta(page, 'Casa')).toBeVisible();
+});
+
+test('a primeira resposta em Nova conversa troca só o endereço e mantém o foco no guia', async ({
+  page,
+}) => {
+  await comPerfil(page);
+  await page.goto('./#/nova');
+  await expect(page).toHaveURL(/#\/nova$/);
+  const imovel = perguntaAtiva(page).getByRole('heading', { name: 'Qual o tipo de imóvel?', exact: true });
+  await expect(imovel).toBeVisible();
+  const principal = page.locator('main');
+  const abertura = titulo(page, TITULO_CONVERSA);
+  await abertura.evaluate((e) => { e.dataset.aberturaDoTeste = 'original'; });
+  await principal.evaluate((e) => { e.dataset.paginaDoTeste = 'original'; });
+  const entradasAntes = await page.evaluate(() => history.length);
+
+  await opcao(perguntaAtiva(page), 'Casa').click();
+  await expect.poll(() => new URL(page.url()).hash).toMatch(ROTA_DE_CONVERSA);
+  const seguinte = perguntaAtiva(page).getByRole('heading', { name: 'O que vai pintar?', exact: true });
+  await expect(seguinte).toBeFocused();
+  await expect(principal).toHaveAttribute('data-pagina-do-teste', 'original');
+  await expect(abertura).toHaveAttribute('data-abertura-do-teste', 'original');
+  expect(await page.evaluate(() => history.length)).toBe(entradasAntes);
 });
 
 test('de 320 a 1440 px: sem rolagem lateral e com alvos de 44 px', async ({ page }) => {

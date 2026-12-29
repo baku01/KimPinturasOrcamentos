@@ -2,7 +2,7 @@
 // as "chaves" são textos fictícios. Todos os nomes, telefones e documentos são inventados.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Dialog, Page, TestInfo } from '@playwright/test';
 import { PESQUISA_FEITA } from '../src/guia/perguntas';
 import {
   CHAVE,
@@ -10,25 +10,31 @@ import {
   MODELO,
   ORIGEM,
   TETO,
+  abrirHistorico,
   adicionarComodo,
   adicionarServico,
   artefato,
+  baixarPdf,
   barra,
   botao,
   caixaDeDetalhes,
   campo,
   comoFoiPedido,
+  confirmacao,
   expect,
   exportar,
   fluxoOpenAI,
   gerarEBaixarPdf,
   grupo,
   guardarChave,
+  historico,
   json,
   legivel,
   menoresQue44,
   menu,
   novoOrcamento,
+  rotaDaConversa,
+  salvarSimples,
   salvar,
   secao,
   semCustosInternos,
@@ -48,6 +54,7 @@ import {
   conversar,
   marcar,
   medida,
+  opcao,
   perguntaAtiva,
   resultado,
   tocar,
@@ -1436,6 +1443,9 @@ test('cotação nas lojas da região: só aplica ao confirmar, vai ao PDF e dá 
   await expect(cartao).not.toContainText('Página não consultada');
   const local = cartao.getByRole('listitem').filter({ hasText: 'Tintas Fictícias' });
   await expect(local).toContainText('a 0,2 km');
+  await expect(cartao.getByRole('link', { name: /OpenStreetMap/ })).toHaveAttribute(
+    'href', 'https://www.openstreetmap.org/copyright',
+  );
   const paginaLocal = local.getByRole('link', { name: 'Ver página em tintas.exemplo.invalid', exact: true });
   await expect(paginaLocal).toHaveAttribute('href', PAGINA_LOCAL);
   const fora = cartao.getByRole('listitem').filter({ hasText: 'Outra Loja' });
@@ -1617,7 +1627,7 @@ test('sem chave a tela inicial não fala em IA', async ({ page, rede }) => {
   await expect(escrever(page)).toHaveCount(0);
   await expect(botao(page, NOMES.fechar)).toHaveCount(0);
   await expect(porBotoes(page)).toHaveCount(0);
-  await expect(page.locator('main')).not.toContainText(/\bIA\b/);
+  await expect(page.locator('main')).not.toContainText(/\bIA\b|OpenAI|Anthropic/i);
   expect(rede.pedidos).toEqual([]);
 });
 
@@ -1668,7 +1678,7 @@ async function conferir(page: Page, tela: string, abrirDetalhes = false): Promis
   if (inicial) await page.setViewportSize(inicial);
 }
 
-/** O formulário ocupa o próprio rodapé. Conferir se alguma barra cobre os controles. */
+/** Confere se alguma barra fixa cobre os controles. */
 async function campoEEnvioVisiveis(page: Page): Promise<void> {
   for (const alvo of [escrever(page), enviar(page)]) {
     await expect(alvo).toBeInViewport({ ratio: 1 });
@@ -1702,7 +1712,8 @@ test('no tamanho do aparelho: campo à vista, foco, anúncio, alvos e sem rolage
   );
   await abrirComIA(page, 'openai');
   await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
-  await expect(escrever(page)).toHaveCSS('font-size', '16px');
+  expect(await escrever(page).evaluate((e) => parseFloat(getComputedStyle(e).fontSize)))
+    .toBeGreaterThanOrEqual(16);
   await expect(lista(page)).toContainText(NOMES.inicio);
   for (const nome of ['Casa', 'Apartamento', 'Comércio', 'Outro', 'Não sei']) {
     await expect(botao(page, nome)).toBeEnabled();
@@ -2269,4 +2280,495 @@ test('"Supus" diz de qual cômodo é o "bom estado" quando outro tem estado pró
   await expect(lista(page).getByText(/^Supus: /).last()).toContainText(
     'Sala: paredes em bom estado',
   );
+});
+
+// --- Experiência do chat: histórico, cabeçalho, início e campo de escrever --------------------
+
+const topo = (page: Page) => page.locator('header.topo');
+const novaNoTopo = (page: Page) =>
+  topo(page).getByRole('link', { name: 'Nova conversa', exact: true });
+const notaDaAbertura = (page: Page) =>
+  page.locator('main').getByText('Seus dados ficam só neste aparelho.');
+
+test('histórico abre a conversa certa, conserva a atual e protege pedido em andamento', async ({
+  page,
+  rede,
+  isMobile,
+}) => {
+  test.slow();
+  const primeira = 'Quero pintar  a sala\ncom tinta lavável e recuperar as paredes do corredor';
+  const nomeA = 'Quero pintar a sala com tinta lavável e…';
+  const nomeB = 'O quarto fica no apartamento';
+  const pendente = preso();
+  const pedidos = simularIA(
+    rede,
+    'openai',
+    { texto: 'Anotei a primeira obra.', mudancas: [CASA] },
+    { texto: 'Anotei a segunda obra.', mudancas: [{ tipo: 'imovel', imovel: 'apartamento' }] },
+    pendente.passo,
+  );
+  const recentes = historico(page);
+  const itemA = recentes.getByRole('link', { name: nomeA, exact: true });
+  const itemB = recentes.getByRole('link', { name: nomeB, exact: true });
+  const links = recentes.getByRole('list').getByRole('link');
+
+  await abrirComIA(page, 'openai');
+  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(novaNoTopo(page)).toHaveAttribute('href', '#/nova');
+  await abrirHistorico(page);
+  await expect(recentes).toHaveCount(0);
+  if (isMobile) await botao(page, 'Fechar menu').click();
+
+  await conta(page, primeira, 'Anotei a primeira obra.');
+  await expect(topo(page)).toContainText(nomeA);
+  await abrirHistorico(page);
+  const rotaA = await rotaDaConversa(itemA);
+  const enderecoA = new URL(rotaA, page.url()).href;
+  await expect(page).toHaveURL(enderecoA);
+  await expect(itemA).toHaveAttribute('aria-current', 'true');
+  await expect(itemA).toHaveAttribute('title', nomeA);
+  await expect(links).toHaveCount(1);
+  if (isMobile) await botao(page, 'Fechar menu').click();
+
+  await novaNoTopo(page).click();
+  await expect(page).toHaveURL(/#\/nova$/);
+  await expect(topo(page)).toContainText('Kim Pinturas');
+  await conta(page, nomeB, 'Anotei a segunda obra.');
+  await expect(escrever(page)).toBeFocused();
+  await abrirHistorico(page);
+  await expect(links).toHaveText([nomeB, nomeA]);
+  const rotaB = await rotaDaConversa(itemB);
+  const enderecoB = new URL(rotaB, page.url()).href;
+  await expect(page).toHaveURL(enderecoB);
+  await expect(itemB).toHaveAttribute('aria-current', 'true');
+  await expect(itemA).not.toHaveAttribute('aria-current', 'true');
+  await itemA.click();
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+  await expect(lista(page)).not.toContainText('Anotei a segunda obra.');
+  await expect(topo(page)).toContainText(nomeA);
+
+  await abrirHistorico(page);
+  await expect(links).toHaveText([nomeB, nomeA]);
+  await itemB.click();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
+  await expect(topo(page)).toContainText(nomeB);
+
+  // Voltar e Avançar recuperam cada entrada do Histórico.
+  await page.goBack();
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+  await expect(lista(page)).not.toContainText('Anotei a segunda obra.');
+  await page.goForward();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
+
+  // Uma recarga em qualquer um dos endereços mantém a conversa ali indicada.
+  await page.reload();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await abrirHistorico(page);
+  await itemA.click();
+  await expect(page).toHaveURL(enderecoA);
+  await page.reload();
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+
+  // Registra A → B no mesmo documento para testar o Voltar do app com um pedido pendente.
+  await abrirHistorico(page);
+  await itemB.click();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+
+  const conferirGavetaAposRecusa = async () => {
+    if (isMobile) {
+      const abrir = botao(page, 'Abrir menu');
+      await expect(botao(page, 'Fechar menu')).toBeHidden();
+      await expect(abrir).toHaveAttribute('aria-expanded', 'false');
+      await expect(abrir).toBeFocused();
+      await escrever(page).tap();
+      await expect(escrever(page)).toBeFocused();
+    }
+  };
+  await dizer(page, 'Também precisa de duas demãos');
+  await expect.poll(() => pedidos().length).toBe(3);
+  await abrirHistorico(page);
+  const voltarRecusado = confirmacao(page, false);
+  await page.goBack();
+  expect(await voltarRecusado).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  await expect(page).toHaveURL(enderecoB);
+  await conferirGavetaAposRecusa();
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+  await expect(botao(page, 'Parar')).toBeVisible();
+
+  await abrirHistorico(page);
+  const perguntas: string[] = [];
+  const anotarPergunta = (dialogo: Dialog) => {
+    perguntas.push(dialogo.message());
+    void dialogo.dismiss();
+  };
+  page.on('dialog', anotarPergunta);
+  await itemB.click();
+  if (isMobile) await expect(botao(page, 'Fechar menu')).toBeHidden();
+  await expect(botao(page, 'Parar')).toBeVisible();
+  expect(perguntas).toEqual([]);
+  page.off('dialog', anotarPergunta);
+
+  // A mesma proteção impede perder um pedido quando o alvo é outro orçamento.
+  await abrirHistorico(page);
+  const recusada = confirmacao(page, false);
+  await itemA.click();
+  expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
+  await expect(page).toHaveURL(enderecoB);
+  await expect(topo(page)).toContainText(nomeB);
+  await conferirGavetaAposRecusa();
+  await botao(page, 'Parar').click();
+  pendente.soltar({ texto: 'Resposta cancelada.' });
+  await expect(escrever(page)).toHaveValue('Também precisa de duas demãos');
+
+  // A rota abreviada adota o endereço da conversa atual da aba.
+  await page.goto('./#/');
+  await expect(page).toHaveURL(enderecoB);
+  await expect(lista(page)).toContainText('Anotei a segunda obra.');
+
+  // Um endereço colado reabre a conversa indicada mesmo quando outra estava atual.
+  await page.goto(enderecoA);
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+
+  // Um endereço válido na forma, mas inexistente, abre vazia e preserva os dois itens.
+  await page.goto('./#/conversa/00000000-0000-4000-8000-000000000000');
+  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(grupo(page, NOMES.inicio)).toBeVisible();
+  await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await abrirHistorico(page);
+  await expect(links).toHaveText([nomeB, nomeA]);
+  await expect(itemA).not.toHaveAttribute('aria-current', 'true');
+  await itemA.click();
+  await expect(lista(page)).toContainText('Anotei a primeira obra.');
+  expect(pedidos()).toHaveLength(3);
+});
+
+/** O tamanho do Playwright pode mudar antes de o visualViewport e a ancoragem de rolagem assentarem. */
+async function redimensionarConversa(
+  page: Page, tamanho: { width: number; height: number },
+): Promise<void> {
+  await page.setViewportSize(tamanho);
+  await expect.poll(() => page.evaluate(async ({ height }) => {
+    const raiz = document.documentElement;
+    const medir = () => {
+      const alturaVisivel = window.visualViewport?.height ?? window.innerHeight;
+      const alturaGravada = parseFloat(raiz.style.getPropertyValue('--altura-visivel'));
+      const alturaAplicada = Math.abs(alturaVisivel - height) <= 1 &&
+        Math.abs(alturaGravada - alturaVisivel) <= 1;
+      if (window.innerHeight !== height || !alturaAplicada) return null;
+
+      const caixas = Array.from(document.querySelectorAll(
+        'header.topo, main, .conversa, .heroi, .falas, .privacidade-na-conversa, .rodape',
+      ), (el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return [x, y, width, height];
+      });
+      return JSON.stringify([raiz.scrollHeight, window.scrollY, caixas]);
+    };
+    const medirNoQuadro = () => new Promise<ReturnType<typeof medir>>((resolver) => {
+      requestAnimationFrame(() => resolver(medir()));
+    });
+    const antes = await medirNoQuadro();
+    return antes !== null && antes === (await medirNoQuadro());
+  }, tamanho), { message: 'altura visível e layout estáveis após redimensionar a conversa' }).toBe(true);
+}
+
+test('abertura com IA fica centrada e continua alcançável em tela baixa', async ({ page, rede }) => {
+  simularIA(rede, 'openai', { texto: 'Anotei a casa.', mudancas: [CASA] });
+  await abrirComIA(page, 'openai');
+  const agoraNao = botao(page, 'Agora não');
+  if (await agoraNao.isVisible()) await agoraNao.click();
+  const tamanho = page.viewportSize();
+  if (!tamanho) throw new Error('viewport sem tamanho');
+  const abertura = titulo(page, TITULO_CONVERSA);
+  const pergunta = grupo(page, NOMES.inicio);
+  const privacidade = page.locator('main').getByRole('link', {
+    name: 'Privacidade e fontes', exact: true,
+  });
+  await expect(notaDaAbertura(page)).toBeVisible();
+  await expect(privacidade).toHaveAttribute('href', '#/privacidade');
+  const medirFolgas = async () => {
+    const cabecalho = await topo(page).boundingBox();
+    const inicio = await abertura.boundingBox();
+    const fim = await porBotoes(page).boundingBox();
+    const nota = await privacidade.boundingBox();
+    if (!cabecalho || !inicio || !fim || !nota) return Infinity;
+    const antes = inicio.y - (cabecalho.y + cabecalho.height);
+    const depois = nota.y - (fim.y + fim.height);
+    return Math.min(antes, depois) < 0 ? Infinity : Math.abs(antes - depois);
+  };
+  await expect.poll(medirFolgas).toBeLessThanOrEqual(40);
+
+  await redimensionarConversa(page, { width: tamanho.width, height: 300 });
+  for (const alvo of [abertura, pergunta.getByRole('button', { name: 'Casa', exact: true }),
+    escrever(page), enviar(page), porBotoes(page), privacidade]) {
+    await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await expect(alvo).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => alvo.evaluate((e) => {
+      const { x, y, height, width } = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })).toBe(true);
+  }
+  await redimensionarConversa(page, tamanho);
+  await conta(page, 'Quero pintar a casa', 'Anotei a casa.');
+  await expect(notaDaAbertura(page)).toHaveCount(0);
+  await expect(privacidade).toHaveCount(0);
+  await expect(page.locator('footer')).toHaveCount(0);
+  await campoEEnvioVisiveis(page);
+
+  // O compositor acompanha o fim da janela depois da primeira resposta.
+  await expect.poll(async () => {
+    const caixa = await enviar(page).boundingBox();
+    return caixa ? tamanho.height - caixa.y - caixa.height : Infinity;
+  }).toBeLessThanOrEqual(64);
+});
+
+test('uma só pílula envolve campo e botão e recebe o foco nos dois temas', async ({ page }) => {
+  await abrirComIA(page, 'openai');
+  const medirPilula = () => enviar(page).evaluate((botaoEnviar) => {
+    const form = botaoEnviar.closest('form');
+    const campoTexto = form?.querySelector('textarea');
+    if (!campoTexto) throw new Error('campo de escrever ausente');
+    let pilula = botaoEnviar.parentElement;
+    while (pilula && (!pilula.contains(campoTexto) ||
+      parseFloat(getComputedStyle(pilula).borderTopWidth) === 0)) {
+      if (pilula === form) return null;
+      pilula = pilula.parentElement;
+    }
+    if (!pilula) return null;
+    const estilo = getComputedStyle(pilula);
+    const estiloCampo = getComputedStyle(campoTexto);
+    const estiloBotao = getComputedStyle(botaoEnviar);
+    const moldura = pilula.getBoundingClientRect();
+    const texto = campoTexto.getBoundingClientRect();
+    const botao = botaoEnviar.getBoundingClientRect();
+    return {
+      dentro: [texto, botao].every((r) =>
+        r.left >= moldura.left && r.right <= moldura.right &&
+        r.top >= moldura.top && r.bottom <= moldura.bottom),
+      arredondada: parseFloat(estilo.borderTopLeftRadius) > 0,
+      campoTransparente: estiloCampo.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+        parseFloat(estiloCampo.borderTopWidth) === 0,
+      fonte: parseFloat(estiloCampo.fontSize),
+      largura: botao.width,
+      altura: botao.height,
+      botaoRedondo: Math.abs(botao.width - botao.height) <= 1 &&
+        (estiloBotao.borderTopLeftRadius.endsWith('%')
+          ? parseFloat(estiloBotao.borderTopLeftRadius) >= 50
+          : parseFloat(estiloBotao.borderTopLeftRadius) >= botao.height / 2),
+      aDireita: botao.left >= texto.right - 1,
+      noPe: botao.top > texto.top && botao.bottom >= texto.bottom - 8,
+      foco: [estilo.outline, estilo.boxShadow, estilo.borderColor].join(' '),
+    };
+  });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await escrever(page).fill('sala\nquarto\ncozinha\nbanheiro\ncorredor');
+    await escrever(page).blur();
+    await expect.poll(medirPilula).toMatchObject({
+      dentro: true, arredondada: true, campoTransparente: true,
+      botaoRedondo: true, aDireita: true, noPe: true,
+    });
+    const normal = await medirPilula();
+    expect(normal?.fonte ?? 0).toBeGreaterThanOrEqual(16);
+    expect(normal?.largura ?? 0).toBeGreaterThanOrEqual(44);
+    expect(normal?.altura ?? 0).toBeGreaterThanOrEqual(44);
+    await escrever(page).focus();
+    await expect(escrever(page)).toBeFocused();
+    await expect.poll(async () => (await medirPilula())?.foco).not.toBe(normal?.foco);
+  }
+});
+
+for (const modo of ['sem chave', 'Responder por botões'] as const) {
+  test(`abertura ${modo} centra o guia entre o cabeçalho e a barra`, async ({ page, rede }) => {
+    const width = page.viewportSize()?.width ?? 360;
+    await page.setViewportSize({ width, height: 900 });
+    await comPerfil(page);
+    await salvarSimples(page, 'Cliente que já fez um orçamento');
+    if (modo === 'Responder por botões') await guardarChave(page, 'openai');
+    await page.goto('./#/nova');
+    if (modo === 'Responder por botões') await porBotoes(page).click();
+
+    const agoraNao = botao(page, 'Agora não');
+    if (await agoraNao.isVisible()) await agoraNao.click();
+    const marca = page.locator('main img[src$="icones/icone-192.png"]');
+    const tituloDaAbertura = titulo(page, TITULO_CONVERSA);
+    const subtitulo = page.locator('main').getByText('Uma pergunta por vez. Dá para mudar qualquer resposta.', {
+      exact: true,
+    });
+    const pergunta = perguntaAtiva(page);
+    const casa = opcao(pergunta, 'Casa');
+    const guardados = page.locator('main').getByRole('link', { name: 'Seus orçamentos (1)', exact: true });
+    const privacidade = page.locator('main').getByRole('link', {
+      name: 'Privacidade e fontes', exact: true,
+    });
+    await expect(guardados).toHaveAttribute('href', '#/orcamentos');
+    await expect(privacidade).toHaveAttribute('href', '#/privacidade');
+
+    await expect(casa).toBeVisible();
+    const alvos = [
+      marca,
+      tituloDaAbertura,
+      subtitulo,
+      pergunta.getByRole('heading', { level: 2 }),
+      ...await pergunta.getByRole('button').all(),
+      guardados,
+      notaDaAbertura(page),
+      privacidade,
+    ];
+    const medirFolgas = async () => {
+      const [cabecalho, andamento, ...caixas] = await Promise.all(
+        [topo(page), barra(page), ...alvos].map((alvo) => alvo.boundingBox()),
+      );
+      if (!cabecalho || !andamento || caixas.some((caixa) => !caixa)) return Infinity;
+      const inicio = Math.min(...caixas.map((caixa) => caixa?.y ?? Infinity));
+      const fim = Math.max(...caixas.map((caixa) => (caixa?.y ?? 0) + (caixa?.height ?? 0)));
+      const acima = inicio - cabecalho.y - cabecalho.height;
+      const abaixo = andamento.y - fim;
+      return Math.min(acima, abaixo) < 0 ? Infinity : Math.abs(acima - abaixo);
+    };
+    await expect.poll(medirFolgas).toBeLessThanOrEqual(40);
+
+    await redimensionarConversa(page, { width, height: 300 });
+    const fixarAndamento = () => expect.poll(async () => {
+      const andamento = await barra(page).boundingBox();
+      return andamento ? Math.abs(300 - andamento.y - andamento.height) : Infinity;
+    }).toBeLessThanOrEqual(2);
+    await fixarAndamento();
+    for (const alvo of alvos) {
+      await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await expect(alvo).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => {
+        const [caixa, cabecalho, andamento] = await Promise.all(
+          [alvo, topo(page), barra(page)].map((loc) => loc.boundingBox()),
+        );
+        return !!caixa && !!cabecalho && !!andamento &&
+          caixa.y >= cabecalho.y + cabecalho.height - 1 &&
+          caixa.y + caixa.height <= andamento.y + 1;
+      }).toBe(true);
+      await fixarAndamento();
+    }
+    await redimensionarConversa(page, { width, height: 900 });
+    await casa.click();
+    await expect(pergunta).toContainText('O que vai pintar');
+    await expect(guardados).toHaveCount(0);
+    await expect(notaDaAbertura(page)).toHaveCount(0);
+    await expect(privacidade).toHaveCount(0);
+    await expect(formulario(page)).toHaveCount(0);
+    expect(rede.pedidos).toEqual([]);
+  });
+}
+
+test('orçamento começado com IA segue pelos botões até o PDF sem chave, inclusive por cópia', async ({
+  page,
+  rede,
+}, info) => {
+  test.slow();
+  const pedidos = simularIA(rede, 'openai', {
+    texto: 'Anotei o quarto.',
+    mudancas: [CASA, PAREDES_DE_DENTRO, QUARTO, material('cliente')],
+  });
+  await abrirComIA(page, 'openai');
+  await conta(page, 'Casa, quarto de 4 por 3, pé-direito 2,50, sem vãos; o cliente compra', 'Anotei o quarto.');
+  await verDetalhes(page).click();
+  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  const nome = 'Cliente da conversa transferida';
+  await campo(page, 'Nome do cliente').fill(nome);
+  await salvar(page);
+
+  await menu(page, 'Configurações');
+  const copia = await readFile(await (await exportar(page)).path());
+  await botao(page, 'Apagar chave da OpenAI').click();
+  await expect(botao(page, 'Apagar chave da OpenAI')).toHaveCount(0);
+
+  const terminar = async (nomeDoPdf: string) => {
+    await abrirHistorico(page);
+    const entrada = historico(page).getByRole('link', { name: nome, exact: true });
+    const rota = await rotaDaConversa(entrada);
+    await entrada.click();
+    await expect(page).toHaveURL(new URL(rota, page.url()).href);
+    await expect(topo(page)).toContainText(nome);
+    const tipoRespondido = page.getByRole('listitem').filter({
+      has: page.getByRole('button', { name: /^Mudar: .*tipo de imóvel/i }),
+    });
+    await expect(tipoRespondido).toContainText('Casa');
+    await expect(perguntaAtiva(page)).toBeVisible();
+    await expect(formulario(page)).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/\bIA\b|chave de API/i);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    const novas = await conversar(page, [...MEDIDO, ...BASE]);
+    expect(novas.length).toBeGreaterThan(0);
+    expect(novas.join(' ')).not.toMatch(/tipo de imóvel|quais cômodos|qual o tamanho/i);
+    await expect(total(page)).toHaveText('R$ 457,91');
+    const pdf = await baixarPdf(page, artefato(info, nomeDoPdf));
+    expect(textoDoPdf(pdf.bytes)).toContain('R$457,91');
+    expect(pedidos()).toHaveLength(1);
+  };
+  await terminar('proposta-chave-apagada.pdf');
+
+  // Um aparelho novo começa com armazenamento vazio. O perfil fictício do teste já
+  // foi informado neste aparelho; só o orçamento vem da cópia.
+  await page.goto('./#/config');
+  await page.evaluate(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  await page.reload();
+  await abrirHistorico(page);
+  await expect(historico(page)).toHaveCount(0);
+  if (await botao(page, 'Fechar menu').isVisible()) await botao(page, 'Fechar menu').click();
+  await expect(botao(page, 'Apagar chave da OpenAI')).toHaveCount(0);
+  await campo(page, 'Importar orçamentos (arquivo .json)').setInputFiles({
+    name: 'copia.json',
+    mimeType: 'application/json',
+    buffer: copia,
+  });
+  await expect(page.getByText('Importados: 1. Ignorados (repetidos ou inválidos): 0.')).toBeVisible();
+  await terminar('proposta-copia-sem-chave.pdf');
+});
+
+test('orçamento começado por botões pode continuar na IA depois de guardar a chave', async ({
+  page,
+  rede,
+}) => {
+  const resposta = 'Anotei as paredes de dentro.';
+  const pedidos = simularIA(rede, 'openai', { texto: resposta, mudancas: [PAREDES_DE_DENTRO] });
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, BASE, { ate: /O que vai pintar/ });
+  await expect(formulario(page)).toHaveCount(0);
+  expect(pedidos()).toHaveLength(0);
+
+  await guardarChave(page, 'openai');
+  await abrirHistorico(page);
+  const rascunhoNoMenu = historico(page).getByRole('link', {
+    name: /^Orçamento de \d{2}\/\d{2}\/\d{4}$/,
+  });
+  const rota = await rotaDaConversa(rascunhoNoMenu);
+  await rascunhoNoMenu.click();
+  await expect(page).toHaveURL(new URL(rota, page.url()).href);
+  await expect(perguntaAtiva(page)).toBeVisible();
+  await botao(page, NOMES.voltar).click();
+  await expect(escrever(page)).toBeVisible();
+  const mensagem = 'Vou pintar as paredes de dentro';
+  await conta(page, mensagem, resposta);
+  expect(pedidos()).toHaveLength(1);
+  expect(mensagemOpenAI(pedidos()[0]).mensagem).toBe(mensagem);
+  await porBotoes(page).click();
+  await expect(perguntaAtiva(page)).toContainText('Quais cômodos');
+  const tipoRespondido = page.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: /^Mudar: .*tipo de imóvel/i }),
+  });
+  await expect(tipoRespondido).toContainText('Casa');
+  expect(pedidos()).toHaveLength(1);
 });

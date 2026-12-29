@@ -25,6 +25,9 @@ async function primeiraPintura(guardado: Record<string, string>): Promise<string
 
 const botaoDoMenu = (html: string) => /<button[^>]*class="icone recolher"[^>]*>/.exec(html)?.[0];
 
+const nomesDoMenu = (html: string) =>
+  Array.from(html.matchAll(/<span class="nome">([^<]+)<\/span>/g), ([, nome]) => nome);
+
 describe('menu lateral', () => {
   it('abre com o botão de recolher', async () => {
     const html = await primeiraPintura({});
@@ -32,6 +35,12 @@ describe('menu lateral', () => {
     expect(botaoDoMenu(html)).toContain('aria-label="Recolher menu"');
     expect(botaoDoMenu(html)).toContain('aria-expanded="true"');
     expect(botaoDoMenu(html)).toContain('aria-controls="menu-lateral"');
+    expect(nomesDoMenu(html)).toEqual([
+      'Nova conversa',
+      'Orçamentos',
+      'Privacidade e fontes',
+      'Configurações',
+    ]);
   });
 
   it('recolhido já na primeira pintura, com os nomes dos itens no lugar', async () => {
@@ -39,8 +48,12 @@ describe('menu lateral', () => {
     expect(html).toContain('<div class="app recolhido">');
     expect(botaoDoMenu(html)).toContain('aria-label="Expandir menu"');
     expect(botaoDoMenu(html)).toContain('aria-expanded="false"');
-    for (const nome of ['Nova conversa', 'Conversa', 'Orçamentos', 'Configurações']) {
-      expect(html).toContain(`<span class="nome">${nome}</span>`);
-    }
+    expect(nomesDoMenu(html)).toEqual([
+      'Nova conversa',
+      'Conversa',
+      'Orçamentos',
+      'Privacidade e fontes',
+      'Configurações',
+    ]);
   });
 });

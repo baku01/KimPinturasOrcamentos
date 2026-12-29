@@ -52,6 +52,7 @@ const ICONES = {
     </>
   ),
   // Painel lateral: recolhe e expande o menu.
+  escudo: traco(<><path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6z" /><path d="m9 12 2 2 4-4" /></>),
   painel: traco(<><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9.5 4v16" /></>),
   enviar: traco(<path d="M12 19V5M6 11l6-6 6 6" />),
   parar: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />,

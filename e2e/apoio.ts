@@ -278,10 +278,22 @@ export const botao = (escopo: Page | Locator, nome: string) =>
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
 export const titulo = (page: Page, nome: string) =>
   page.getByRole('heading', { level: 1, name: nome, exact: true });
+export const ROTA_DE_CONVERSA = /^#\/conversa\/[^/]+$/;
+
+export async function rotaDaConversa(link: Locator): Promise<string> {
+  await expect(link).toHaveAttribute('href', ROTA_DE_CONVERSA);
+  const href = await link.getAttribute('href');
+  if (!href) throw new Error('link da conversa sem endereço');
+  return href;
+}
+
+export const lado = (page: Page) => page.locator('#menu-lateral');
+export const historico = (page: Page) =>
+  lado(page).getByRole('navigation', { name: 'Histórico', exact: true });
 export const linkDoMenu = (page: Page, nome: string) =>
-  page
-    .getByRole('navigation', { name: 'Principal' })
-    .getByRole('link', { name: nome, exact: true });
+  lado(page)
+    .getByRole('link', { name: nome, exact: true })
+    .and(page.locator('a:not(nav[aria-label="Histórico"] a)'));
 export const caixaDeDetalhes = (page: Page) =>
   page.getByRole('checkbox', { name: 'Mostrar detalhes dos custos', exact: true });
 export const doResumo = (page: Page, nome: string) =>
@@ -292,13 +304,33 @@ export const doResumo = (page: Page, nome: string) =>
 
 // --- passos ---------------------------------------------------------------------------
 
-/** Vai a uma tela pelo menu; no celular ele fica recolhido atrás de um botão. */
+/** Deixa os links do menu à vista, inclusive quando a gaveta já está aberta. */
+export async function abrirMenu(page: Page): Promise<void> {
+  if (!(await page.evaluate(() => matchMedia('(min-width: 64rem)').matches))) {
+    // Fechar pode continuar visível durante a animação de saída. O estado da gaveta
+    // vem de aria-expanded, mesmo quando o cabeçalho está inerte por ela estar aberta.
+    const abrir = page.locator('button[aria-label="Abrir menu"][aria-controls="menu-lateral"]');
+    await expect(abrir).toBeVisible();
+    if ((await abrir.getAttribute('aria-expanded')) === 'false') await abrir.click();
+    await expect(abrir).toHaveAttribute('aria-expanded', 'true');
+  }
+  await expect(linkDoMenu(page, 'Orçamentos')).toBeVisible();
+}
+
+/** Abre a gaveta ou expande a faixa. O histórico ainda pode estar vazio. */
+export async function abrirHistorico(page: Page): Promise<void> {
+  await abrirMenu(page);
+  const expandir = botao(lado(page), 'Expandir menu');
+  if (await expandir.isVisible()) {
+    await expandir.click();
+    await expect(botao(lado(page), 'Recolher menu')).toBeVisible();
+  }
+}
+
+/** Vai a uma tela pelo menu, sem confundir os links dele com os do cabeçalho. */
 export async function menu(page: Page, nome: string): Promise<void> {
-  const abrir = botao(page, 'Abrir menu');
-  const link = linkDoMenu(page, nome);
-  await expect(abrir.or(link).first()).toBeVisible();
-  if (await abrir.isVisible()) await abrir.click();
-  await link.click();
+  await abrirMenu(page);
+  await linkDoMenu(page, nome).click();
 }
 
 /** Edição avançada em branco; a tela inicial é a conversa. */

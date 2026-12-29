@@ -26,6 +26,7 @@ import { conteudoDoPdf } from '../orcamento/regras';
 import { Pdf, usePdf } from '../orcamento/Resumo';
 import { Achados, CartaoCotacao, Compositor, Conta, Falas } from './Chat';
 import { editarLote, Resposta } from './Respostas';
+import { ResultadoDaConversa } from './Resultado';
 import {
   DESFEITO,
   FECHAR,
@@ -69,6 +70,27 @@ const perfil: PerfilProfissional = {
   impostoPct: 0,
   rendimentoExtraPct: 80,
 };
+
+it('codifica o id no link da proposta para a edição avançada', () => {
+  const o = { ...novoOrcamento('2026-12-29'), id: 'sala / café?#' };
+  function Proposta() {
+    const pdf = usePdf();
+    return createElement(ResultadoDaConversa, {
+      o,
+      r: calcular(o),
+      pdf,
+      perfil,
+      cor: undefined,
+      mudar: () => {},
+      aoEscolherCor: () => {},
+      abrirPergunta: () => false,
+      aoSalvar: () => {},
+      aviso: '',
+    });
+  }
+  const html = renderToStaticMarkup(createElement(Proposta));
+  expect(html).toContain('href="#/orcamento/sala%20%2F%20caf%C3%A9%3F%23"');
+});
 
 const comodo = (tipo: 'quarto' | 'sala', comprimentoM: number, larguraM: number): Mudanca => ({
   tipo: 'comodo',

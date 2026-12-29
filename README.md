@@ -36,6 +36,11 @@ Sem internet você orça, salva e gera PDF; a cidade se informa digitando. Lojas
 
 ## Fazer um orçamento
 
+Toque em **Nova conversa** no menu ou no cabeçalho da conversa. No celular,
+esse botão fica no cabeçalho de todas as telas. Para retomar um orçamento, abra
+**Recentes** no menu. Ali aparecem até 20 orçamentos, incluindo rascunhos que já
+têm conteúdo. **Ver todos** abre **Orçamentos**.
+
 Com a chave de IA guardada, um orçamento novo é uma conversa em que [a IA conduz](#inteligência-artificial-opcional). Sem chave, você faz todo o orçamento por botões.
 
 Por botões, o app pergunta uma coisa por vez. Toque em **Mudar** ao lado de uma resposta para corrigi-la. O app refaz a conta.
@@ -167,6 +172,11 @@ Reserva, lucro, rendimento da equipe, dias e horas de trabalho se ajustam em **C
 Detalhes e fontes: [contrato do orçamento guiado](docs/orcamento-guiado.md) e [pesquisa](docs/pesquisa/).
 
 ## Privacidade
+
+No app, abra **Privacidade e fontes** no menu para ver onde os dados são
+enviados, as fontes dos preços e as licenças. Nas buscas por localização,
+CEP ou cidade, o app informa o destino perto do controle. O crédito do
+OpenStreetMap fica junto das lojas que vierem do mapa.
 
 O app não tem servidor próprio, análise de uso nem telemetria. Os arquivos dele vêm do GitHub Pages, e os dados abaixo só saem do aparelho quando você usa o recurso.
 

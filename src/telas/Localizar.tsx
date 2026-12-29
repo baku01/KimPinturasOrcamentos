@@ -108,6 +108,11 @@ export function Localizar({
         </p>
       ) : null}
 
+      <p className="nota">
+        O CEP vai para a BrasilAPI. A localização, o CEP, a rua do CEP e a cidade vão para o
+        Nominatim, serviço de busca do OpenStreetMap.
+      </p>
+
       <button type="button" className="largo" onClick={() => void porGps()} disabled={!online || buscando}>
         Usar minha localização
       </button>
