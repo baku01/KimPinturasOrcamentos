@@ -1,4 +1,4 @@
-// Subcaminho, larguras, alvos de toque, foco acima da barra, teclado e CSP.
+// Subcaminho, larguras, alvos de toque, foco acima da barra, teclado, menu lateral e CSP.
 import type { Locator, Page } from '@playwright/test';
 import {
   TITULO_CONVERSA,
@@ -265,4 +265,247 @@ test('no iPhone, explica como instalar; nos outros, não', async ({ page }, info
   await expect(orientacao).toContainText('Adicionar à Tela de Início');
   await botao(page, 'Agora não').click();
   await expect(orientacao).toHaveCount(0);
+});
+
+// Sem estilo próprio, o WebKit desenha o <select> baixo e com a aparência do sistema.
+test('campos de escolha têm a aparência e o tamanho dos campos de texto', async ({ page }) => {
+  await page.goto('./#/config');
+  await campo(page, 'Provedor de IA').selectOption('openai');
+  await expect(campo(page, 'Modelo')).toBeDisabled(); // o travado entra na conta
+
+  const medir = (alvo: Locator) =>
+    alvo.evaluate((e) => {
+      const estilo = getComputedStyle(e);
+      return {
+        aparencia:
+          estilo.getPropertyValue('appearance') || estilo.getPropertyValue('-webkit-appearance'),
+        altura: Math.round(e.getBoundingClientRect().height),
+        raio: estilo.borderRadius,
+        borda: estilo.borderWidth,
+      };
+    });
+  const { altura, raio, borda } = await medir(campo(page, 'Seu nome ou empresa'));
+  expect(altura).toBeGreaterThanOrEqual(44);
+
+  const escolhas = await page.locator('select:visible').all();
+  expect(escolhas.length).toBeGreaterThanOrEqual(2);
+  for (const escolha of escolhas) {
+    const rotulo = await escolha.evaluate((e) => (e as HTMLSelectElement).labels[0]?.textContent);
+    expect
+      .soft(await medir(escolha), String(rotulo))
+      .toEqual({ aparencia: 'none', altura, raio, borda });
+  }
+});
+
+// --- menu lateral recolhível, só no computador (64rem ou mais) -------------------------
+
+const ITENS_DO_MENU = ['Nova conversa', 'Conversa', 'Orçamentos', 'Configurações'];
+const FAIXA = 72; // a faixa recolhida tem cerca de 60 px
+const lado = (page: Page) => page.locator('#menu-lateral');
+const larguraDe = async (alvo: Locator) => (await alvo.boundingBox())?.width ?? 0;
+const semFoco = (page: Page) =>
+  page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+/** O nome do item está escrito e à vista, e não só no nome acessível. */
+const nomeAVista = (item: Locator) =>
+  item.evaluate((elemento) => {
+    const textos = document.createTreeWalker(elemento, NodeFilter.SHOW_TEXT);
+    for (let no = textos.nextNode(); no; no = textos.nextNode()) {
+      const visivel = no.parentElement?.checkVisibility({
+        opacityProperty: true,
+        visibilityProperty: true,
+      });
+      if (!no.textContent?.trim() || !visivel) continue;
+      const trecho = document.createRange();
+      trecho.selectNodeContents(no);
+      const r = trecho.getBoundingClientRect();
+      const emCima = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (r.width >= 20 && elemento.contains(emCima)) return true;
+    }
+    return false;
+  });
+
+/** O que há logo à direita da faixa, na altura do item: é onde a dica com o nome aparece. */
+async function aoLadoDaFaixa(page: Page, item: Locator): Promise<Buffer> {
+  const faixa = await lado(page).boundingBox();
+  const caixa = await item.boundingBox();
+  if (!faixa || !caixa) throw new Error('menu fora da tela');
+  return page.screenshot({
+    clip: { x: faixa.x + faixa.width + 6, y: caixa.y, width: 160, height: caixa.height },
+    animations: 'disabled',
+  });
+}
+
+async function recolherMenu(page: Page): Promise<void> {
+  await botao(page, 'Recolher menu').click();
+  await expect(botao(page, 'Expandir menu')).toBeVisible();
+  await expect.poll(() => larguraDe(lado(page))).toBeLessThanOrEqual(FAIXA);
+}
+
+test.describe('menu no computador', () => {
+  test.skip(({ isMobile }) => isMobile, 'no celular o menu é a gaveta');
+
+  test('recolhe e expande por mouse e teclado, com o foco no botão', async ({ page }) => {
+    await page.goto('./#/orcamentos');
+    const recolher = botao(page, 'Recolher menu');
+    const expandir = botao(page, 'Expandir menu');
+
+    async function conferir(recolhido: boolean): Promise<void> {
+      const atual = recolhido ? expandir : recolher;
+      await expect(atual).toHaveAttribute('aria-expanded', String(!recolhido));
+      await expect(recolhido ? recolher : expandir).toHaveCount(0);
+      const controlado = await atual.getAttribute('aria-controls');
+      await expect(page.locator(`[id="${String(controlado)}"]`)).toHaveCount(1);
+      if (recolhido) await expect.poll(() => larguraDe(lado(page))).toBeLessThanOrEqual(FAIXA);
+      else await expect.poll(() => larguraDe(lado(page))).toBeGreaterThan(150);
+      for (const nome of ITENS_DO_MENU) await expect(linkDoMenu(page, nome)).toBeVisible();
+      expect(await menoresQue44(page, '#menu-lateral a, #menu-lateral button', false)).toEqual([]);
+    }
+
+    await conferir(false);
+    await recolher.click();
+    await expect(expandir).toBeFocused();
+    await conferir(true);
+    await expandir.click();
+    await expect(recolher).toBeFocused();
+    await conferir(false);
+
+    await page.keyboard.press('Enter');
+    await expect(expandir).toBeFocused();
+    await conferir(true);
+    await page.keyboard.press('Space');
+    await expect(recolher).toBeFocused();
+    await conferir(false);
+  });
+
+  test('recolhido, os quatro itens levam à tela pelo nome e marcam a atual', async ({ page }) => {
+    await page.goto('./#/config');
+    await recolherMenu(page);
+    for (const [item, tela, atual] of [
+      ['Orçamentos', 'Orçamentos', 'Orçamentos'],
+      ['Configurações', 'Configurações', 'Configurações'],
+      ['Conversa', TITULO_CONVERSA, 'Conversa'],
+      ['Orçamentos', 'Orçamentos', 'Orçamentos'],
+      ['Nova conversa', TITULO_CONVERSA, 'Conversa'],
+    ] as const) {
+      await linkDoMenu(page, item).click();
+      await expect(titulo(page, tela)).toBeVisible();
+      await expect(linkDoMenu(page, atual)).toHaveAttribute('aria-current', 'page');
+      await expect(botao(page, 'Expandir menu')).toBeVisible();
+    }
+    await page.mouse.move(900, 600);
+    await semFoco(page);
+    for (const nome of ITENS_DO_MENU) {
+      await expect.poll(() => nomeAVista(linkDoMenu(page, nome)), nome).toBe(false);
+      expect(await larguraDe(linkDoMenu(page, nome)), nome).toBeLessThanOrEqual(FAIXA);
+    }
+  });
+
+  test('recolhido, o nome aparece ao focar e ao passar o mouse, nos dois temas', async ({
+    page,
+  }) => {
+    await page.goto('./#/config');
+    await recolherMenu(page);
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const nome of ITENS_DO_MENU) {
+        const item = linkDoMenu(page, nome);
+        const rotulo = `${nome}, ${colorScheme}`;
+        await page.mouse.move(900, 600);
+        // O Tab parte do botão do menu, sem dar a volta na página.
+        await botao(page, 'Expandir menu').focus();
+        await semFoco(page);
+        const sem = await aoLadoDaFaixa(page, item);
+        const mudou = async () => !sem.equals(await aoLadoDaFaixa(page, item));
+
+        await tabAte(page, item);
+        await expect.poll(mudou, `${rotulo}: ao focar`).toBe(true);
+        await semFoco(page);
+        await expect.poll(mudou, `${rotulo}: sem foco`).toBe(false);
+        await item.hover();
+        await expect.poll(mudou, `${rotulo}: com o mouse`).toBe(true);
+      }
+    }
+  });
+
+  test('recarregar mantém a escolha, sem piscar o menu aberto', async ({ page }) => {
+    await page.goto('./#/orcamentos');
+    await recolherMenu(page);
+    expect(await page.evaluate(() => localStorage.getItem('orc:v1:menu'))).not.toBeNull();
+    // Mede em todo quadro desenhado, desde o primeiro em que o menu existe.
+    await page.addInitScript(() => {
+      const janela = window as unknown as { __maiorMenu: number };
+      janela.__maiorMenu = 0;
+      const medir = () => {
+        const menuLateral = document.getElementById('menu-lateral');
+        if (menuLateral) {
+          const { width } = menuLateral.getBoundingClientRect();
+          janela.__maiorMenu = Math.max(janela.__maiorMenu, width);
+        }
+        requestAnimationFrame(medir);
+      };
+      requestAnimationFrame(medir);
+    });
+    await page.reload();
+    await expect(botao(page, 'Expandir menu')).toBeVisible();
+    const maior = () =>
+      page.evaluate(() => (window as unknown as { __maiorMenu: number }).__maiorMenu);
+    await expect.poll(maior).toBeGreaterThan(0);
+    expect(await maior()).toBeLessThanOrEqual(FAIXA);
+
+    await botao(page, 'Expandir menu').click();
+    await expect(botao(page, 'Recolher menu')).toBeVisible();
+    await page.reload();
+    await expect(botao(page, 'Recolher menu')).toBeVisible();
+    await expect.poll(() => larguraDe(lado(page))).toBeGreaterThan(150);
+  });
+
+  test('estreitar para 390 px volta à gaveta com os nomes; alargar volta à faixa', async ({
+    page,
+  }) => {
+    await page.goto('./#/orcamentos');
+    await recolherMenu(page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await botao(page, 'Abrir menu').click();
+    await expect(botao(page, 'Fechar menu')).toBeVisible();
+    await expect(botao(page, 'Recolher menu')).toHaveCount(0);
+    await expect(botao(page, 'Expandir menu')).toHaveCount(0);
+    for (const nome of ITENS_DO_MENU) {
+      await expect.poll(() => nomeAVista(linkDoMenu(page, nome)), nome).toBe(true);
+      expect(await larguraDe(linkDoMenu(page, nome)), nome).toBeGreaterThan(150);
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(botao(page, 'Expandir menu')).toBeVisible();
+    await expect(botao(page, 'Abrir menu')).toHaveCount(0);
+    await expect.poll(() => larguraDe(lado(page))).toBeLessThanOrEqual(FAIXA);
+    // A gaveta que ficou aberta não deixa a tela inerte.
+    await expect(page.locator('[inert]')).toHaveCount(0);
+  });
+
+  for (const estado of ['aberto', 'recolhido']) {
+    test(`com o menu ${estado}, sem rolagem lateral em 1024 e 1440 px`, async ({ page }) => {
+      await page.goto('./');
+      if (estado === 'recolhido') await recolherMenu(page);
+      await percorrerTelas(page, async (tela) => {
+        await semRolagemLateral(page, `${tela}, menu ${estado}`, [1024, 1440]);
+      });
+      const nomeDoBotao = estado === 'aberto' ? 'Recolher menu' : 'Expandir menu';
+      await expect(botao(page, nomeDoBotao)).toBeVisible();
+    });
+  }
+});
+
+test('no celular não existe o botão de recolher o menu', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'no computador o botão existe');
+  await page.goto('./#/orcamentos');
+  await expect(botao(page, 'Abrir menu')).toBeVisible();
+  await botao(page, 'Abrir menu').click();
+  await expect(botao(page, 'Fechar menu')).toBeVisible();
+  for (const nome of ITENS_DO_MENU) {
+    await expect.poll(() => nomeAVista(linkDoMenu(page, nome)), nome).toBe(true);
+  }
+  await expect(botao(page, 'Recolher menu')).toHaveCount(0);
+  await expect(botao(page, 'Expandir menu')).toHaveCount(0);
 });
