@@ -26,7 +26,7 @@ import {
   usarCidade,
 } from './apoio';
 import type { Resposta } from './apoio';
-import { BASE, MEDIDO, comPerfil, conversar, perguntaAtiva, resultado, total } from './conversa';
+import { BASE, MEDIDO, comPerfil, conversar, mudar, opcao, perguntaAtiva, resultado, total } from './conversa';
 import { textoDoPdf } from './pdf';
 import { iniciarServidor } from './servidor';
 import type { Servidor } from './servidor';
@@ -703,7 +703,10 @@ test.describe('com servidor próprio', () => {
     await comPerfil(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
-    const pergunta = grupo(page, 'Qual o tipo de imóvel?');
+    const nomeDaPergunta = 'Qual o tipo de imóvel?';
+    const turno = perguntaAtiva(page);
+    const pergunta = turno.getByRole('heading', { name: nomeDaPergunta, exact: true });
+    const casa = opcao(turno, 'Casa');
     await expect(pergunta).toBeVisible();
     await page.keyboard.press('Shift');
     await publicarEEsperar(page, servidor);
@@ -713,14 +716,15 @@ test.describe('com servidor próprio', () => {
     await visto.semAvisoNemPergunta(1);
     await expect(pergunta).toBeVisible();
 
-    await botao(pergunta, 'Casa').click();
-    await botao(page, 'Mudar: Qual o tipo de imóvel?').click();
-    const deixarComoEstava = botao(page, 'Deixar como estava');
+    await casa.click();
+    await mudar(page, nomeDaPergunta);
+    const deixarComoEstava = botao(turno, 'Deixar como estava');
     await expect(deixarComoEstava).toBeVisible();
     await voltarDepoisDe(AUSENCIA_PROLONGADA);
     await verificarVersaoEmEspera(page);
     await visto.semAvisoNemPergunta(1);
     await expect(pergunta).toBeVisible();
+    await expect(casa).toHaveAttribute('aria-pressed', 'true');
     await expect(deixarComoEstava).toBeVisible();
 
     await menu(page, 'Orçamentos');
