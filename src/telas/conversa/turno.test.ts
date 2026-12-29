@@ -142,6 +142,30 @@ describe('respostas por botões', () => {
     expect(areaLiquida(ambiente, 'teto')).toBe(12.8);
   });
 
+  it('N14: mudar só a largura da cozinha mantém a faixa ajustada acima do azulejo', () => {
+    const p = pergunta('tamanho:cozinha-1', { tipo: 'tamanho', alvo: 'cozinha-1' });
+    const elementos = responder(novasRespostas(), 'elementos', ['paredes-internas']);
+    const g = responder(responder(elementos, 'comodos', { cozinha: 1 }), p.id, {
+      modo: 'medidas', comprimentoM: 3, larguraM: 3, alturaM: 2.6,
+    });
+    const semVao = { quantidade: 0, larguraM: 1, alturaM: 1 };
+    const semVaos = responder(g, 'vaos:cozinha-1', { portas: semVao, janelas: semVao });
+    const o = montar(vazio(), responder(semVaos, 'azulejo:cozinha-1', 1.5), perfil);
+    const cozinha = o.ambientes[0];
+    if (cozinha?.medidas.tipo !== 'comodo' || !o.guia) throw new Error('Faltou a cozinha');
+    expect(cozinha.medidas.peDireitoM).toBe(1.1);
+    expect(respostasDoFormulario(o, p)).toBe(o.guia);
+    const ajustada = { ...cozinha, medidas: { ...cozinha.medidas, peDireitoM: 1.3 } };
+    const base = { ...o, ambientes: [ajustada] };
+    const formulario = respostasDoFormulario(base, p);
+    const tamanho = formulario.comodos[0]?.tamanho;
+    expect(tamanho).toMatchObject({ alturaM: 2.8 });
+    const novo = montar(base, responder(o.guia, p.id, { ...tamanho, larguraM: 4 }), perfil);
+    const ambiente = novo.ambientes[0];
+    if (!ambiente) throw new Error('Faltou a cozinha alterada');
+    expect(areaLiquida(ambiente, 'paredes')).toBe(18.2);
+  });
+
   it('N2: exige paredes e a medida compartilhada pelo teto e pelo piso', () => {
     const quarto = comQuarto().orcamento.guia?.comodos[0];
     if (!quarto) throw new Error('Faltou o quarto');

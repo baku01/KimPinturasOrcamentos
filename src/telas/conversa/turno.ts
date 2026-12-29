@@ -2,7 +2,7 @@
 import { calcular, materiaisPorCor } from '../../calculo';
 import { avisosDaProposta } from '../../guia/consistencia';
 import { pinturaDoComodo } from '../../guia/diagnostico';
-import { areaExterna, dimensoes, REFERENCIAS } from '../../guia/medidas';
+import { ambienteDoComodo, areaExterna, dimensoes, REFERENCIAS, tudoAzulejado } from '../../guia/medidas';
 import { aplicarMudancas, obraParaIA } from '../../guia/mudancas';
 import { novasRespostas, perguntas, type Pergunta } from '../../guia/perguntas';
 import type { RespostasGuia, Tamanho } from '../../guia/tipos';
@@ -49,8 +49,14 @@ export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia 
     const d = dimensoes(c);
     if (!d || m?.tipo !== 'comodo') return g;
     const { comprimentoM, larguraM } = m;
-    // Com azulejo, a altura do ambiente já desconta a parte revestida.
-    const alturaM = c.azulejoAteM ? d.alturaM : m.peDireitoM;
+    let alturaM = c.azulejoAteM ? d.alturaM : m.peDireitoM;
+    if (c.azulejoAteM && !tudoAzulejado(c)) {
+      // A edição avançada ajusta só a faixa acima do azulejo.
+      const original = ambienteDoComodo(c)?.medidas;
+      if (original?.tipo === 'comodo' && original.peDireitoM !== m.peDireitoM) {
+        alturaM = Math.round((m.peDireitoM + c.azulejoAteM) * 100) / 100;
+      }
+    }
     if (
       Object.is(comprimentoM, d.comprimentoM) &&
       Object.is(larguraM, d.larguraM) &&
