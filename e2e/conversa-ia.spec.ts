@@ -2844,8 +2844,11 @@ test('uma mensagem sobre portão de ferro preenche a peça e segue ao PDF sem im
     mensagem,
     pergunta: NOMES.inicio,
   });
-  const { instructions } = JSON.parse(pedidos()[0].corpo) as { instructions?: string };
-  expect(instructions).toMatch(/port(?:ão|ões)/i);
+  const { input } = JSON.parse(pedidos()[0].corpo) as { input: unknown[] };
+  expect(input[0]).toMatchObject({
+    role: 'developer',
+    content: [{ type: 'input_text', text: expect.stringMatching(/port(?:ão|ões)/i) }],
+  });
 
   const acesso = grupo(page, 'Como é para trabalhar lá?');
   await botao(acesso, 'Normal').click();
@@ -2861,12 +2864,17 @@ test('uma mensagem sobre portão de ferro preenche a peça e segue ao PDF sem im
   await verDetalhes(page).click();
   const valor = (await total(page).innerText()).replace(/\s/g, '');
   expect(valor).toMatch(/^R\$[1-9]/);
-  const pdf = await gerarEBaixarPdf(page, secao(page, 'Resultado'), artefato(info, 'proposta-portao-ia.pdf'));
+  const detalhes = secao(page, 'Resultado');
+  const compras = detalhes.locator('#lista-de-compras');
+  await compras.getByText('Lista de compras', { exact: true }).click();
+  await expect(compras.getByRole('listitem').filter({
+    hasText: /^Portões — Material: ferro · Acabamento: esmalte$/,
+  })).toBeVisible();
+  const pdf = await gerarEBaixarPdf(page, detalhes, artefato(info, 'proposta-portao-ia.pdf'));
   const texto = textoDoPdf(pdf.bytes);
   expect(texto).toContain(valor);
-  expect(texto).toMatch(/Port(?:ão|ões)/i);
+  expect(texto).toContain('Portões·Material:ferro·Acabamento:esmalte');
   expect(texto).toMatch(/ferrugem/i);
-  expect(texto).toMatch(/esmalte/i);
   expect(texto).not.toMatch(imovelOuComodo);
   expect(rede.pedidos.filter((p) => p.origem !== ORIGEM.openai)).toEqual([]);
 });

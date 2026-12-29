@@ -197,29 +197,40 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
     const arquivo = await gerarEBaixarPdf(page, resultado, artefato(info, `duas-areas-${etapa}.pdf`));
     return textoDoPdf(arquivo.bytes);
   };
+  const compras = resultado.locator('#lista-de-compras');
+  const itemDoPergolado = compras.getByRole('listitem').filter({
+    hasText: /^Pergolado — Material: madeira · Acabamento: verniz$/,
+  });
   const conferirEstrutura = async (texto: string) => {
     await expect(cartao(estrutura)).toContainText(/antiferrugem/i);
-    expect(texto).toContain('EstruturadeferroMaterial:ferro·Acabamento:esmalteÁreainformada:8m²');
+    await expect(compras.getByRole('listitem').filter({
+      hasText: /^Estrutura de ferro — Material: ferro · Acabamento: esmalte$/,
+    })).toBeVisible();
+    expect(texto).toContain('Estruturadeferro·Material:ferro·Acabamento:esmalteÁreainformada:8m²');
   };
 
   await enviar('Quero envernizar um pergolado de madeira de 12 m² em bom estado e pintar com esmalte uma estrutura de ferro de 8 m² com ferrugem. Acesso normal, sem andaime, o cliente compra tudo.');
   await page.locator('summary').filter({ hasText: /^Ver detalhes$/ }).click();
+  await compras.getByText('Lista de compras', { exact: true }).click();
   await expect(cartao(pergolado)).toContainText(/verniz/i);
+  await expect(itemDoPergolado).toBeVisible();
   await resultado.getByRole('checkbox', { name: 'Mostrar detalhes dos custos' }).check();
   const antes = await pdf('inicial');
   await conferirEstrutura(antes);
-  expect(antes).toContain('PergoladoMaterial:madeira·Acabamento:vernizÁreainformada:12m²');
+  expect(antes).toContain('Pergolado·Material:madeira·Acabamento:vernizÁreainformada:12m²');
   const valorInicial = await total(page).innerText();
 
   await enviar('Corrija o pergolado para 15 m². A estrutura de ferro fica igual.');
   await expect(total(page)).not.toHaveText(valorInicial);
   await expect(cartao(pergolado)).toContainText(/verniz/i);
+  await expect(itemDoPergolado).toBeVisible();
   const corrigido = await pdf('corrigido');
   await conferirEstrutura(corrigido);
-  expect(corrigido).toContain('PergoladoMaterial:madeira·Acabamento:vernizÁreainformada:15m²');
+  expect(corrigido).toContain('Pergolado·Material:madeira·Acabamento:vernizÁreainformada:15m²');
 
   await enviar('Tire só o pergolado. Mantenha a estrutura de ferro.');
   await expect(cartao(pergolado)).toHaveCount(0);
+  await expect(compras.getByRole('listitem').filter({ hasText: /Pergolado/ })).toHaveCount(0);
   await expect(cartao(estrutura)).toBeVisible();
   const restante = await pdf('restante');
   await conferirEstrutura(restante);
