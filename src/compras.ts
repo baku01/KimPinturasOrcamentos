@@ -1,8 +1,7 @@
 // Lista de compras por responsável (docs/orcamento-guiado.md, seção 8). Sem preços.
 import dados from '../docs/pesquisa/dados-referencia.json';
-import { fracao, teto, vezes } from './calculo';
+import { fracao, materiaisPorCor, teto, tintaDeParedeOuTeto, vezes } from './calculo';
 import { quantas } from './equipe';
-import { corDoComodo } from './guia/diagnostico';
 import type { LinhaMaterial, Orcamento, Resultado } from './tipos';
 
 export interface ItemCompra {
@@ -127,71 +126,11 @@ export function quantidadeDe(o: Orcamento, m: LinhaMaterial): string {
   return `cerca de ${quantoPrecisa(m.consumo)} ${m.unidade}`;
 }
 
-// --- Cor ----------------------------------------------------------------------
-
-const COM_COR = new Set(['sinapi:7356', 'sinapi:35692']); // tintas de parede e teto
-
-/** Cor nova escolhida para as paredes do ambiente, ou ''. */
-export function corDoAmbiente(o: Orcamento, ambienteId: string): string {
-  const g = o.guia;
-  if (!g) return '';
-  const comodo = g.comodos.find((c) => c.id === ambienteId);
-  const nome = comodo
-    ? corDoComodo(g, comodo)
-    : g.externas.find((a) => a.id === ambienteId)?.diagnostico?.corNova;
-  return nome?.trim() ?? '';
-}
-
 /** Com o guia, a cor vem das respostas: o "branca" do nome do catálogo sairia errado. */
 export const nomeSemCor = (o: Orcamento, m: LinhaMaterial): string =>
-  o.guia && COM_COR.has(m.insumoId)
+  o.guia && tintaDeParedeOuTeto(m.insumoId)
     ? m.descricao.replace(/\s+branc[ao](?=[\s,]|$)/iu, '')
     : m.descricao;
-
-interface ParteDaCor {
-  rotulo: string; // "parede: Areia"
-  linha: LinhaMaterial; // com o consumo só desta cor
-}
-
-/**
- * A tinta de parede e teto separada por cor, porque na lata não se mistura. Vazio sem guia
- * ou para outro material. Só a quantidade se divide: o preço continua o do total.
- */
-export function porCor(o: Orcamento, r: Resultado, m: LinhaMaterial): ParteDaCor[] {
-  if (!o.guia || !COM_COR.has(m.insumoId)) return [];
-  const cores = new Map<string, { cor: string; locais: Set<string>; litros: number }>();
-  for (const s of o.servicos) {
-    const area = r.areas.find((x) => x.servicoId === s.id)?.areaM2 ?? 0;
-    const litros = s.consumos
-      .filter((c) => c.insumoId === m.insumoId)
-      .reduce((t, c) => t + area * s.demaos * c.porDemaoM2, 0);
-    if (!(litros > 0)) continue;
-    const noTeto = s.superficie === 'teto'; // o teto é sempre branco
-    const nome = noTeto ? 'branca' : corDoAmbiente(o, s.ambienteId) || 'cor a definir';
-    const cor = /^branc[ao]$/iu.test(nome) ? 'branca' : nome;
-    const chave = cor.toLocaleLowerCase('pt-BR');
-    const item = cores.get(chave) ?? { cor, locais: new Set<string>(), litros: 0 };
-    item.locais.add(noTeto ? 'teto' : 'parede');
-    item.litros += litros;
-    cores.set(chave, item);
-  }
-  const lista = [...cores.values()];
-  const total = lista.reduce((t, x) => t + x.litros, 0);
-  return lista
-    .sort((a, b) => Number(!a.locais.has('parede')) - Number(!b.locais.has('parede')))
-    .map(({ cor, locais, litros }) => ({
-      rotulo: `${['parede', 'teto'].filter((l) => locais.has(l)).join(' e ')}: ${cor}`,
-      // Uma cor só leva as embalagens do cálculo.
-      linha:
-        lista.length === 1
-          ? m
-          : {
-              ...m,
-              embalagens: [],
-              consumo: Math.round(((m.consumo * litros) / total) * 10_000) / 10_000,
-            },
-    }));
-}
 
 // --- Ferramentas (docs/pesquisa/estimativas-e-preco.md, 5.2) ------------------
 
@@ -250,25 +189,18 @@ function ferramentas(o: Orcamento, r: Resultado): ItemCompra[] {
 
 /** O que o profissional já tem (`jatem`) não se compra. */
 export function listaDeCompras(o: Orcamento, r: Resultado): ListaDeCompras {
+  const materiais = materiaisPorCor(r);
   const de = (fornecedor: LinhaMaterial['fornecedor']): ItemCompra[] =>
-    r.materiais
+    materiais
       .filter((m) => m.fornecedor === fornecedor)
-      .flatMap((m) => {
-        const cores = porCor(o, r, m);
-        if (cores.length > 0) {
-          return cores.map(({ rotulo, linha }) => ({
-            nome: `${nomeSemCor(o, m)}, ${rotulo}`,
-            quantidade: quantidadeDe(o, linha),
-          }));
-        }
-        // A quantidade da lona já sai em m².
+      .map((m) => {
         const nome = nomeSemCor(o, m);
-        return [
-          {
-            nome: m.insumoId === LONA ? nome.replace(/\s*\(por m²\)$/u, '') : nome,
-            quantidade: quantidadeDe(o, m),
-          },
-        ];
+        return {
+          nome: m.rotulo
+            ? `${nome}, ${m.rotulo}`
+            : m.insumoId === LONA ? nome.replace(/\s*\(por m²\)$/u, '') : nome,
+          quantidade: quantidadeDe(o, m),
+        };
       });
   return {
     clienteCompra: de('cliente'),

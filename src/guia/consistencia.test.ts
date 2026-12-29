@@ -317,6 +317,23 @@ describe('tinta colorida com o preço de tabela', () => {
     expect(tem(orcamento(), 'tinta-colorida')).toBe(avisa);
   });
 
+  it('a cotação por tamanho ainda avisa sobre o preço da branca', () => {
+    const o = pintado('Azul');
+    for (const i of o.insumos) {
+      for (const e of i.embalagens) {
+        e.preco.origem = { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' };
+      }
+    }
+    expect(tem(o, 'tinta-colorida')).toBe(true);
+    expect(tem(comPrecos(o), 'tinta-colorida')).toBe(false);
+    for (const i of o.insumos) {
+      for (const e of i.embalagens) {
+        e.preco.origem = { tipo: 'loja', nome: 'Loja fictícia', url: null, data: '2000-01-01' };
+      }
+    }
+    expect(tem(o, 'tinta-colorida')).toBe(false);
+  });
+
   it('abre o item da tinta', () => {
     const alerta = alertas(pintado('Areia')).find((a) => a.id === 'tinta-colorida');
     expect(alerta).toMatchObject({

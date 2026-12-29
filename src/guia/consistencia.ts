@@ -4,11 +4,11 @@
 // `acao.alvo`: em 'incluir-servico', "catalogoId:ambienteId:superficie"; em 'abrir-pergunta', o
 // id da pergunta; em 'abrir-item', o id do serviço ou insumo, 'valor' (valor final) ou 'dias'
 // (apagar `equipe.diasInformados`, voltando aos dias calculados).
-import { calcular } from '../calculo';
+import { calcular, materiaisPorCor } from '../calculo';
 import { estimarKmIdaVolta } from '../deslocamento';
 import { CATALOGO, jaTemServico } from '../padroes';
 import type { Coordenadas, Orcamento, Resultado, Superficie } from '../tipos';
-import { DEMAOS_POR_COR, corDoComodo } from './diagnostico';
+import { DEMAOS_POR_COR } from './diagnostico';
 import { areaDoPiso } from './medidas';
 import { alvosDoGuia, servicosDoAlvo, type Alvo } from './montar';
 import type { Condicao } from './tipos';
@@ -22,7 +22,6 @@ export interface Alerta {
 
 const FITA = 'sinapi:12815';
 const LIXA = 'sinapi:3767';
-const TINTAS_BRANCAS = ['sinapi:7356', 'sinapi:35692']; // o preço de tabela é o da branca
 const ALTURA_DE_BALANCIM_M = 6; // hipótese
 const LINHA_RETA_LONGE_KM = 30; // hipótese
 const PREPAROS = [
@@ -42,6 +41,33 @@ const PINTURAS = ['pintura-parede-interna', 'pintura-teto', 'pintura-parede-exte
 const nomeDoServico = (id: string): string => CATALOGO.find((s) => s.id === id)?.nome ?? id;
 
 const decimal = (dias: number): string => dias.toLocaleString('pt-BR');
+
+export function exclusoesPorUmidade(o: Orcamento): string[] {
+  const g = o.guia;
+  if (!g || g.consertoAntes) return [];
+  return alvosDoGuia(g)
+    .filter((a) => a.diagnostico.condicoes.some((c) => c.condicao === 'umidade'))
+    .map(({ ambienteId, onde }) => {
+      const comodo = g.comodos.find((c) => c.id === ambienteId);
+      const externa = g.externas.find((a) => a.id === ambienteId);
+      const nome = (comodo?.nome || externa?.nome || ambienteId).toLocaleLowerCase('pt-BR');
+      const artigo = externa?.elemento === 'paredes-externas'
+        ? 'das'
+        : /^(sala|cozinha|garagem|fachada|outra)\b/u.test(nome) ? 'da' : 'do';
+      const parte = onde === 'teto' ? 'do teto ' : onde === 'parede' ? 'das paredes ' : '';
+      return `Não inclui a pintura ${parte}${artigo} ${nome}: antes é preciso consertar a umidade.`;
+    });
+}
+
+const AVISO_DE_CUSTO = 'Esse valor não cobre os custos e a sua diária.';
+const abaixoDoCusto = (o: Orcamento, r: Resultado): boolean =>
+  o.valorFinal !== undefined && o.valorFinal !== null && o.valorFinal < r.minimo;
+
+export function avisosDaProposta(o: Orcamento, r: Resultado): string[] {
+  const avisos = exclusoesPorUmidade(o);
+  if (abaixoDoCusto(o, r)) avisos.push(AVISO_DE_CUSTO);
+  return avisos;
+}
 
 /** `base` é de onde o profissional sai; sem ela não se sabe se a obra é longe. */
 export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null): Alerta[] {
@@ -243,34 +269,17 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
     });
   }
 
-  const coloridos = alvos.filter((a) => {
-    // A cor é a das paredes: o teto só conta quando é o único que se pinta por dentro.
-    if (a.superficie === 'teto' && g?.elementos.includes('paredes-internas')) return false;
-    const comodo = g?.comodos.find((c) => c.id === a.ambienteId);
-    const cor = (g && comodo ? corDoComodo(g, comodo) : a.diagnostico.corNova)?.trim() ?? '';
-    return cor !== '' && !/^branc[oa]\b/i.test(cor);
-  });
-  const usa = (insumoId: string): boolean =>
-    coloridos.some((a) =>
-      o.servicos.some(
-        (s) =>
-          s.ambienteId === a.ambienteId &&
-          s.superficie === a.superficie &&
-          s.consumos.some((c) => c.insumoId === insumoId),
-      ),
-    );
-  const deTabela = r.materiais.find(
+  const colorida = materiaisPorCor(r).find(
     (m) =>
-      TINTAS_BRANCAS.includes(m.insumoId) &&
+      m.cor && !/^branc[oa]\b/i.test(m.cor) &&
       m.fornecedor === 'profissional' &&
-      m.embalagens.some((e) => e.origem.tipo === 'referencia') &&
-      usa(m.insumoId),
+      m.embalagens.some((e) => e.origem.tipo === 'referencia' || e.origem.tipo === 'ia'),
   );
-  if (deTabela) {
+  if (colorida) {
     sugerir(
       'tinta-colorida',
-      'O preço da tabela é de tinta branca. Tinta colorida pode custar mais: confira na loja.',
-      { rotulo: 'Ver preço', tipo: 'abrir-item', alvo: deTabela.insumoId },
+      'O preço é de tinta branca. Tinta colorida pode custar mais: confira na loja.',
+      { rotulo: 'Ver preço', tipo: 'abrir-item', alvo: colorida.insumoId },
     );
   }
 
@@ -289,8 +298,8 @@ export function verificar(o: Orcamento, r: Resultado, base?: Coordenadas | null)
     sugerir('equipe', 'É gente demais para o espaço: todos recebem e o prazo não diminui.');
   }
 
-  if (o.valorFinal !== undefined && o.valorFinal !== null && o.valorFinal < r.minimo) {
-    sugerir('valor', 'Esse valor não cobre os custos e a sua diária.', {
+  if (abaixoDoCusto(o, r)) {
+    sugerir('valor', AVISO_DE_CUSTO, {
       rotulo: 'Rever o valor',
       tipo: 'abrir-item',
       alvo: 'valor',

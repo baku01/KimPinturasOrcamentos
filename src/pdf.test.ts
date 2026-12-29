@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calcular } from './calculo';
 import { aplicarDeslocamento } from './deslocamento';
+import { avisosDaProposta } from './guia/consistencia';
 import { adicionarServico, aplicarRegiao, novoOrcamento } from './padroes';
 import {
   baixarArquivo,
@@ -262,6 +263,7 @@ describe('proposta ao cliente', () => {
     const o = orcamento();
     o.servicos = o.servicos.map((s) => ({
       ...s,
+      catalogoId: 'pintura-parede-interna',
       consumos: [{ insumoId: 'sinapi:7356', porDemaoM2: 1 }],
     }));
     o.insumos = o.insumos.map((i) => ({
@@ -396,6 +398,67 @@ describe('proposta ao cliente', () => {
     respondidas: [],
     descartados: [],
   };
+
+  it('o PDF detalhado atribui cada galão à sua cor e a proposta cobra os dois', () => {
+    const o = doisComodos();
+    o.guia = { ...respostas, comodos: [comodoDoGuia('c1', 'Areia'), comodoDoGuia('c2', 'Azul')] };
+    o.ambientes = o.ambientes.map((a) => ({
+      ...a, medidas: { tipo: 'direto', paredesM2: 7, tetoM2: null },
+    }));
+    o.servicos = o.servicos.filter((s) => s.catalogoId === 'pintura-parede-interna').map((s) => ({
+      ...s, consumos: [{ insumoId: 'sinapi:7356', porDemaoM2: 0.11425 }],
+    }));
+    o.insumos = [{
+      id: 'sinapi:7356', nome: 'Tinta branca', unidade: 'L', perdaPct: 0,
+      embalagens: [{ id: 'galao', tamanho: 3.6, preco: digitado(9000) }],
+    }];
+    const t = detalhado(o);
+    for (const cor of ['Areia', 'Azul']) {
+      expect(t).toContain(`parede: ${cor} – 1 galão de 3,6 L (precisa de 1,6 L)`);
+    }
+    expect(t.filter((x) => x === '1 × embalagem de 3,6 L a R$ 90,00')).toHaveLength(2);
+    expect(documento(o)).toContain('R$ 180,00');
+  });
+
+  it('só o teto pintado leva a cor do cômodo na proposta, na lista e no detalhado', () => {
+    const o = quarto();
+    o.guia = { ...respostas, elementos: ['tetos'], comodos: [comodoDoGuia('c1', 'Azul céu')] };
+    o.servicos = [servico('teto', {
+      catalogoId: 'pintura-teto', superficie: 'teto',
+      consumos: [{ insumoId: 'sinapi:7356', porDemaoM2: 0.1 }],
+    })];
+    o.insumos = orcamento().insumos.map((i) => ({ ...i, id: 'sinapi:7356' }));
+    o.extras = orcamento().extras;
+    expect(documento(o)).toContain('Cor: Azul céu');
+    expect(detalhado(o)).toContain('teto: Azul céu – 1 lata de 10 L (precisa de 1,8 L)');
+    expect(textos(montarLista(o, calcular(o), HOJE).content)).toContain(
+      'Tinta fictícia, teto: Azul céu: 1 lata de 10 L (precisa de 1,8 L)',
+    );
+  });
+
+  it('identifica o teto excluído na proposta e reserva o alerta de custo ao profissional', () => {
+    const o = quarto();
+    o.guia = {
+      ...respostas,
+      elementos: ['paredes-internas', 'tetos'],
+      paredes: null,
+      teto: 'umidade',
+      consertoAntes: false,
+      comodos: [{ ...comodoDoGuia('c1', ''), tipo: 'banheiro', nome: 'Banheiro' }],
+    };
+    o.ambientes = o.ambientes.map((a) => ({ ...a, nome: 'Banheiro' }));
+    o.servicos = o.servicos.filter((s) => s.superficie !== 'teto');
+    o.extras = orcamento().extras;
+    o.valorFinal = 1000;
+    const fora = 'Não inclui a pintura do teto do banheiro: antes é preciso consertar a umidade.';
+    const custo = 'Esse valor não cobre os custos e a sua diária.';
+    expect(avisosDaProposta(o, calcular(o))).toEqual([fora, custo]);
+    expect(documento(o)).toContain(fora);
+    expect(documento(o)).not.toContain(custo);
+    o.guia.consertoAntes = true;
+    o.valorFinal = calcular(o).minimo;
+    expect(avisosDaProposta(o, calcular(o))).toEqual([]);
+  });
 
   it('avisa da umidade, da medida aproximada e diz a cor', () => {
     const o = quarto();

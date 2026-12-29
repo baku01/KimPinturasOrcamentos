@@ -396,39 +396,52 @@ export function removerServico(o: Orcamento, servicoId: string): Orcamento {
   };
 }
 
-const substituivel = (preco: Preco): boolean =>
-  preco.centavos === null || preco.origem?.tipo === 'referencia';
+const cidadeNormalizada = (cidade: string): string =>
+  cidade.trim().replace(/\s+/gu, ' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export function aplicarRegiao(o: Orcamento, r: Regiao): Orcamento {
+  const mudou =
+    o.regiao === null || o.regiao.uf !== r.uf ||
+    cidadeNormalizada(o.regiao.cidade) !== cidadeNormalizada(r.cidade);
+  const vencido = (p: Preco): boolean => mudou && p.origem?.tipo === 'ia';
+  const substituivel = (p: Preco): boolean =>
+    p.centavos === null || p.origem?.tipo === 'referencia' || vencido(p);
   return {
     ...o,
     regiao: r,
     insumos: o.insumos.map((insumo) => {
-      if (!dados.insumos.some((i) => idSinapi(i.sinapi_codigo) === insumo.id)) return insumo;
-      return {
-        ...insumo,
-        embalagens: insumo.embalagens.map((embalagem) => {
-          if (!substituivel(embalagem.preco)) return embalagem;
-          // A referência é por unidade: só vale para a embalagem de tamanho 1.
-          if (embalagem.tamanho === 1) {
-            return { ...embalagem, preco: precoDoInsumo(insumo.id, r.uf) };
-          }
-          return embalagem.preco.origem?.tipo === 'referencia'
-            ? { ...embalagem, preco: semPreco() }
-            : embalagem;
-        }),
-      };
+      const conhecido = dados.insumos.some((i) => idSinapi(i.sinapi_codigo) === insumo.id);
+      // Se só havia latas cotadas, reaproveita uma linha para a referência por unidade.
+      const repor = conhecido && !insumo.embalagens.some((e) => e.tamanho === 1)
+        ? insumo.embalagens.find((e) => vencido(e.preco))
+        : undefined;
+      const embalagens = insumo.embalagens.map((e) => {
+        if (!substituivel(e.preco)) return e;
+        if (e === repor) {
+          return { ...e, tamanho: 1, preco: precoDoInsumo(insumo.id, r.uf) };
+        }
+        if (conhecido && e.tamanho === 1) return { ...e, preco: precoDoInsumo(insumo.id, r.uf) };
+        return vencido(e.preco) || (conhecido && e.preco.origem?.tipo === 'referencia')
+          ? { ...e, preco: semPreco() }
+          : e;
+      });
+      return { ...insumo, embalagens };
     }),
-    extras: o.extras.map((extra) =>
-      extra.catalogoId !== undefined &&
-      temReferencia(extra.catalogoId) &&
-      substituivel(extra.preco)
-        ? { ...extra, preco: precoDoExtra(extra.catalogoId, r.uf) }
-        : extra,
+    servicos: o.servicos.map((s) =>
+      s.maoDeObra.modo === 'm2' && vencido(s.maoDeObra.preco)
+        ? { ...s, maoDeObra: { ...s.maoDeObra, preco: semPreco() } }
+        : s,
     ),
+    extras: o.extras.map((extra) => {
+      const id = extra.catalogoId;
+      if (id && temReferencia(id) && substituivel(extra.preco)) {
+        return { ...extra, preco: precoDoExtra(id, r.uf) };
+      }
+      return vencido(extra.preco) ? { ...extra, preco: semPreco() } : extra;
+    }),
     funcoes: o.funcoes.map((funcao) => {
       const conhecida = dados.mao_de_obra.some((m) => idSinapi(m.sinapi_codigo) === funcao.id);
-      return conhecida && substituivel(funcao.precoHora)
+      return (conhecida && substituivel(funcao.precoHora)) || vencido(funcao.precoHora)
         ? { ...funcao, precoHora: precoDaFuncao(funcao.id, r.uf) }
         : funcao;
     }),

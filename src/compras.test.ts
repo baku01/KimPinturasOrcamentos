@@ -1,6 +1,6 @@
 // Valores fictícios, conferidos à mão.
 import { describe, expect, it } from 'vitest';
-import { calcular } from './calculo';
+import { calcular, materiaisPorCor } from './calculo';
 import { listaDeCompras, textoDaLista } from './compras';
 import type { Embalagem, Insumo, Orcamento, Servico, Unidade } from './tipos';
 
@@ -158,7 +158,10 @@ describe('lista de compras', () => {
       vaos: [],
     });
     const pintar = (id: string, ambienteId: string, superficie: Servico['superficie']) =>
-      pintura([['sinapi:7356', 0.1]], { id, ambienteId, superficie });
+      pintura([['sinapi:7356', 0.1]], {
+        id, ambienteId, superficie,
+        catalogoId: superficie === 'teto' ? 'pintura-teto' : 'pintura-parede-interna',
+      });
     return {
       ...orcamento(
         [pintar('a', 'a', 'paredes'), pintar('t', 'a', 'teto'), pintar('b', 'b', 'paredes')],
@@ -190,7 +193,36 @@ describe('lista de compras', () => {
   };
   const linhas = (o: Orcamento) => lista(o).euCompro.map((i) => `${i.nome}: ${i.quantidade}`);
 
-  it('separa a tinta por cor, com as latas de cada uma, sem mudar o preço', () => {
+  it('cobra os dois galões da lista, mas no salvo v1 sem cor continua um só', () => {
+    const o = coresDe('Areia', 'Azul');
+    o.versao = 2;
+    o.ambientes = o.ambientes.map((a) => ({
+      ...a, medidas: { tipo: 'direto', paredesM2: 7, tetoM2: null },
+    }));
+    o.servicos = o.servicos.filter((s) => s.superficie === 'paredes').map((s) => ({
+      ...s, demaos: 2, consumos: [{ insumoId: 'sinapi:7356', porDemaoM2: 0.11425 }],
+    }));
+    o.insumos = o.insumos.map((i) => ({ ...i, embalagens: [lata(3.6, 9000)] }));
+    const r = calcular(o);
+    expect(r.total).toBe(18_000);
+    expect(r.materiais).toHaveLength(1);
+    expect(r.materiais[0]?.embalagens).toMatchObject([
+      { tamanho: 3.6, quantidade: 2, subtotal: 18_000 },
+    ]);
+    expect(materiaisPorCor(r)).toMatchObject(['Areia', 'Azul'].map((cor) => ({
+      cor, consumo: 1.5995, subtotal: 9000, embalagens: [{ tamanho: 3.6, quantidade: 1 }],
+    })));
+    expect(linhas(o)).toEqual(['Areia', 'Azul'].map(
+      (cor) => `Tinta premium fosca, parede: ${cor}: 1 galão de 3,6 L (precisa de 1,6 L)`,
+    ));
+
+    const v1 = { ...o, versao: 1 as const };
+    delete v1.guia;
+    expect(calcular(v1).total).toBe(9000);
+    expect(linhas(v1)).toEqual(['Tinta premium branca fosca: 1 galão de 3,6 L (precisa de 3,2 L)']);
+  });
+
+  it('separa a tinta por cor e soma os litros inteiros ao preço unitário', () => {
     const o = coresDe('Areia', 'Gelo');
     expect(linhas(o)).toEqual([
       'Tinta premium fosca, parede: Areia: 3 galões de 3,6 L (precisa de 10 L)',

@@ -1,15 +1,15 @@
 import type { Content, TableCell, TDocumentDefinitions, TVirtualFileSystem } from 'pdfmake/interfaces';
-import { calcular } from './calculo';
+import { calcular, materiaisPorCor, type MaterialPorCor } from './calculo';
 import {
   GRUPOS_DA_LISTA,
-  corDoAmbiente,
   enumerar,
   listaDeCompras,
   nomeSemCor,
-  porCor,
   quantidadeDe,
   quantoPrecisa,
 } from './compras';
+import { exclusoesPorUmidade } from './guia/consistencia';
+import { pinturaDoComodo } from './guia/diagnostico';
 import { tudoAzulejado } from './guia/medidas';
 import { alvosDoGuia } from './guia/montar';
 import type { Condicao, Imovel } from './guia/tipos';
@@ -17,7 +17,6 @@ import type {
   Ambiente,
   Centavos,
   Linha,
-  LinhaMaterial,
   Orcamento,
   Resultado,
   Servico,
@@ -308,8 +307,11 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     const servicos = o.servicos.filter((s) => s.ambienteId === a.id);
     if (servicos.length === 0) continue;
     const linhas = detalhado ? linhasDetalhadas(r, servicos) : frases(servicos);
-    const pintaParede = servicos.some((s) => s.superficie === 'paredes' || s.superficie === 'area');
-    const cor = pintaParede ? caber(corDoAmbiente(o, a.id)) : '';
+    const pintura = pinturaDoComodo(o, a.id);
+    const externa = servicos.some((s) => s.catalogoId === 'pintura-parede-externa')
+      ? o.guia?.externas.find((x) => x.id === a.id)?.diagnostico?.corNova
+      : null;
+    const cor = caber(externa ?? pintura.paredes ?? pintura.teto ?? '');
     const chave = detalhado ? a.id : JSON.stringify([linhas, cor]);
     const entrada = entradas.get(chave);
     if (entrada) entrada.nomes.push(a.nome);
@@ -425,17 +427,14 @@ export const podeDetalhar = (o: Orcamento, r: Resultado): boolean =>
 
 function linhaMaterial(
   o: Orcamento,
-  r: Resultado,
-  m: LinhaMaterial,
+  m: MaterialPorCor,
 ): { descricao: Content[]; valor: string } {
-  const cores = porCor(o, r, m);
-  const necessario =
-    cores.length > 0
-      ? cores.map(({ rotulo, linha }) => `${rotulo} – ${quantidadeDe(o, linha)}`)
-      : [`Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`];
+  const necessario = m.rotulo
+    ? `${m.rotulo} – ${quantidadeDe(o, m)}`
+    : `Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`;
   const descricao: Content[] = [
     { text: caber(nomeSemCor(o, m)), bold: true },
-    ...necessario.map((texto) => ({ text: caber(texto), style: 'detalhe' })),
+    { text: caber(necessario), style: 'detalhe' },
   ];
   if (m.fornecedor === 'cliente') {
     descricao.push('Comprado pelo cliente');
@@ -479,7 +478,9 @@ function custosDetalhados(o: Orcamento, r: Resultado): Content[] {
   linhas.push(['Mão de obra', maoDeObraDetalhada(o, r)]);
 
   return [
-    ...(r.materiais.length > 0 ? [secao('Materiais'), tabela(r.materiais.map((m) => linhaMaterial(o, r, m)))] : []),
+    ...(r.materiais.length > 0
+      ? [secao('Materiais'), tabela(materiaisPorCor(r).map((m) => linhaMaterial(o, m)))]
+      : []),
     ...(extras.length > 0
       ? [secao('Equipamentos e outros'), tabela(extras.map(linhaDeExtra))]
       : []),
@@ -561,7 +562,9 @@ export function montarDocumento(
     ...ambientes(o, r, detalhado),
     ...tambemIncluido(o, !detalhado),
   );
-  if (vistas.has('umidade')) {
+  const exclusoes = exclusoesPorUmidade(o);
+  if (exclusoes.length > 0) content.push(...exclusoes);
+  else if (vistas.has('umidade')) {
     content.push(
       'O conserto da umidade não está incluído e precisa ser feito antes da pintura.',
     );

@@ -1,4 +1,5 @@
 import { diasDeSecagem, ehFuncaoDeAjudante, planejar, quantas } from './equipe';
+import { pinturaDoComodo } from './guia/diagnostico';
 import type {
   Ambiente,
   Centavos,
@@ -6,12 +7,32 @@ import type {
   Insumo,
   Linha,
   LinhaMaterial,
+  Orcamento,
   Origem,
   Preco,
   Resultado,
   Servico,
   Superficie,
 } from './tipos';
+
+export interface MaterialPorCor extends LinhaMaterial {
+  cor: string | null; // null sem divisão, '' a definir
+  rotulo: string;
+}
+
+interface MaterialCalculado extends LinhaMaterial {
+  cores?: MaterialPorCor[];
+}
+
+export interface ResultadoCalculo extends Resultado {
+  materiais: MaterialCalculado[];
+}
+
+export function materiaisPorCor(r: Resultado): MaterialPorCor[] {
+  return r.materiais.flatMap(
+    (m: MaterialCalculado) => m.cores ?? [{ ...m, cor: null, rotulo: '' }],
+  );
+}
 
 // Limites contra entrada absurda: acima deles o item vira pendência de dado.
 const MAX_METROS = 10_000;
@@ -346,8 +367,46 @@ function areaDeTrabalho(e: EntradaCalculo): Fracao {
   return total;
 }
 
+export const tintaDeParedeOuTeto = (id: string): boolean =>
+  id === 'sinapi:7356' || id === 'sinapi:35692';
+
+interface ConsumoDaCor {
+  cor: string;
+  locais: Set<string>;
+  liquido: Fracao;
+}
+
+function juntarEmbalagens(cores: MaterialPorCor[]): LinhaMaterial['embalagens'] {
+  const porTamanho = new Map<number, LinhaMaterial['embalagens'][number]>();
+  for (const cor of cores) {
+    for (const lata of cor.embalagens) {
+      const soma = porTamanho.get(lata.tamanho);
+      if (soma) {
+        soma.quantidade += lata.quantidade;
+        soma.subtotal += lata.subtotal;
+      } else porTamanho.set(lata.tamanho, { ...lata });
+    }
+  }
+  return [...porTamanho.values()].sort((a, b) => b.tamanho - a.tamanho);
+}
+
+function acumularCor(cores: Map<string, ConsumoDaCor>, o: Orcamento, s: Servico, qtd: Fracao) {
+  const local = s.superficie === 'teto' ? 'teto' : 'parede';
+  const externa = o.guia?.externas.find((a) => a.id === s.ambienteId);
+  const pintura = pinturaDoComodo(o, s.ambienteId);
+  const nome = externa
+    ? externa.diagnostico?.corNova?.trim()
+    : local === 'teto' ? pintura.teto : pintura.paredes;
+  const cor = /^branc[ao]$/iu.test(nome ?? '') ? 'branca' : (nome ?? '');
+  const chave = cor.toLocaleLowerCase('pt-BR');
+  const item = cores.get(chave) ?? { cor, locais: new Set<string>(), liquido: ZERO };
+  item.locais.add(local);
+  item.liquido = somar(item.liquido, qtd);
+  cores.set(chave, item);
+}
+
 /** O que o cálculo tira das respostas, numa escala de áreas (1, ou 1 + incerteza). */
-function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
+function custear(e: EntradaCalculo | Orcamento, escala: Fracao, pender: Pender) {
   const { equipe } = e;
   const horasFixas = e.horasFixas ?? [];
   if (e.servicos.length === 0 && e.extras.length === 0 && horasFixas.length === 0) {
@@ -356,6 +415,7 @@ function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
 
   const areas: Resultado['areas'] = [];
   const consumos = new Map<string, Fracao>();
+  const porCor = new Map<string, Map<string, ConsumoDaCor>>();
   const horas = new Map<string, Fracao>();
   const horasPorServico: Resultado['horasPorServico'] = [];
   const porM2: Linha[] = [];
@@ -403,7 +463,13 @@ function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
         pender(servico.id, `${descricao}: confira o consumo de material`, 'dado');
         continue;
       }
-      acumular(consumos, c.insumoId, vezes(areaDemaos, fracao(c.porDemaoM2)));
+      const qtd = vezes(areaDemaos, fracao(c.porDemaoM2));
+      acumular(consumos, c.insumoId, qtd);
+      if ('guia' in e && e.guia && tintaDeParedeOuTeto(c.insumoId)) {
+        const cores = porCor.get(c.insumoId) ?? new Map<string, ConsumoDaCor>();
+        acumularCor(cores, e, servico, qtd);
+        porCor.set(c.insumoId, cores);
+      }
     }
 
     if (servico.maoDeObra.modo === 'm2') {
@@ -454,8 +520,8 @@ function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
     }
   }
 
-  // Materiais: soma de todos os ambientes antes de converter em embalagens.
-  const materiais: LinhaMaterial[] = [];
+  // Ambientes da mesma cor compartilham as latas, cores diferentes não.
+  const materiais: MaterialCalculado[] = [];
   for (const insumo of e.insumos) {
     const liquido = consumos.get(insumo.id);
     if (!liquido) continue;
@@ -463,14 +529,45 @@ function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
       pender(insumo.id, `${insumo.nome}: confira a perda`, 'dado');
       continue;
     }
-    const comPerda = vezes(liquido, dividir(somar(fracao(100), fracao(insumo.perdaPct)), fracao(100)));
-    const consumo = arredondar(comPerda, 4);
+    const fator = dividir(somar(fracao(100), fracao(insumo.perdaPct)), fracao(100));
+    const consumo = arredondar(vezes(liquido, fator), 4);
     if (consumo === 0) continue;
     if (consumo > MAX_QUANTIDADE) {
       pender(insumo.id, `${insumo.nome}: quantidade grande demais`, 'dado');
       continue;
     }
-    materiais.push(linhaMaterial(insumo, consumo, pender));
+    const grupos = porCor.get(insumo.id);
+    if (!grupos) {
+      materiais.push(linhaMaterial(insumo, consumo, pender));
+      continue;
+    }
+    const cores: MaterialPorCor[] = [];
+    const ordenados = [...grupos.values()].sort(
+      (a, b) => Number(b.locais.has('parede')) - Number(a.locais.has('parede')),
+    );
+    for (const grupo of ordenados) {
+      const litros = arredondar(vezes(grupo.liquido, fator), 4);
+      if (litros === 0) continue;
+      const locais = ['parede', 'teto'].filter((l) => grupo.locais.has(l)).join(' e ');
+      cores.push({
+        ...linhaMaterial(insumo, litros, pender),
+        cor: grupo.cor,
+        rotulo: `${locais}: ${grupo.cor || 'cor a definir'}`,
+      });
+    }
+    const primeira = cores[0];
+    if (!primeira) continue;
+    materiais.push({
+      insumoId: insumo.id,
+      descricao: insumo.nome,
+      unidade: insumo.unidade,
+      fornecedor: primeira.fornecedor,
+      consumo,
+      embalagens: juntarEmbalagens(cores),
+      subtotal: cores.some((c) => c.subtotal === null) ? null : somaConhecida(cores),
+      estimativa: cores.some((c) => c.estimativa),
+      cores,
+    });
   }
 
   // Com equipe, o que se paga são diárias: o preço por hora não entra.
@@ -601,7 +698,7 @@ function custear(e: EntradaCalculo, escala: Fracao, pender: Pender) {
   };
 }
 
-export function calcular(e: EntradaCalculo): Resultado {
+export function calcular(e: EntradaCalculo | Orcamento): ResultadoCalculo {
   const pendencias = new Map<string, Pendencia>();
   const pender: Pender = (itemId, descricao, motivo) => {
     pendencias.set(`${motivo}:${itemId}`, { itemId, descricao, motivo });

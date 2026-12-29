@@ -86,8 +86,11 @@ const comPrecoDoInsumo = (o: Orcamento, id: string, preco: Preco): Orcamento => 
 const PRECOS_DO_USUARIO: Preco[] = [
   { centavos: 111, origem: { tipo: 'digitado', data: '2000-01-01' } },
   { centavos: 222, origem: { tipo: 'loja', nome: 'Loja fictícia', url: null, data: '2000-01-01' } },
-  { centavos: 333, origem: { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' } },
 ];
+const COTADO: Preco = {
+  centavos: 333,
+  origem: { tipo: 'ia', provedor: 'openai', url: null, data: '2000-01-01' },
+};
 
 const congelar = <T>(valor: T): T => {
   if (typeof valor === 'object' && valor !== null) {
@@ -235,7 +238,7 @@ describe('adicionarServico', () => {
     expect(o.funcoes).toHaveLength(2);
   });
 
-  it.each(PRECOS_DO_USUARIO)('não troca preço que já está no orçamento (%o)', (preco) => {
+  it.each([...PRECOS_DO_USUARIO, COTADO])('não troca preço que já está no orçamento (%o)', (preco) => {
     const primeiro = adicionarServico(orcamento('SP'), 'pintura-parede-interna', 'sala', 'paredes');
     const editado = comPrecoDoInsumo(primeiro, 'sinapi:7356', preco);
     const depois = adicionarServico(editado, 'pintura-teto', 'sala', 'teto');
@@ -415,6 +418,29 @@ describe('aplicarRegiao', () => {
     expect(depois.funcoes.map((f) => f.precoHora)).toEqual([preco, preco]);
   });
 
+  it('só perde a cotação quando muda a cidade ou a UF', () => {
+    const o = comPrecoDoInsumo(comServico('SP'), 'sinapi:7356', COTADO);
+    o.insumos = o.insumos.map((i) => ({
+      ...i,
+      embalagens: [...i.embalagens, { id: 'galao', tamanho: 3.6, preco: COTADO }],
+    }));
+    o.funcoes = o.funcoes.map((f) => ({ ...f, precoHora: COTADO }));
+    const mesma = aplicarRegiao(o, {
+      cidade: ' CIDADE  FICTICIA ', uf: 'SP', coords: { lat: -23, lon: -46 },
+    });
+    expect(mesma.insumos).toEqual(o.insumos);
+    expect(mesma.funcoes).toEqual(o.funcoes);
+    for (const r of [{ ...regiao('SP'), cidade: 'Outra cidade' }, regiao('AC')]) {
+      const depois = aplicarRegiao(mesma, r);
+      const tabela = comServico(r.uf);
+      expect(depois.insumos[0]?.embalagens.map((e) => e.preco)).toEqual([
+        precoDoInsumo(tabela, 'sinapi:7356'), { centavos: null, origem: null },
+      ]);
+      expect(depois.funcoes).toEqual(tabela.funcoes);
+      expect(calcular(depois).total).toBe(calcular(tabela).total);
+    }
+  });
+
   it('UF sem preço publicado deixa pendente, sem manter o da UF anterior', () => {
     let o = adicionarServico(orcamento('SP'), 'impermeabilizante', 'pano', 'area');
     expect(precoDoInsumo(o, 'sinapi:135')?.centavos).toBe(326);
@@ -522,7 +548,7 @@ describe('extras sugeridos', () => {
   });
 
   it('aplicarRegiao atualiza pendente e referência, e preserva o resto', () => {
-    const doUsuario = PRECOS_DO_USUARIO.map((preco) => ({
+    const doUsuario = [...PRECOS_DO_USUARIO, COTADO].map((preco) => ({
       ...novoExtra('andaime-fachada-aluguel', null),
       preco,
     }));
@@ -543,8 +569,9 @@ describe('extras sugeridos', () => {
     };
     const depois = aplicarRegiao(o, regiao('AC'));
 
-    expect(depois.extras.map((e) => e.preco.centavos)).toEqual([3075, 2156, 111, 222, 333, null]);
-    expect(depois.extras.slice(2)).toEqual(o.extras.slice(2));
+    expect(depois.extras.map((e) => e.preco.centavos)).toEqual([3075, 2156, 111, 222, 3075, null]);
+    expect(depois.extras.slice(2, 4)).toEqual(o.extras.slice(2, 4));
+    expect(depois.extras[5]).toEqual(livre);
   });
 });
 
