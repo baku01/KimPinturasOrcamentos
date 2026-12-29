@@ -4,6 +4,7 @@ import type { Loja, Orcamento } from '../../tipos';
 import { CampoEscolha } from '../campos';
 import { dominio, focar, mensagemDeErro, numero, useOnline } from '../comum';
 import type { OrigemDaPosicao } from '../Localizar';
+import { CreditoMapa } from '../Privacidade';
 
 const RAIOS_KM = [5, 10, 20];
 
@@ -99,6 +100,7 @@ export function Lojas({
           </button>
         )}
       </div>
+      <p className="nota">A busca de lojas envia a localização ao Overpass, serviço de mapas.</p>
       <p role="status" className="nota">{buscando ? 'Buscando lojas…' : aviso}</p>
 
       {lojas && lojas.length > 0 ? (
@@ -109,6 +111,9 @@ export function Lojas({
                 <option key={i.id} value={i.nome}>{i.nome}</option>
               ))}
             </CampoEscolha>
+          ) : null}
+          {o.insumos.length > 0 ? (
+            <p className="nota">Buscar preço abre o DuckDuckGo e pode enviar a cidade.</p>
           ) : null}
           <p className="nota">
             Distâncias em linha reta, {DE_ONDE[peloCentro ? 'cidade' : (origem ?? 'desconhecida')]}.
@@ -152,10 +157,7 @@ export function Lojas({
       ) : null}
 
       <p className="nota">
-        Dados das lojas:{' '}
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
-          © colaboradores do OpenStreetMap
-        </a>
+        Dados das lojas: <CreditoMapa />
       </p>
     </section>
   );

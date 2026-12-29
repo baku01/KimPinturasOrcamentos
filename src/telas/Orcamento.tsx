@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { enderecoDeEdicao } from './historico';
 import {
   apagarRascunho,
   excluir,
@@ -15,7 +16,6 @@ import type { Coordenadas, Loja, Orcamento } from '../tipos';
 import {
   AVISO_IOS,
   anunciar,
-  hojeIso,
   irAte,
   marcarSemRascunho,
   medirBarra,
@@ -43,7 +43,7 @@ interface Inicial {
 
 function carregar(id: string | null): Inicial | null {
   if (id === null) {
-    const o = novoOrcamento(hojeIso(), lerConfig().prestador);
+    const o = novoOrcamento(new Date().toISOString(), lerConfig().prestador);
     return { o, salvo: false, alterado: false };
   }
   const salvo = obter(id);
@@ -52,8 +52,14 @@ function carregar(id: string | null): Inicial | null {
   return salvo ? { o: salvo, salvo: true, alterado: false } : null;
 }
 
-export function TelaOrcamento({ id }: { id: string | null }) {
+export function TelaOrcamento({ id, mostrarOrcamento }: {
+  id: string | null;
+  mostrarOrcamento: (id: string) => void;
+}) {
   const [inicial] = useState(() => carregar(id));
+  useLayoutEffect(() => {
+    if (inicial) mostrarOrcamento(inicial.o.id);
+  }, [inicial, mostrarOrcamento]);
   if (!inicial) {
     return (
       <>
@@ -69,7 +75,7 @@ export function TelaOrcamento({ id }: { id: string | null }) {
 /** O endereço passa a ser o do rascunho: recarregar ou voltar reabre este. */
 export function adotarEndereco(id: string): void {
   // Quem já saiu da edição, com o `hashchange` por chegar, não é puxado de volta.
-  if (window.location.hash.startsWith('#/orcamento/')) trocarEndereco(`/orcamento/${id}`);
+  if (window.location.hash.startsWith('#/orcamento/')) trocarEndereco(enderecoDeEdicao(id));
 }
 
 const ETAPAS = [
@@ -119,7 +125,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
 
   const gravar = () => {
     const guardado = obter(o.id);
-    const jaTinhaSido = salvo || o.atualizadoEm.includes('T');
+    const jaTinhaSido = salvo || (o.atualizadoEm !== o.criadoEm && o.atualizadoEm.includes('T'));
     if (
       !guardado &&
       jaTinhaSido &&
@@ -146,7 +152,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
       setSemRascunho(false);
       marcarSemRascunho(false);
       setVindoDoRascunho(false);
-      trocarEndereco(`/orcamento/${o.id}`);
+      trocarEndereco(enderecoDeEdicao(o.id));
       // Pede ao navegador para não descartar os dados quando faltar espaço.
       if (!salvo) void navigator.storage?.persist?.().catch(() => undefined);
       avisar('Orçamento salvo neste aparelho.');
