@@ -48,7 +48,7 @@ const ok = (output: object[], resto: object = {}) =>
   });
 
 const pedir = (sinal = new AbortController().signal) =>
-  pedirSugestao({ provedor: 'openai', chave: CHAVE, modelo: 'gpt-6.2-sol', pedido, sinal });
+  pedirSugestao({ provedor: 'openai', chave: CHAVE, modelo: 'gpt-6.3-astra', pedido, sinal });
 
 async function falha(codigo: string) {
   const e: unknown = await pedir().then(
@@ -87,8 +87,10 @@ describe('OpenAI', () => {
     expect(String(opcoes?.body)).not.toContain(CHAVE);
     const corpo = JSON.parse(String(opcoes?.body));
     expect(corpo).toMatchObject({
+      model: 'gpt-6.3-astra',
+      reasoning: { effort: 'high' },
       store: false,
-      max_output_tokens: 32000,
+      max_output_tokens: 64000,
       max_tool_calls: 6,
       include: ['web_search_call.action.sources'],
       tools: [{ type: 'web_search', user_location: { country: 'BR', region: 'SP' } }],
@@ -182,14 +184,14 @@ describe('OpenAI', () => {
     expect(sinalEnviado()?.aborted).toBe(true);
   });
 
-  it('desiste depois de 10 minutos', async () => {
+  it('desiste depois de 20 minutos', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     pendurar();
     const espera = expect(pedir()).rejects.toMatchObject({
       codigo: 'indisponivel',
       message: 'A IA demorou demais para responder.',
     });
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1);
+    await vi.advanceTimersByTimeAsync(20 * 60 * 1000 - 1);
     expect(sinalEnviado()?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await espera;

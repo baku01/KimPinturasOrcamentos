@@ -4,7 +4,7 @@ import { adicionarServico, novoExtra, novoOrcamento } from '../padroes';
 import type { Loja, Orcamento, Preco } from '../tipos';
 import {
   aplicarSugestao,
-  MODELOS,
+  MODELO,
   montarPedido,
   pedirSugestao,
   type Sugestao,
@@ -64,10 +64,12 @@ const embalagem = (insumoId: string, tamanho: number, precoReais: number | null)
 
 const comServico = () => adicionarServico(orcamento(), SERVICO, 'amb1', 'paredes');
 
-describe('MODELOS', () => {
-  it('traz o padrão primeiro', () => {
-    expect(MODELOS.anthropic).toEqual(['claude-sonnet-5-6', 'claude-opus-5-6']);
-    expect(MODELOS.openai).toEqual(['gpt-6.2-sol', 'gpt-6-luna']);
+describe('MODELO', () => {
+  it('é um só por provedor', () => {
+    expect(MODELO).toEqual({
+      anthropic: { id: 'claude-sonnet-5-6', nome: 'Sonnet 5.6' },
+      openai: { id: 'gpt-6.3-astra', nome: 'GPT-6.3-Astra' },
+    });
   });
 });
 
@@ -566,7 +568,7 @@ describe('pedirSugestao', () => {
     const resposta = await pedirSugestao({
       provedor: 'openai',
       chave: 'chave-ficticia',
-      modelo: 'gpt-6.2-sol',
+      modelo: 'gpt-6.3-astra',
       pedido: montarPedido(o, [], 'pintar'),
       sinal: new AbortController().signal,
     });

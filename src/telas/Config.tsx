@@ -13,7 +13,7 @@ import {
   salvarConfig,
 } from '../armazenamento';
 import type { Config } from '../armazenamento';
-import { MODELOS } from '../ia';
+import { MODELO } from '../ia';
 import { baixarArquivo } from '../pdf';
 import type { Prestador, Provedor } from '../tipos';
 import { Localizar } from './Localizar';
@@ -45,6 +45,7 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
   const [lembrar, setLembrar] = useState(false);
   const [aviso, avisar] = useAviso();
   const idArquivo = useId();
+  const idModelo = useId();
   const provedor = config.provedor;
 
   const tentar = (acao: () => string) => {
@@ -232,15 +233,15 @@ export function TelaConfig({ voltar }: { voltar: string | null }) {
 
         {provedor ? (
           <>
-            <CampoEscolha
-              rotulo="Modelo"
-              valor={config.modelos[provedor]}
-              aoMudar={(v) => mudar({ ...config, modelos: { ...config.modelos, [provedor]: v } })}
-            >
-              {MODELOS[provedor].map((m) => (
-                <option key={m} value={m}>{m}</option>
-              ))}
-            </CampoEscolha>
+            <div className="campo">
+              <label htmlFor={idModelo}>Modelo</label>
+              <select id={idModelo} className="travado" disabled aria-describedby={`${idModelo}-nota`}>
+                <option>{MODELO[provedor].nome}, esforço alto</option>
+              </select>
+              <p className="nota" id={`${idModelo}-nota`}>
+                O aplicativo usa sempre este modelo.
+              </p>
+            </div>
             <p className="aviso">
               A Anthropic e a OpenAI desaconselham usar chave no navegador. Crie uma chave só para
               este aplicativo, com limite de gasto e validade, e apague-a se suspeitar de

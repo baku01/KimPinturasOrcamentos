@@ -32,12 +32,7 @@ import { pedirOpenAI } from './openai';
 
 export { ErroIA };
 export type { CodigoErroIA, PedidoIA, Sugestao } from './esquema';
-
-/** O primeiro de cada lista é o padrão. */
-export const MODELOS: Record<Provedor, string[]> = {
-  anthropic: ['claude-sonnet-5-6', 'claude-opus-5-6'],
-  openai: ['gpt-6.2-sol', 'gpt-6-luna'],
-};
+export { MODELO } from './modelo';
 
 export interface RespostaIA {
   sugestao: Sugestao;

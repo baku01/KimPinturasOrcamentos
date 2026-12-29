@@ -4,6 +4,7 @@ import { ORIGENS } from '../rede';
 import {
   ErroIA,
   erroPorStatus,
+  ESFORCO,
   localDoUsuario,
   MAX_TOKENS_CONVERSA,
   MAX_TOKENS_SAIDA,
@@ -13,7 +14,8 @@ import {
   type Turno,
 } from './esquema';
 
-const LIMITE_MS = 10 * 60 * 1000;
+// Esforço alto com busca demora, e resposta abandonada é paga e perdida. Dá para cancelar.
+const LIMITE_MS = 20 * 60 * 1000;
 
 // Só o que se usa; o resto da resposta é ignorado.
 const link = z.object({ url: z.string().nullish() });
@@ -136,6 +138,7 @@ export async function pedirOpenAI(c: Chamada): Promise<Bruta> {
       model: c.modelo,
       store: false,
       max_output_tokens: MAX_TOKENS_SAIDA,
+      reasoning: { effort: ESFORCO },
       max_tool_calls: c.maxBuscas,
       tools: [{ type: 'web_search', user_location: localDoUsuario(c.local) }],
       include: ['web_search_call.action.sources'],
@@ -178,8 +181,8 @@ export async function conversarOpenAI(c: ChamadaConversa): Promise<Turno> {
       model: c.modelo,
       store: false,
       max_output_tokens: MAX_TOKENS_CONVERSA,
+      reasoning: { effort: ESFORCO },
       ...(c.esquema && {
-        reasoning: { effort: 'low' },
         prompt_cache_options: { mode: 'explicit' },
         text: {
           format: { type: 'json_schema', name: 'conversa', strict: true, schema: c.esquema },

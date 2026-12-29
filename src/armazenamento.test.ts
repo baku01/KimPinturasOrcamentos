@@ -319,15 +319,48 @@ describe('rascunhos', () => {
 });
 
 describe('configuração', () => {
-  it('tem padrão com os modelos do contrato e grava alterações', () => {
+  it('tem padrão e grava alterações', () => {
     const config = lerConfig();
     expect(config.provedor).toBeNull();
-    expect(config.modelos).toEqual({ anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' });
 
     config.provedor = 'openai';
     config.prestador.nome = 'Pintor Fictício';
     salvarConfig(config);
     expect(lerConfig()).toEqual(config);
+  });
+
+  it('configuração com outros modelos abre com tudo preservado e grava os ids fixos', () => {
+    const resto = {
+      provedor: 'openai',
+      prestador: { nome: 'Pintor Fictício', documento: 'doc fictício', contato: 'contato fictício' },
+      base: { cidade: 'Base Fictícia', uf: 'SP', coords: { lat: 1.5, lon: -2.5 } },
+      veiculo: { consumoKmPorL: 13, precoLitro: 689, outrosPorDia: 0 },
+      perfil: {
+        diaria: 20000,
+        rendaMensal: null,
+        diasMes: 20,
+        transporteDia: 1000,
+        alimentacaoDia: 2000,
+        ajudantes: 1,
+        diariaAjudante: 15000,
+        jornadaH: 8,
+        despesasMes: { ferramentas: 0, equipamentos: 0, outras: 0 },
+        reservaPct: 10,
+        lucroPct: 7.4,
+        impostoPct: 0,
+        rendimentoExtraPct: 80,
+      },
+      avisoIaVisto: true,
+    };
+    const antigos = { anthropic: 'claude-opus-5-6', openai: 'gpt-6-luna' };
+    local.setItem('orc:v1:config', JSON.stringify({ ...resto, modelos: antigos }));
+
+    expect(lerConfig()).toEqual(resto);
+    salvarConfig(lerConfig());
+    expect(JSON.parse(local.getItem('orc:v1:config') ?? '')).toEqual({
+      ...resto,
+      modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.3-astra' },
+    });
   });
 
   it('configuração gravada antes de base e veículo continua válida', () => {

@@ -4,6 +4,7 @@ import { ORIGENS } from '../rede';
 import {
   ErroIA,
   erroPorStatus,
+  ESFORCO,
   localDoUsuario,
   MAX_TOKENS_CONVERSA,
   MAX_TOKENS_SAIDA,
@@ -73,12 +74,10 @@ export async function pedirAnthropic(c: Chamada): Promise<Bruta> {
             max_tokens: MAX_TOKENS_SAIDA,
             system: c.sistema,
             messages: [...mensagens],
-            ...(c.esquema && {
-              output_config: {
-                effort: 'medium',
-                format: { type: 'json_schema', schema: c.esquema },
-              },
-            }),
+            output_config: {
+              effort: ESFORCO,
+              ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
+            },
             // Em pause_turn, a API conta as buscas diretas anteriores no mesmo limite.
             tools: [
               {
@@ -142,9 +141,10 @@ export async function conversarAnthropic(c: ChamadaConversa): Promise<Turno> {
             ? [{ type: 'text', text: c.sistema, cache_control: { type: 'ephemeral' } }]
             : c.sistema,
           messages: c.mensagens,
-          ...(c.esquema && {
-            output_config: { effort: 'low', format: { type: 'json_schema', schema: c.esquema } },
-          }),
+          output_config: {
+            effort: ESFORCO,
+            ...(c.esquema && { format: { type: 'json_schema', schema: c.esquema } }),
+          },
         },
         { signal: c.sinal },
       )
