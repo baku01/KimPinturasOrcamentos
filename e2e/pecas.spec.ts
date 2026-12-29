@@ -1,12 +1,18 @@
-// Peças e superfícies sem imóvel, respondidas por botões.
+// Peças e superfícies sem imóvel, por botões ou pela conversa com IA.
 import type { Locator } from '@playwright/test';
 import {
   ELEMENTOS_DA_OBRA,
+  ORIGEM,
   PRIMEIRA_PERGUNTA_DA_OBRA,
   artefato,
   baixarPdf,
   botao,
+  campo,
   expect,
+  fluxoOpenAI,
+  gerarEBaixarPdf,
+  guardarChave,
+  json,
   secao,
   test,
 } from './apoio';
@@ -125,6 +131,100 @@ test('Outra coisa de ferro mantém o nome no resultado, nas compras e no PDF', a
   expect(texto).toMatch(/esmalte/i);
   expect(texto).not.toMatch(/selador|massaacrílica|pinturadeparede/i);
   expect(rede.pedidos).toEqual([]);
+});
+
+test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async ({ page, rede }, info) => {
+  const pergolado = 'Pergolado';
+  const estrutura = 'Estrutura de ferro';
+  const outraArea = (acao: 'incluir' | 'mudar' | 'tirar', nome: string) => ({
+    tipo: 'area-externa',
+    acao,
+    area: 'outros',
+    nome,
+    novoNome: null,
+    larguraM: null,
+    alturaM: null,
+    areaM2: null,
+    material: null,
+    estadoPeca: null,
+    acabamento: null,
+  });
+  const turnos = [
+    {
+      texto: 'Anotei as duas áreas.',
+      mudancas: [
+        {
+          ...outraArea('incluir', pergolado),
+          areaM2: 12, material: 'madeira', estadoPeca: 'boa', acabamento: 'verniz',
+        },
+        {
+          ...outraArea('incluir', estrutura),
+          areaM2: 8, material: 'ferro', estadoPeca: 'ferrugem', acabamento: 'esmalte',
+        },
+        { tipo: 'execucao', execucao: 'normal' },
+        { tipo: 'andaime', precisa: false, alturaM: null, meses: null },
+        { tipo: 'material', quem: 'cliente', itens: 'tudo' },
+      ],
+    },
+    { texto: 'Corrigi só o pergolado.', mudancas: [{ ...outraArea('mudar', pergolado), areaM2: 15 }] },
+    { texto: 'Tirei só o pergolado.', mudancas: [outraArea('tirar', pergolado)] },
+  ];
+  rede.simular(ORIGEM.openai, () => {
+    const turno = turnos.shift();
+    if (!turno) return json({ erro: 'Pedido inesperado' }, 500);
+    const texto = JSON.stringify({
+      ...turno, pergunta: '', sobre: 0, respostas: [], suposicoes: [], puladas: [], acao: 'nenhuma',
+    });
+    return fluxoOpenAI({
+      status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: texto }] }],
+      usage: { input_tokens: 100, output_tokens: 100 },
+    });
+  });
+
+  await comPerfil(page);
+  await guardarChave(page, 'openai');
+  await page.goto('./#/nova');
+  const enviar = async (mensagem: string) => {
+    await campo(page, 'Conte a obra do seu jeito').fill(mensagem);
+    await botao(page, 'Enviar').click();
+  };
+  const resultado = secao(page, 'Resultado');
+  const cartao = (nome: string) => resultado.locator('.lugar').filter({
+    has: resultado.getByText(nome, { exact: true }),
+  });
+  const pdf = async (etapa: string) => {
+    const arquivo = await gerarEBaixarPdf(page, resultado, artefato(info, `duas-areas-${etapa}.pdf`));
+    return textoDoPdf(arquivo.bytes);
+  };
+  const conferirEstrutura = async (texto: string) => {
+    await expect(cartao(estrutura)).toContainText(/antiferrugem/i);
+    expect(texto).toContain('EstruturadeferroMaterial:ferro·Acabamento:esmalteÁreainformada:8m²');
+  };
+
+  await enviar('Quero envernizar um pergolado de madeira de 12 m² em bom estado e pintar com esmalte uma estrutura de ferro de 8 m² com ferrugem. Acesso normal, sem andaime, o cliente compra tudo.');
+  await page.locator('summary').filter({ hasText: /^Ver detalhes$/ }).click();
+  await expect(cartao(pergolado)).toContainText(/verniz/i);
+  await resultado.getByRole('checkbox', { name: 'Mostrar detalhes dos custos' }).check();
+  const antes = await pdf('inicial');
+  await conferirEstrutura(antes);
+  expect(antes).toContain('PergoladoMaterial:madeira·Acabamento:vernizÁreainformada:12m²');
+  const valorInicial = await total(page).innerText();
+
+  await enviar('Corrija o pergolado para 15 m². A estrutura de ferro fica igual.');
+  await expect(total(page)).not.toHaveText(valorInicial);
+  await expect(cartao(pergolado)).toContainText(/verniz/i);
+  const corrigido = await pdf('corrigido');
+  await conferirEstrutura(corrigido);
+  expect(corrigido).toContain('PergoladoMaterial:madeira·Acabamento:vernizÁreainformada:15m²');
+
+  await enviar('Tire só o pergolado. Mantenha a estrutura de ferro.');
+  await expect(cartao(pergolado)).toHaveCount(0);
+  await expect(cartao(estrutura)).toBeVisible();
+  const restante = await pdf('restante');
+  await conferirEstrutura(restante);
+  expect(restante).not.toContain(pergolado);
+  expect(rede.pedidos.map((pedido) => pedido.origem)).toEqual(Array(3).fill(ORIGEM.openai));
 });
 
 test('grades, portas, janelas, muro e piso avulsos dispensam o imóvel', async ({ page }) => {

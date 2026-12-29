@@ -426,7 +426,7 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
     await botao(lista(page), resposta).click();
     await expect(botao(lista(page), resposta)).toHaveCount(0);
     if (resposta !== 'Paredes de dentro') continue;
-    await expect(lista(page)).toContainText(/Faltam [2-9] perguntas/);
+    await expect(lista(page).getByText('Faltam 7 perguntas', { exact: true })).toBeVisible();
     await expect(botao(page, NOMES.fechar)).toBeEnabled();
   }
   const pergunta = grupo(page, 'Em qual cidade devo pesquisar?');
@@ -448,6 +448,21 @@ test('entrevista por toques, cidade digitada, pesquisa automática e PDF', async
     'Como é para trabalhar no quarto?',
     'Quem vai comprar o material?',
     'Em qual cidade devo pesquisar?',
+  ]);
+  expect(enviadas[0]?.faltam).toEqual([
+    { n: 1, pergunta: NOMES.inicio },
+    { n: 2, pergunta: 'Como é para trabalhar lá?' },
+    { n: 3, pergunta: 'Quem compra o material?' },
+    { n: 4, pergunta: 'Em que cidade é a obra?' },
+  ]);
+  expect(enviadas[1]?.faltam).toEqual([
+    { n: 1, pergunta: 'Qual o tipo de imóvel?' },
+    { n: 2, pergunta: 'Quais cômodos?' },
+    { n: 3, pergunta: 'Como estão as paredes?' },
+    { n: 4, pergunta: 'Paredes: como a cor vai mudar?' },
+    { n: 5, pergunta: 'Como é para trabalhar lá?' },
+    { n: 6, pergunta: 'Quem compra o material?' },
+    { n: 7, pergunta: 'Em que cidade é a obra?' },
   ]);
   expect(enviadas.at(-1)?.faltam).toEqual([{ n: 1, pergunta: 'Em que cidade é a obra?' }]);
   expect(pedidos().at(-1)?.corpo).toContain('web_search');
@@ -889,11 +904,17 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
   await expect(anotei(page).getByRole('button')).toHaveCount(0);
   await expect(grupo(page, NOMES.inicio)).toBeVisible();
   await conta(page, 'não, a altura da sala é 2,80 m', 'Corrigi a altura.');
-  const faltam = pedidos().map(mensagemOpenAI)[1]?.faltam;
-  expect(faltam?.[0]).toEqual({ n: 1, pergunta: NOMES.inicio });
-  expect(faltam?.map(({ pergunta }) => pergunta)).toEqual(expect.arrayContaining([
-    'Sala: quantas portas e janelas?', 'Como estão as paredes?',
-  ]));
+  expect(pedidos().map(mensagemOpenAI)[1]?.faltam).toEqual([
+    { n: 1, pergunta: NOMES.inicio },
+    { n: 2, pergunta: 'Qual o tipo de imóvel?' },
+    { n: 3, pergunta: 'Sala: quantas portas e janelas?' },
+    { n: 4, pergunta: 'Como estão as paredes?' },
+    { n: 5, pergunta: 'Paredes: como a cor vai mudar?' },
+    { n: 6, pergunta: 'O lugar tem móveis?' },
+    { n: 7, pergunta: 'Precisa proteger o piso?' },
+    { n: 8, pergunta: 'Como é para trabalhar lá?' },
+    { n: 9, pergunta: 'Quem compra o material?' },
+  ]);
   await expect(anotei(page).last()).toContainText('Sala: 5 × 4 m, altura 2,8 m');
 
   const antes = await obra(page);
