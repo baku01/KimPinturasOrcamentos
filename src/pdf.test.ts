@@ -1023,7 +1023,7 @@ describe('lista de compras em PDF', () => {
         widths: [12, '*', 132],
         body: [
           [{ text: 'Eu compro', colSpan: 3 }, {}, {}],
-          [{ canvas: [{ type: 'rect', w: 8, h: 8 }] }, { text: 'Tinta fictícia:' }, { text: '1 lata de 10 L' }],
+          [{ canvas: [{ type: 'rect', w: 8, h: 8 }] }, { text: 'Tinta fictícia:' }, { text: '1 lata de 10 L (precisa de 10 L)' }],
         ],
       },
     });
