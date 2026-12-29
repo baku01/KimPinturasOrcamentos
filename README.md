@@ -46,7 +46,7 @@ Com a chave de IA guardada, um orçamento novo é uma conversa em que [a IA cond
 Por botões, o app pergunta uma coisa por vez. Toque em **Mudar** ao lado de uma resposta para corrigi-la. O app refaz a conta.
 
 1. **Só na primeira vez:** quanto quer ganhar por dia, se tem ajudante e quanto gasta por dia com transporte e alimentação.
-2. **A obra:** tipo de imóvel, o que vai pintar, os cômodos e o tamanho de cada um.
+2. **A obra:** escolha o que vai pintar. O app pergunta o tipo de imóvel quando há paredes de dentro, tetos, paredes de fora ou fachada. Mede cômodos só quando são necessários.
 3. **O estado:** como estão paredes e teto, como a cor muda e, se quiser, a cor nova.
 4. **O serviço:** móveis, piso, dificuldade, andaime (quando há área externa ou pé-direito acima de 3 m), quem compra o material e, se preciso, a cidade, para o preço da região.
 5. **Resultado:** confira os avisos em **Antes da proposta**, escolha o valor, gere o PDF e toque em **Salvar orçamento**.
@@ -56,6 +56,16 @@ Por botões, o app pergunta uma coisa por vez. Toque em **Mudar** ao lado de uma
   <img src="docs/imagens/cor.png" alt="Escolha da cor nova, com o desenho da parede e as amostras, no tema escuro" width="210">
   <img src="docs/imagens/resultado.png" alt="Resultado com o total, os dias de obra, um aviso e a faixa de preço" width="210">
 </p>
+
+### Portões e outras peças
+
+Para pintar só um portão, escolha **Portões** e informe a quantidade, medidas,
+material, tipo, estado e acabamento. Depois diga como é o acesso e quem compra
+o material. O app pede a cidade se precisar de um preço da região.
+
+Para pintar uma estrutura de telhado, um pergolado ou uma quadra, escolha
+**Outra coisa**. Dê um nome curto e escolha alvenaria, ferro ou madeira. O nome
+aparece no resumo, na lista de compras e no PDF.
 
 ### Três jeitos de medir
 
@@ -109,7 +119,7 @@ No resultado aparecem o **mínimo** (custo e despesas, sem reserva nem lucro), a
 
 ## Proposta e lista de compras
 
-O PDF para o cliente é a **proposta**: tipo de imóvel, serviços por ambiente em linguagem simples, cor, o que é material incluso, responsabilidades, prazo, condições, validade (10 dias, se você não mudar), valor e espaço para assinatura. O valor sai em **Mão de obra** e **Materiais**, ou só o total. Diária, reserva e lucro **não** vão para o cliente.
+O PDF para o cliente é a **proposta**, com o tipo de imóvel quando se aplica, serviços por ambiente ou peça em linguagem simples, cor, o que é material incluso, responsabilidades, prazo, condições, validade (10 dias, se você não mudar), valor e espaço para assinatura. O valor sai em **Mão de obra** e **Materiais**, ou só o total. Diária, reserva e lucro **não** vão para o cliente.
 
 Ligando **Mostrar detalhes dos custos**, o PDF leva também quantidades e preços, com a mão de obra numa linha só.
 
@@ -135,7 +145,7 @@ Toque em **Abrir na edição avançada**, no resultado, ou em **Orçamentos → 
 
 Em **Configurações → IA (opcional)**, escolha o provedor, cole sua chave de API e toque em **Guardar chave**.
 
-1. A conversa abre perguntando o tipo de imóvel. A IA pergunta uma coisa por vez: toque numa resposta pronta ou em **Não sei**, ou escreva do seu jeito. Quem quiser conta tudo de uma vez. **O app decide o que falta perguntar e faz a conta.**
+1. A conversa abre perguntando **O que vai pintar?**. Toque numa resposta pronta ou em **Não sei**, ou descreva a obra. Você pode escrever de uma vez “Quero orçar um portão de ferro de 3 por 2 com ferrugem”. **O app decide o que falta perguntar e faz a conta.**
 2. Confira o que entrou no orçamento em **Anotei** e o que foi assumido em **Supus**. Para corrigir, escreva de novo ou toque em **Desfazer**. **Fechar com o que já tem** pula o resto; o que não tem valor comum, como a sua diária, fica pendente. Você pode **Responder por botões** e **Voltar à conversa** no mesmo orçamento.
 3. No fim das perguntas, o app procura lojas da região e a IA pesquisa os preços na internet sozinha, uma vez por orçamento. Se não começar (por exemplo, sem internet, com medida faltando ou quando você termina pelos botões) ou para pesquisar de novo, toque em **Cotar materiais**. Confira a embalagem, o preço e a loja na página do produto. O total só muda quando você toca em **Usar estes preços**, a única confirmação. Mudar a cidade ou o estado retira os preços cotados.
 4. Em **Ver detalhes**, confira os avisos e ajuste o valor. Peça o PDF na conversa ou toque em **Gerar PDF**. Para guardar o orçamento, toque em **Salvar orçamento** nos detalhes.
