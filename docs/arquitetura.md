@@ -310,13 +310,13 @@ e a tela lista o que falta.
 
 ## 5. Telas e fluxo
 
-As rotas usam fragmentos e são tratadas no `hashchange` em `App.tsx`.
+As rotas usam fragmentos. `rotas.ts` trata o `hashchange` e `App.tsx` monta a tela correspondente.
 
 | Rota | Tela | Conteúdo |
 |---|---|---|
-| `#/` | Conversa | Abre a conversa atual, com IA ou por botões |
-| `#/nova` | Nova conversa | Abre uma conversa vazia e troca o endereço para `#/` |
-| `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo, torna-o a conversa atual e troca o endereço para `#/`. Um id inexistente ou ilegível abre a conversa vazia e preserva o orçamento anterior no histórico. |
+| `#/` | Conversa | Abre a conversa atual da aba e adota o endereço `#/conversa/:id`. Se a aba não tiver conversa atual, mostra a abertura vazia. |
+| `#/nova` | Nova conversa | Abre uma conversa vazia e mantém o endereço até a primeira resposta ou mensagem. |
+| `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo e mantém o endereço da conversa aberta. Um id inexistente ou ilegível abre a conversa vazia e preserva os orçamentos do histórico. |
 | `#/orcamentos` | Orçamentos | Lista salvos e rascunhos, permite abrir, descartar ou excluir |
 | `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada |
 | `#/config` | Configurações | Perfil, provedor, modelo fixo, chave e cópias de segurança |
@@ -336,7 +336,10 @@ com reticências se cortada) ou de **Orçamento de DD/MM/AAAA** com cidade e UF
 quando informadas. Uma amostra decorativa exibe a última cor, quando houver. O item
 atual usa `aria-current="true"`. Tocá-lo só fecha a gaveta. Guias e conversas
 abrem em `#/conversa/:id`. Os demais itens abrem na edição avançada. Trocas de
-tela seguem a proteção de saída existente.
+tela seguem a proteção de saída existente, inclusive ao usar Voltar ou
+Avançar no navegador. A primeira resposta ou mensagem na abertura adota o
+endereço da conversa com `replaceState`. A tela aberta, o foco e o que está
+em andamento na conversa são preservados.
 
 A leitura e a validação do histórico ocorrem com o menu aberto ou com a gaveta
 visível. Mudanças no armazenamento, inclusive eventos `storage` de outra aba,
