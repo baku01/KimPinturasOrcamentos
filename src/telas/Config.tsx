@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   apagarChave,
@@ -19,7 +19,15 @@ import type { Prestador, Provedor } from '../tipos';
 import { Localizar } from './Localizar';
 import { PerfilDoDia } from './PerfilDoDia';
 import { CampoEscolha, CampoNumero, CampoTexto } from './campos';
-import { NOME_PROVEDOR, anunciar, focar, hojeIso, mensagemDeErro, useAviso } from './comum';
+import {
+  NOME_PROVEDOR,
+  anunciar,
+  focar,
+  hojeIso,
+  marcarPendenciaDeAtualizacao,
+  mensagemDeErro,
+  useAviso,
+} from './comum';
 
 const PROVEDORES: Provedor[] = ['anthropic', 'openai'];
 const NOME_CHAVE: Record<Provedor, string> = {
@@ -41,12 +49,19 @@ export function trocarProvedor(config: Config, provedor: Provedor | null): Confi
 export function TelaConfig({ voltar }: { voltar: string | null }) {
   const [config, setConfig] = useState(lerConfig);
   const [temVolta] = useState(() => voltar !== null && (lerRascunho(voltar) ?? obter(voltar)) !== null);
-  const [chave, setChave] = useState('');
+  const [chave, atualizarChave] = useState('');
   const [lembrar, setLembrar] = useState(false);
   const [aviso, avisar] = useAviso();
   const idArquivo = useId();
   const idModelo = useId();
   const provedor = config.provedor;
+
+  const setChave = (valor: string) => {
+    marcarPendenciaDeAtualizacao('chave', valor !== '');
+    atualizarChave(valor);
+  };
+
+  useLayoutEffect(() => () => marcarPendenciaDeAtualizacao('chave', false), []);
 
   const tentar = (acao: () => string) => {
     try {

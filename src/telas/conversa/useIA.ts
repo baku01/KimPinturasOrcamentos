@@ -1,6 +1,6 @@
 // A ligação da conversa com o provedor: manda, cota, espera, para e desfaz. As contas de cada
 // passo são de turno.ts.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { lerChave, lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { marcarPesquisa } from '../../guia/entrevista';
@@ -14,7 +14,14 @@ import {
   type ItemDePreco,
 } from '../../ia/cotacao';
 import type { Orcamento, PerfilProfissional, Provedor } from '../../tipos';
-import { anunciar, hojeIso, marcarPedidoIa, mensagemDeErro, textoDoTotal } from '../comum';
+import {
+  anunciar,
+  hojeIso,
+  marcarPedidoIa,
+  marcarPendenciaDeAtualizacao,
+  mensagemDeErro,
+  textoDoTotal,
+} from '../comum';
 import {
   FECHAR,
   alternarOpcao,
@@ -66,7 +73,7 @@ export function useIA({
   aoPedirCidade: () => void;
   aguardandoCidade: boolean;
 }) {
-  const [texto, setTexto] = useState('');
+  const [texto, atualizarTexto] = useState('');
   const [esperando, setEsperando] = useState<Espera | null>(null);
   const [aviso, setAviso] = useState('');
   const [removidos, setRemovidos] = useState(0);
@@ -74,17 +81,29 @@ export function useIA({
   const [cotacao, setCotacao] = useState<CotacaoNaTela | null>(null);
   const [avisoPendente, setAvisoPendente] = useState(() => !lerConfig().avisoIaVisto);
 
+  const setTexto = (valor: string) => {
+    marcarPendenciaDeAtualizacao('texto', valor !== '');
+    atualizarTexto(valor);
+  };
+
+  const mostrarCotacao = (valor: CotacaoNaTela | null) => {
+    marcarPendenciaDeAtualizacao('cotacao', valor?.estado === 'resultado');
+    setCotacao(valor);
+  };
+
   // A resposta chega depois: ela lê o orçamento de agora, não o de quando a mensagem saiu.
   const atual = useRef({ o, perfil, aoAbrir });
   useLayoutEffect(() => {
     atual.current = { o, perfil, aoAbrir };
   }, [o, perfil, aoAbrir]);
   const pedido = useRef<AbortController | null>(null);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       pedido.current?.abort();
       pedido.current = null;
       marcarPedidoIa(false);
+      marcarPendenciaDeAtualizacao('texto', false);
+      marcarPendenciaDeAtualizacao('cotacao', false);
     },
     [],
   );
@@ -140,7 +159,7 @@ export function useIA({
       setPasso((p) => (p && !mudouAObra(p.depois, base) ? { ...p, depois: marcado } : p));
     }
     const premissas = premissasDaCotacao(base);
-    setCotacao(null);
+    mostrarCotacao(null);
     setEsperando({ tipo: 'cotacao', etapa: 'lojas' });
     try {
       const resultado = await cotarMateriais({
@@ -162,7 +181,7 @@ export function useIA({
           ...m,
           opcoes: ordemDasOpcoes(m.opcoes),
         }));
-        setCotacao({
+        mostrarCotacao({
           estado: 'resultado',
           cotacao: { ...resultado, materiais },
           premissas,
@@ -222,7 +241,11 @@ export function useIA({
     // A cotação começa depois que este pedido termina: um de cada vez.
     let turno: Turno | null = null;
     // O texto volta se nada for aplicado, sem apagar o que se escreveu enquanto isso.
-    const devolver = () => setTexto((t) => (t ? `${digitado}\n${t}` : digitado));
+    const devolver = () => {
+      if (pedido.current !== controle) return;
+      marcarPendenciaDeAtualizacao('texto', true);
+      atualizarTexto((t) => (t ? `${digitado}\n${t}` : digitado));
+    };
     if (!pronta) setTexto('');
     setRemovidos(limpo.removidos);
     setEsperando({ tipo: 'conversa', texto: limpo.texto });
@@ -278,7 +301,7 @@ export function useIA({
     if (pedido.current || cotacao?.estado !== 'resultado') return;
     const antes = atual.current.o;
     if (premissasDaCotacao(antes) !== cotacao.premissas) {
-      setCotacao(null);
+      mostrarCotacao(null);
       setAviso('A cidade ou o material mudou depois da cotação. Cote de novo.');
       return;
     }
@@ -287,7 +310,7 @@ export function useIA({
     setPasso({ id: 'precos', antes, depois });
     const de = textoDoTotal(calcular(antes));
     const para = textoDoTotal(calcular(depois));
-    setCotacao({ estado: 'usados', de, para });
+    mostrarCotacao({ estado: 'usados', de, para });
     anunciar(`Preços aplicados. O total foi de ${de} para ${para}. Pronto. Confira o total e gere o PDF.`);
   };
 
@@ -299,7 +322,7 @@ export function useIA({
     const novo = desfazerPasso(agora, passo, crypto.randomUUID());
     guardar(novo);
     setPasso(null);
-    setCotacao(null);
+    mostrarCotacao(null);
     anunciar(novo.conversa?.at(-1)?.texto ?? '');
   };
 
@@ -320,7 +343,7 @@ export function useIA({
     pedirCotacao,
     alternarPreco,
     usarPrecos,
-    descartarCotacao: () => setCotacao(null),
+    descartarCotacao: () => mostrarCotacao(null),
   };
 }
 

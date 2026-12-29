@@ -5,12 +5,15 @@ import {
   descreverOrigem,
   formatarDigitacao,
   haOQuePerder,
+  haPendenciaDeAtualizacao,
   hojeIso,
   lerNumero,
   linkSeguro,
   marcarPedidoIa,
+  marcarPendenciaDeAtualizacao,
   marcarSemRascunho,
   paraCampo,
+  podeSair,
   textoDoTotal,
 } from './comum';
 
@@ -282,5 +285,22 @@ describe('haOQuePerder', () => {
       expect(janela.removeEventListener).toHaveBeenLastCalledWith('beforeunload', expect.anything());
     }
     vi.unstubAllGlobals();
+  });
+
+  it.each(['texto', 'chave', 'cotacao'] as const)('%s segura só a atualização automática', (tipo) => {
+    const janela = { addEventListener: vi.fn(), removeEventListener: vi.fn(), confirm: vi.fn() };
+    vi.stubGlobal('window', janela);
+    try {
+      marcarPendenciaDeAtualizacao(tipo, true);
+      expect(haPendenciaDeAtualizacao()).toBe(true);
+      expect(haOQuePerder()).toBe(false);
+      expect(podeSair()).toBe(true);
+      expect(janela.confirm).not.toHaveBeenCalled();
+      expect(janela.addEventListener).not.toHaveBeenCalled();
+    } finally {
+      marcarPendenciaDeAtualizacao(tipo, false);
+      vi.unstubAllGlobals();
+    }
+    expect(haPendenciaDeAtualizacao()).toBe(false);
   });
 });

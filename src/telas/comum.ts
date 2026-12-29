@@ -243,11 +243,23 @@ export function focar(idElemento: string): void {
 
 let pedidoIa = false;
 let semRascunho = false;
+type PendenciaDeAtualizacao = 'texto' | 'chave' | 'cotacao';
+const pendenciasDeAtualizacao = new Set<PendenciaDeAtualizacao>();
 const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
 
 /** Há algo só na memória (pedido à IA ou rascunho sem gravar) que fechar ou recarregar perde. */
 export function haOQuePerder(): boolean {
   return pedidoIa || semRascunho;
+}
+
+/** Texto, chave e cotação só seguram a atualização automática. */
+export function marcarPendenciaDeAtualizacao(tipo: PendenciaDeAtualizacao, ativa: boolean): void {
+  if (ativa) pendenciasDeAtualizacao.add(tipo);
+  else pendenciasDeAtualizacao.delete(tipo);
+}
+
+export function haPendenciaDeAtualizacao(): boolean {
+  return haOQuePerder() || pendenciasDeAtualizacao.size > 0;
 }
 
 function vigiarFechamento(): void {

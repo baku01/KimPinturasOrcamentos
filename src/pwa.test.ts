@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 // --- manifesto e ícones ----------------------------------------------------
 
@@ -36,6 +39,8 @@ describe('manifesto', () => {
 
 const CODIGO_SW = readFileSync('public/sw.js', 'utf8');
 const ESCOPO = 'https://usuario.example/orcamentos/';
+const CACHE_ANTERIOR = 'orc-pintura:/orcamentos/:v1';
+const CACHE_ATUAL = 'orc-pintura:/orcamentos/:v2';
 
 class PedidoFalso {
   constructor(
@@ -58,12 +63,17 @@ function carregarSw(nomesDeCache: string[] = []) {
   };
   const cache = {
     addAll: vi.fn((pedidos: PedidoFalso[]) => Promise.resolve(pedidos)),
-    match: vi.fn((chave: unknown) => Promise.resolve(chave === 'index.html' ? 'pagina' : undefined)),
+    match: vi.fn((chave: unknown) =>
+      Promise.resolve<string | undefined>(chave === 'index.html' ? 'pagina' : undefined),
+    ),
   };
   const caches = {
     open: vi.fn((nome: string) => Promise.resolve({ nome, ...cache })),
-    keys: vi.fn(() => Promise.resolve(nomesDeCache)),
+    keys: vi.fn(() => Promise.resolve([...nomesDeCache])),
     delete: vi.fn((nome: string) => Promise.resolve(Boolean(nome))),
+    match: vi.fn<(pedido: unknown, opcoes: { cacheName: string }) => Promise<string | undefined>>(
+      () => Promise.resolve(undefined),
+    ),
   };
   const rede = vi.fn(() => Promise.resolve('rede'));
   new Function('self', 'caches', 'fetch', 'Request', CODIGO_SW)(self, caches, rede, PedidoFalso);
@@ -95,10 +105,19 @@ describe('service worker', () => {
     const sw = carregarSw();
     await sw.disparar('install');
 
-    expect(sw.caches.open).toHaveBeenCalledWith('orc-pintura:/orcamentos/:v2');
+    expect(sw.caches.open).toHaveBeenCalledWith(CACHE_ATUAL);
     const pedidos = sw.cache.addAll.mock.calls[0]?.[0] ?? [];
     expect(pedidos.map((p) => p.url)).toEqual(['index.html', 'assets/a.js']);
     expect(sw.self.skipWaiting).not.toHaveBeenCalled();
+  });
+
+  it('apaga o cache da instalação que falhou e mantém a falha', async () => {
+    const sw = carregarSw([CACHE_ANTERIOR]);
+    const erro = new Error('Arquivo indisponível');
+    sw.cache.addAll.mockRejectedValueOnce(erro);
+
+    await expect(sw.disparar('install')).rejects.toBe(erro);
+    expect(sw.caches.delete.mock.calls).toEqual([[CACHE_ATUAL]]);
   });
 
   it('só assume quando a página manda', async () => {
@@ -109,16 +128,18 @@ describe('service worker', () => {
     expect(sw.self.skipWaiting).toHaveBeenCalledOnce();
   });
 
-  it('apaga só versões antigas deste site', async () => {
+  it('mantém a versão imediatamente anterior e apaga as mais velhas deste site', async () => {
+    const cacheVelho = 'orc-pintura:/orcamentos/:v0';
     const sw = carregarSw([
-      'orc-pintura:/orcamentos/:v1',
-      'orc-pintura:/orcamentos/:v2',
+      cacheVelho,
       'orc-pintura:/outra-copia/:v1',
+      CACHE_ANTERIOR,
       'cache-de-outro-site',
+      CACHE_ATUAL,
     ]);
     await sw.disparar('activate');
 
-    expect(sw.caches.delete.mock.calls).toEqual([['orc-pintura:/orcamentos/:v1']]);
+    expect(sw.caches.delete.mock.calls).toEqual([[cacheVelho]]);
     expect(sw.self.clients.claim).toHaveBeenCalled();
   });
 
@@ -144,6 +165,43 @@ describe('service worker', () => {
     const outro = await sw.disparar('fetch', pedido(`${ESCOPO}nao-guardado.txt`));
     expect(outro.resposta).toBe('rede');
   });
+
+  it.each(['pdf-antigo.js', 'sdk-antigo.js'])('carrega %s da versão anterior sem rede', async (arquivo) => {
+    const sw = carregarSw([CACHE_ANTERIOR, CACHE_ATUAL, 'orc-pintura:/outra-copia/:v1']);
+    const evento = pedido(`${ESCOPO}assets/${arquivo}`);
+    sw.caches.match.mockResolvedValueOnce(arquivo);
+    sw.rede.mockRejectedValue(new Error('Sem internet'));
+
+    expect((await sw.disparar('fetch', evento)).resposta).toBe(arquivo);
+    expect(sw.cache.match).toHaveBeenCalledWith(evento.request, expect.anything());
+    expect(sw.caches.match).toHaveBeenCalledExactlyOnceWith(
+      evento.request,
+      expect.objectContaining({ cacheName: CACHE_ANTERIOR }),
+    );
+    expect(sw.rede).not.toHaveBeenCalled();
+  });
+
+  it('prefere um arquivo do cache atual ao mesmo caminho na versão anterior', async () => {
+    const sw = carregarSw([CACHE_ANTERIOR, CACHE_ATUAL]);
+    sw.cache.match.mockResolvedValueOnce('versão atual');
+
+    expect((await sw.disparar('fetch', pedido(`${ESCOPO}assets/a.js`))).resposta).toBe('versão atual');
+    expect(sw.caches.match).not.toHaveBeenCalled();
+    expect(sw.rede).not.toHaveBeenCalled();
+  });
+
+  it.each([ESCOPO, `${ESCOPO}index.html`])(
+    'vai direto à rede em %s se o index.html atual não estiver no cache',
+    async (url) => {
+      const sw = carregarSw([CACHE_ANTERIOR, CACHE_ATUAL]);
+      sw.cache.match.mockResolvedValueOnce(undefined);
+      sw.caches.match.mockResolvedValue('index anterior');
+
+      expect((await sw.disparar('fetch', pedido(url, { mode: 'navigate' }))).resposta).toBe('rede');
+      expect(sw.cache.match).toHaveBeenCalledWith('index.html', expect.anything());
+      expect(sw.caches.match).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // --- pwa.ts ----------------------------------------------------------------
@@ -170,8 +228,13 @@ function navegadorComSw(controlado: boolean, comEspera: boolean) {
   const reload = vi.fn();
   vi.stubGlobal('navigator', { serviceWorker: trabalhadores });
   vi.stubGlobal('location', { reload });
-  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
-  return { espera, registro, trabalhadores, reload };
+  const documento = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  vi.stubGlobal('document', documento);
+  const mudarVisibilidade = (estado: 'visible' | 'hidden') => {
+    documento.visibilityState = estado;
+    documento.dispatchEvent(new Event('visibilitychange'));
+  };
+  return { espera, registro, trabalhadores, reload, mudarVisibilidade };
 }
 
 /** Módulo novo já com o registro resolvido; `comum` é a mesma instância que o pwa consulta. */
@@ -201,7 +264,7 @@ async function abrir(controlado: boolean, comEspera: boolean, antes?: (janela: E
     return novo;
   };
   const tocar = (tipo = 'pointerdown') => janela.dispatchEvent(new Event(tipo));
-  return { ...navegador, ...comum, janela, trocarControlador, trocarTela, instalar, tocar };
+  return { ...navegador, ...comum, ...pwa, janela, trocarControlador, trocarTela, instalar, tocar };
 }
 
 const ATIVAR = { tipo: 'ATIVAR' };
@@ -277,6 +340,21 @@ describe('registrarPwa', () => {
     },
   );
 
+  it.each(['pointerdown', 'keydown', 'input', 'click'])(
+    'espera o próximo momento seguro se ocorreu %s depois de mandar ativar',
+    async (tipo) => {
+      const app = await abrir(true, true);
+      expect(app.espera.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+      app.tocar(tipo);
+      app.trocarControlador(app.espera);
+      expect(app.reload).not.toHaveBeenCalled();
+
+      app.trocarTela();
+      expect(app.reload).toHaveBeenCalledOnce();
+      expect(app.espera.postMessage).toHaveBeenCalledOnce();
+    },
+  );
+
   it('ativada em outra aba, recarrega já se intocada', async () => {
     const app = await abrir(true, false);
     app.trocarControlador();
@@ -338,6 +416,53 @@ describe('registrarPwa', () => {
     navegador.trabalhadores.dispatchEvent(new Event('controllerchange'));
     expect(navegador.reload).toHaveBeenCalledOnce();
   });
+});
+
+describe('retorno do segundo plano', () => {
+  function voltar(app: Awaited<ReturnType<typeof abrir>>, minutos: number) {
+    const relogio = vi.spyOn(Date, 'now').mockReturnValue(0);
+    app.mudarVisibilidade('hidden');
+    relogio.mockReturnValue(minutos * 60 * 1000);
+    app.mudarVisibilidade('visible');
+    relogio.mockRestore();
+  }
+
+  it.each([29, 30])('após %i minutos libera a tela tocada só a partir de 30', async (minutos) => {
+    const app = await abrir(true, false);
+    app.tocar();
+    const novo = app.instalar();
+
+    voltar(app, minutos);
+    if (minutos === 29) expect(novo.postMessage).not.toHaveBeenCalled();
+    else expect(novo.postMessage).toHaveBeenCalledExactlyOnceWith(ATIVAR);
+    await passarTurno();
+    expect(app.registro.update).toHaveBeenCalledOnce();
+  });
+
+  it.each(['marcarPedidoIa', 'marcarSemRascunho', 'texto', 'chave', 'cotacao'] as const)(
+    'após 30 minutos mantém a tela tocada se houver %s',
+    async (pendencia) => {
+      const app = await abrir(true, false);
+      const marcar = (ativa: boolean) => {
+        if (pendencia === 'marcarPedidoIa' || pendencia === 'marcarSemRascunho') app[pendencia](ativa);
+        else app.marcarPendenciaDeAtualizacao(pendencia, ativa);
+      };
+      app.tocar();
+      marcar(true);
+      app.trocarControlador();
+
+      voltar(app, 29);
+      expect(app.reload).not.toHaveBeenCalled();
+      voltar(app, 30);
+      expect(app.reload).not.toHaveBeenCalled();
+      marcar(false);
+      app.atualizarSePuder();
+      expect(app.reload).not.toHaveBeenCalled();
+
+      voltar(app, 30);
+      expect(app.reload).toHaveBeenCalledOnce();
+    },
+  );
 });
 
 describe('instalação', () => {
