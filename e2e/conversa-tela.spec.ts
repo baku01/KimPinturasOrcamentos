@@ -111,10 +111,13 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(inicio(outra)).toBeVisible();
   await responderImovel(outra, 'Apartamento');
   await expect(resposta(outra, 'Apartamento')).toBeVisible();
+  await expect.poll(() => new URL(outra.url()).hash).toMatch(ROTA_DE_CONVERSA);
+  const enderecoDoApartamento = outra.url();
 
   const novaAba = await context.newPage();
   await novaAba.goto('./');
   await expect(resposta(novaAba, 'Apartamento')).toBeVisible();
+  await expect(novaAba).toHaveURL(enderecoDoApartamento);
   await novaAba.close();
 
   await page.reload();
@@ -122,8 +125,12 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(resposta(page, 'Apartamento')).toHaveCount(0);
   await responderImovel(page, 'Casa');
   await expect(resposta(page, 'Casa')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash).toMatch(ROTA_DE_CONVERSA);
+  const enderecoDaCasa = page.url();
+  expect(enderecoDaCasa).not.toBe(enderecoDoApartamento);
 
   await outra.reload();
+  await expect(outra).toHaveURL(enderecoDoApartamento);
   await expect(resposta(outra, 'Apartamento')).toBeVisible();
   await expect(resposta(outra, 'Casa')).toHaveCount(0);
 
@@ -136,6 +143,7 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(inicio(outra)).toBeVisible();
   await expect(resposta(outra, 'Apartamento').or(resposta(outra, 'Casa'))).toHaveCount(0);
   await page.reload();
+  await expect(page).toHaveURL(enderecoDaCasa);
   await expect(resposta(page, 'Casa')).toBeVisible();
 });
 
@@ -145,17 +153,19 @@ test('a primeira resposta em Nova conversa troca só o endereço e mantém o foc
   await comPerfil(page);
   await page.goto('./#/nova');
   await expect(page).toHaveURL(/#\/nova$/);
-  const imovel = perguntaAtiva(page).getByRole('heading', { name: 'Qual o tipo de imóvel?', exact: true });
-  await expect(imovel).toBeVisible();
+  const elementos = perguntaAtiva(page).getByRole('heading', {
+    name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true,
+  });
+  await expect(elementos).toBeVisible();
   const principal = page.locator('main');
   const abertura = titulo(page, TITULO_CONVERSA);
   await abertura.evaluate((e) => { e.dataset.aberturaDoTeste = 'original'; });
   await principal.evaluate((e) => { e.dataset.paginaDoTeste = 'original'; });
   const entradasAntes = await page.evaluate(() => history.length);
 
-  await opcao(perguntaAtiva(page), 'Casa').click();
+  await escolherElementos(page, 'Paredes de dentro');
   await expect.poll(() => new URL(page.url()).hash).toMatch(ROTA_DE_CONVERSA);
-  const seguinte = perguntaAtiva(page).getByRole('heading', { name: 'O que vai pintar?', exact: true });
+  const seguinte = perguntaAtiva(page).getByRole('heading', { name: 'Qual o tipo de imóvel?', exact: true });
   await expect(seguinte).toBeFocused();
   await expect(principal).toHaveAttribute('data-pagina-do-teste', 'original');
   await expect(abertura).toHaveAttribute('data-abertura-do-teste', 'original');

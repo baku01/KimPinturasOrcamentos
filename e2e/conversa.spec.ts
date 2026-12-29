@@ -259,7 +259,12 @@ test('acrescentar portão ao apartamento preserva a obra e volta a perguntar o i
 
   await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
   await expect(page.getByRole('group', { name: /: Quarto, (paredes|piso)$/ })).toHaveCount(3);
-  await expect(page.getByRole('group', { name: /Repintura de metal.*Portões/i })).toBeVisible();
+  for (const nome of [
+    'Repintura de metal com esmalte sintético: Portões, área informada',
+    'Fundo antiferrugem na repintura de metal: Portões, área informada',
+  ]) {
+    await expect(page.getByRole('group', { name: nome, exact: true })).toBeVisible();
+  }
 });
 
 // Descascando em um quarto de 35 m²: raspagem, fundo e massa em 8,75 m², pintura em 35 m².
@@ -553,8 +558,9 @@ for (const origem of ['rascunho', 'orcamento'] as const) {
     });
     await page.evaluate(([chave, valor]) => localStorage.setItem(chave, valor), [chave, valor]);
 
-    await page.goto(`./#/conversa/${id}`);
-    await expect(page).toHaveURL(/#\/$/);
+    const endereco = `./#/conversa/${id}`;
+    await page.goto(endereco);
+    await expect(page).toHaveURL(new URL(endereco, page.url()).href);
     await expect(resultado(page)).toBeVisible();
     await expect(total(page)).toHaveText('R$ 556,25');
     await expect(page.getByRole('button', { name: /^Mudar: Outra área: qual o tamanho/ })).toBeVisible();

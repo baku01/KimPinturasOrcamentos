@@ -1651,13 +1651,16 @@ test('recarregar a página mantém a conversa', async ({ page, rede }) => {
   await conta(page, 'paredes de um quarto 4 por 3', 'Anotei o quarto.');
   const valor = await total(page).innerText();
   const gravado = await rascunho(page);
+  const endereco = page.url();
 
   await page.reload();
+  await expect(page).toHaveURL(endereco);
   await expect(lista(page)).toContainText('quarto 4 por 3');
   await expect(lista(page)).toContainText('Anotei o quarto.');
-  await expect(grupo(page, pergunta).getByRole('button')).toHaveText([
-    'Casa', 'Apartamento', 'Não sei',
+  await expect(grupo(page, 'Qual o tipo de imóvel?').getByRole('button')).toHaveText([
+    'Casa', 'Apartamento', 'Comércio', 'Outro', 'Não sei',
   ]);
+  await expect(grupo(page, pergunta)).toHaveCount(0);
   await expect(grupo(page, NOMES.inicio)).toHaveCount(0);
   await expect(anotei(page)).toContainText('Quarto: 4 × 3 m');
   await expect(total(page)).toHaveText(valor);
@@ -1727,6 +1730,15 @@ test('no tamanho do aparelho: campo à vista, foco, anúncio, alvos e sem rolage
     await expect(botao(grupo(page, NOMES.inicio), nome)).toBeEnabled();
   }
   await expect(porBotoes(page)).toBeVisible();
+  const faixaDeInstalacao = page.locator('.faixa').filter({ hasText: 'Para instalar no iPhone ou iPad:' });
+  if (await faixaDeInstalacao.isVisible()) {
+    await enviar(page).scrollIntoViewIfNeeded();
+    await campoEEnvioVisiveis(page);
+    await botao(faixaDeInstalacao, 'Agora não').click();
+    await expect(faixaDeInstalacao).toBeHidden();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  }
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await campoEEnvioVisiveis(page);
   await conferir(page, 'início com IA');
 
@@ -2001,7 +2013,7 @@ test('citar cômodos e pé-direito não responde o que pintar nem os tamanhos', 
   );
   await abrirComIA(page, 'openai');
   await conta(page, 'Casa, 2 quartos e sala, pé-direito 2,60', 'Anotei os cômodos.');
-  await expect(grupo(page, pintar).getByRole('button')).toHaveText(['Não sei']);
+  await expect(grupo(page, pintar).getByRole('button')).toHaveText([...ELEMENTOS_DA_OBRA, 'Não sei']);
 
   await conta(page, 'só as paredes', 'Só as paredes.');
   await expect(grupo(page, pintar)).toHaveCount(0);
@@ -2392,12 +2404,24 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(page).toHaveURL(enderecoB);
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
 
+  const conferirGavetaAposRecusa = async () => {
+    if (isMobile) {
+      const abrir = botao(page, 'Abrir menu');
+      await expect(botao(page, 'Fechar menu')).toBeHidden();
+      await expect(abrir).toHaveAttribute('aria-expanded', 'false');
+      await expect(abrir).toBeFocused();
+      await escrever(page).tap();
+      await expect(escrever(page)).toBeFocused();
+    }
+  };
   await dizer(page, 'Também precisa de duas demãos');
   await expect.poll(() => pedidos().length).toBe(3);
+  await abrirHistorico(page);
   const voltarRecusado = confirmacao(page, false);
   await page.goBack();
   expect(await voltarRecusado).toMatch(/^confirm: Há um pedido à IA em andamento/);
   await expect(page).toHaveURL(enderecoB);
+  await conferirGavetaAposRecusa();
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
   await expect(botao(page, 'Parar')).toBeVisible();
 
@@ -2421,9 +2445,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
   await expect(page).toHaveURL(enderecoB);
   await expect(topo(page)).toContainText(nomeB);
-  if (isMobile && await botao(page, 'Fechar menu').isVisible()) {
-    await botao(page, 'Fechar menu').click();
-  }
+  await conferirGavetaAposRecusa();
   await botao(page, 'Parar').click();
   pendente.soltar({ texto: 'Resposta cancelada.' });
   await expect(escrever(page)).toHaveValue('Também precisa de duas demãos');
@@ -2479,9 +2501,11 @@ test('abertura com IA fica centrada e continua alcançável em tela baixa', asyn
   await expect.poll(medirFolgas).toBeLessThanOrEqual(40);
 
   await page.setViewportSize({ width: tamanho.width, height: 300 });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(abertura).toBeInViewport({ ratio: 1 });
   for (const alvo of [abertura, botao(pergunta, 'Portões'),
     escrever(page), enviar(page), porBotoes(page), privacidade]) {
-    await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await alvo.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await expect(alvo).toBeInViewport({ ratio: 1 });
     await expect.poll(() => alvo.evaluate((e) => {
       const { x, y, height, width } = e.getBoundingClientRect();
@@ -2561,7 +2585,9 @@ test('uma só pílula envolve campo e botão e recebe o foco nos dois temas', as
 for (const modo of ['sem chave', 'Responder por botões'] as const) {
   test(`abertura ${modo} centra o guia entre o cabeçalho e a barra`, async ({ page, rede }) => {
     const width = page.viewportSize()?.width ?? 360;
-    await page.setViewportSize({ width, height: 900 });
+    // Em uma coluna estreita, as onze opções, a marca e a nota não cabem em 900 px.
+    const alturaComFolga = 1200;
+    await page.setViewportSize({ width, height: alturaComFolga });
     await comPerfil(page);
     await salvarSimples(page, 'Cliente que já fez um orçamento');
     if (modo === 'Responder por botões') await guardarChave(page, 'openai');
@@ -2585,6 +2611,8 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     await expect(privacidade).toHaveAttribute('href', '#/privacidade');
 
     await expect(portao).toBeVisible();
+    await expect(pergunta.getByRole('heading', { level: 2 })).toHaveText(NOMES.inicio);
+    for (const nome of ELEMENTOS_DA_OBRA) await expect(opcao(pergunta, nome)).toBeVisible();
     const alvos = [
       marca,
       tituloDaAbertura,
@@ -2609,13 +2637,20 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
     await expect.poll(medirFolgas).toBeLessThanOrEqual(40);
 
     await page.setViewportSize({ width, height: 300 });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect.poll(async () => {
+      const [inicio, cabecalho] = await Promise.all([marca.boundingBox(), topo(page).boundingBox()]);
+      if (!inicio || !cabecalho) return Infinity;
+      const folga = inicio.y - cabecalho.y - cabecalho.height;
+      return folga < 0 ? Infinity : folga;
+    }).toBeLessThanOrEqual(40);
     const fixarAndamento = () => expect.poll(async () => {
       const andamento = await barra(page).boundingBox();
       return andamento ? Math.abs(300 - andamento.y - andamento.height) : Infinity;
     }).toBeLessThanOrEqual(2);
     await fixarAndamento();
     for (const alvo of alvos) {
-      await alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await alvo.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await expect(alvo).toBeInViewport({ ratio: 1 });
       await expect.poll(async () => {
         const [caixa, cabecalho, andamento] = await Promise.all(
@@ -2627,7 +2662,7 @@ for (const modo of ['sem chave', 'Responder por botões'] as const) {
       }).toBe(true);
       await fixarAndamento();
     }
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: alturaComFolga });
     await marcar('Portões')(pergunta);
     await expect(pergunta).toContainText(/^Port(?:ão|ões): como /i);
     await expect(guardados).toHaveCount(0);
@@ -2773,9 +2808,15 @@ test('uma mensagem sobre portão de ferro preenche a peça e segue ao PDF sem im
     if (/casa|quarto|sala|parede/i.test(texto)) expect(texto).toMatch(/port(?:ão|ões)/i);
   }
   await conta(page, mensagem, resposta);
-  await expect(anotei(page)).toContainText(/3\s*×\s*2\s*m/i);
-  await expect(anotei(page)).toContainText(/ferro/i);
-  await expect(anotei(page)).toContainText(/ferrugem/i);
+  await expect(anotei(page)).toContainText('Portões: 1 de ferro, esmalte');
+  await expect.poll(async () => JSON.parse(await rascunho(page) || '{}') as unknown).toMatchObject({
+    guia: {
+      pecas: [expect.objectContaining({
+        elemento: 'portoes', quantidade: 1, larguraM: 3, alturaM: 2,
+        material: 'ferro', estado: 'ferrugem', acabamento: 'esmalte',
+      })],
+    },
+  });
   await expect(lista(page)).not.toContainText(imovelOuComodo);
   expect(pedidos()).toHaveLength(1);
   expect(mensagemOpenAI(pedidos()[0])).toMatchObject({
