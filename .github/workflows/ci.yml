@@ -37,9 +37,20 @@ jobs:
         with:
           path: dist
 
+  # Um job por aparelho, em paralelo: juntos, passavam do limite quando a máquina era lenta.
   e2e:
     needs: verificar
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - aparelho: android-360
+            navegador: chromium
+          - aparelho: iphone
+            navegador: webkit
+          - aparelho: computador
+            navegador: chromium
     timeout-minutes: 15
     permissions:
       contents: read
@@ -52,13 +63,13 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright install --with-deps ${{ matrix.navegador }}
       - run: npm run build
-      - run: npm run e2e
+      - run: npm run e2e -- --project=${{ matrix.aparelho }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: e2e
+          name: e2e-${{ matrix.aparelho }}
           path: |
             playwright-report/
             test-results/
@@ -67,7 +78,7 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: telas
+          name: telas-${{ matrix.aparelho }}
           path: test-results/telas/
           if-no-files-found: ignore
 
