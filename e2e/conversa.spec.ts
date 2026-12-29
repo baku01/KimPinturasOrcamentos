@@ -313,6 +313,33 @@ const ANTIGO = JSON.stringify({
   percentuais: { despesasPct: 4, impostoPct: 0, lucroPct: 7.4 },
 });
 
+test('com rascunho ou salvo, a conversa vazia mostra o caminho', async ({ page }) => {
+  await comPerfil(page);
+  await page.goto('./');
+  const caminho = page.getByRole('link', { name: /^Seus orçamentos/ });
+  await expect(perguntaAtiva(page)).toBeVisible();
+  await expect(caminho).toHaveCount(0);
+
+  // Começada a conversa, o link não aparece; na próxima, o rascunho já conta.
+  await conversar(page, BASE, { ate: /Quais cômodos/ });
+  await expect(caminho).toHaveCount(0);
+  await menu(page, 'Nova conversa');
+  await expect(caminho).toHaveText('Seus orçamentos (1)');
+
+  // E um salvo, de antes da conversa.
+  await page.evaluate(
+    (valor) => localStorage.setItem('orc:v1:orcamento:00000000-0000-4000-8000-000000000001', valor),
+    ANTIGO,
+  );
+  await page.reload();
+  await expect(caminho).toHaveText('Seus orçamentos (2)');
+  await caminho.click();
+  await expect(titulo(page, 'Orçamentos')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Cliente Antigo' })).toContainText(
+    'R$ 556,25',
+  );
+});
+
 test('orçamento antigo abre com o mesmo total e não é alterado', async ({ page }) => {
   const chave = 'orc:v1:orcamento:00000000-0000-4000-8000-000000000001';
   await page.goto('./');

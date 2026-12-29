@@ -1,13 +1,17 @@
 // O resultado da conversa: material de quem compra, lista, equipe e valor final. Os valores são
 // contas à mão pelo contrato, com diária 200,00, condução 12,00 e comida 25,00.
 import { readFile } from 'node:fs/promises';
+import type { Locator, Page } from '@playwright/test';
 import {
+  PRECO_POR_LITRO,
+  TINTA,
   artefato,
   baixarPdf,
   barra,
   botao,
   campo,
   expect,
+  grupo,
   secao,
   semCustosInternos,
   test,
@@ -31,7 +35,7 @@ import { textoDoPdf } from './pdf';
 // 8 L de tinta a 31,96, 14 m² de lona a 2,21 e 1 rolo de fita a 15,80: 302,42 de material.
 // Latas de 18, 3,6 e 0,9 L: para 8 L, 3,6 + 3,6 + 0,9 = 8,1 L é o que menos sobra.
 const ITENS = [
-  'Tinta acrílica premium branca fosca: 2 galões de 3,6 L e 1 lata de 0,9 L (precisa de 8 L)',
+  'Tinta acrílica premium fosca, parede: cor a definir: 2 galões de 3,6 L e 1 lata de 0,9 L (precisa de 8 L)',
   'Lona plástica preta 150 micra: cerca de 14 m²',
   'Fita crepe de 25 mm, rolo de 50 m: 1 rolo',
 ];
@@ -41,6 +45,31 @@ const FERRAMENTAS = [
   'Trincha de 2": 1 unidade',
   'Bandeja: 1 unidade',
 ];
+
+const AVISO_DE_COR = 'Tinta colorida pode custar mais';
+
+const listaDeCompras = (page: Page) =>
+  page.locator('details').filter({ has: page.locator('summary', { hasText: 'Lista de compras' }) });
+
+const abrirLista = (lista: Locator) =>
+  lista.evaluate((e) => ((e as HTMLDetailsElement).open = true));
+
+async function doWhatsapp(lista: Locator): Promise<string> {
+  const link = lista.getByRole('link', { name: 'Enviar lista pelo WhatsApp' });
+  const url = new URL((await link.getAttribute('href')) ?? '');
+  expect(url.origin).toBe('https://wa.me');
+  return url.searchParams.get('text') ?? '';
+}
+
+/** O texto do PDF da lista, sem os espaços. */
+async function noPdfDaLista(page: Page, lista: Locator, destino: string): Promise<string> {
+  await botao(lista, 'Gerar PDF da lista').click();
+  await expect(lista.getByText('Lista pronta.')).toBeVisible();
+  const espera = page.waitForEvent('download');
+  await botao(lista, 'Baixar lista').click();
+  await (await espera).saveAs(destino);
+  return textoDoPdf(await readFile(destino));
+}
 
 test('o preço de tabela entra com "Eu compro" e sai com o cliente', async ({ page }, info) => {
   test.slow();
@@ -52,32 +81,20 @@ test('o preço de tabela entra com "Eu compro" e sai com o cliente', async ({ pa
   await expect(total(page)).toHaveText('R$ 828,18');
   await expect(medida(page, 'Materiais')).toHaveText('R$ 302,42');
 
-  const lista = page
-    .locator('details')
-    .filter({ has: page.locator('summary', { hasText: 'Lista de compras' }) });
-  const abrirLista = () => lista.evaluate((e) => ((e as HTMLDetailsElement).open = true));
-  const doWhatsapp = async () => {
-    const link = lista.getByRole('link', { name: 'Enviar lista pelo WhatsApp' });
-    const url = new URL((await link.getAttribute('href')) ?? '');
-    expect(url.origin).toBe('https://wa.me');
-    return url.searchParams.get('text') ?? '';
-  };
+  // Sem cor escolhida não há o que avisar.
+  await expect(page.getByText(AVISO_DE_COR)).toHaveCount(0);
+
+  const lista = listaDeCompras(page);
   /** A lista vai no texto e no PDF, sem preço nenhum. */
   const conferirLista = async (grupoDosMateriais: string) => {
-    await abrirLista();
-    const texto = await doWhatsapp();
+    await abrirLista(lista);
+    const texto = await doWhatsapp(lista);
     expect(texto).toContain(`${grupoDosMateriais}:\n- `);
     for (const item of [...ITENS, ...FERRAMENTAS]) expect(texto).toContain(`- ${item}`);
     expect(texto).not.toContain('R$');
 
-    await botao(lista, 'Gerar PDF da lista').click();
-    await expect(lista.getByText('Lista pronta.')).toBeVisible();
-    const espera = page.waitForEvent('download');
-    await botao(lista, 'Baixar lista').click();
-    const baixado = await espera;
-    const destino = artefato(info, `lista-${grupoDosMateriais.replaceAll(' ', '-')}.pdf`);
-    await baixado.saveAs(destino);
-    const noPdf = textoDoPdf(await readFile(destino));
+    const arquivo = `lista-${grupoDosMateriais.replaceAll(' ', '-')}.pdf`;
+    const noPdf = await noPdfDaLista(page, lista, artefato(info, arquivo));
     for (const item of [grupoDosMateriais, ...ITENS, ...FERRAMENTAS]) {
       expect(noPdf).toContain(item.replaceAll(' ', ''));
     }
@@ -108,6 +125,80 @@ test('o preço de tabela entra com "Eu compro" e sai com o cliente', async ({ pa
   expect(dele).toContain('Materiaisnãoincluídosnovalor');
   expect(dele).toContain('R$457,91');
   expect(dele).not.toContain('R$302,42');
+});
+
+// 35 m² de parede: 8 L. 12 m² de teto: 2,8 L, que só o galão de 3,6 L cobre com até 3 latas.
+test('com cor escolhida, a lista separa parede e teto e avisa do preço', async ({ page }, info) => {
+  test.slow();
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, [
+    [/O que vai pintar/, marcar('Paredes de dentro', 'Tetos')],
+    [/como a cor vai mudar/, tocar('De clara para escura')],
+    [
+      /qual a cor nova/i,
+      async (turno) => {
+        await botao(turno, 'Areia').click();
+        await botao(turno, 'Continuar').click();
+      },
+    ],
+    [/compra o material/, tocar('Eu compro')],
+    ...MEDIDO,
+    ...BASE,
+  ]);
+  await expect(page.getByText(AVISO_DE_COR)).toBeVisible();
+
+  const tinta = 'Tinta acrílica premium fosca';
+  const porCor = [
+    `${tinta}, parede: Areia: 2 galões de 3,6 L e 1 lata de 0,9 L (precisa de 8 L)`,
+    `${tinta}, teto: branca: 1 galão de 3,6 L (precisa de 2,8 L)`,
+  ];
+  const lista = listaDeCompras(page);
+  await abrirLista(lista);
+  const texto = await doWhatsapp(lista);
+  for (const item of porCor) expect(texto).toContain(`- ${item}`);
+  const noPdf = await noPdfDaLista(page, lista, artefato(info, 'lista-com-cor.pdf'));
+  for (const item of porCor) expect(noPdf).toContain(item.replaceAll(' ', ''));
+});
+
+// A tabela tem todos os preços de SP: a falta vem de apagar o da tinta na edição avançada.
+// Sem os 255,68 dela, o custo é 420,74 e o recomendado, 515,13.
+test('o que foi resolvido no aviso pode ser desfeito', async ({ page }) => {
+  test.slow();
+  await comPerfil(page);
+  await page.goto('./');
+  await conversar(page, [[/compra o material/, tocar('Eu compro')], ...MEDIDO, ...BASE]);
+  await expect(total(page)).toHaveText('R$ 828,18');
+  const resolvidos = page.getByRole('heading', { name: 'Resolvido por você' });
+  await expect(resolvidos).toHaveCount(0);
+
+  await page.getByRole('link', { name: 'Abrir na edição avançada' }).click();
+  await campo(grupo(page, TINTA), PRECO_POR_LITRO).fill('');
+  await expect(barra(page)).toContainText('Total parcial');
+  await page.goto('./#/');
+
+  const falta = grupo(page, TINTA);
+  const preco = campo(falta, 'Preço de 1 L (R$)');
+  const desfazerEConferir = async () => {
+    await botao(page, `Desfazer: ${TINTA}`).click();
+    await expect(page.getByText('Desfeito.', { exact: true })).toHaveCount(1);
+    // A falta volta, com o campo pronto para digitar.
+    await expect(preco).toBeFocused();
+    await expect(resolvidos).toHaveCount(0);
+    await expect(barra(page)).toContainText('Total parcial');
+  };
+
+  await botao(falta, 'Já tenho').click();
+  await expect(resolvidos).toBeVisible();
+  await expect(page.getByText(`${TINTA}: já tenho`)).toBeVisible();
+  await expect(total(page)).toHaveText('R$ 515,13');
+  await desfazerEConferir();
+
+  await preco.fill('31,96');
+  await botao(falta, 'Usar este preço').click();
+  await expect(page.getByText(`${TINTA}: preço R$ 31,96`)).toBeVisible();
+  await expect(total(page)).toHaveText('R$ 828,18');
+  await desfazerEConferir();
 });
 
 // Sala 10 × 8 × 2,5 m, paredes e teto: 52,05 h. Sozinho, 7 dias; com um ajudante a 120,00,

@@ -8,6 +8,7 @@ import {
   campo,
   expect,
   menoresQue44,
+  naoEncoberto,
   salvar,
   semRolagemLateral,
   tabAte,
@@ -117,6 +118,29 @@ test('de 320 a 1440 px: sem rolagem lateral e com alvos de 44 px', async ({ page
   expect(vistas.length).toBeGreaterThan(10);
   await expect(resultado(page)).toBeVisible();
   await conferir('resultado');
+});
+
+test('em pergunta longa a 390 × 844, o Continuar fica sempre à vista', async ({ page }) => {
+  await comPerfil(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  await conversar(page, [...MEDIDO, ...BASE], { ate: ESTADO });
+  const turno = perguntaAtiva(page);
+  const enviar = botao(turno, 'Continuar');
+  const ultima = opcao(turno, 'Quero bem lisa');
+  const rolar = (alvo: Locator) => alvo.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+
+  // Como o app deixa: a pergunta no alto, e ela é longa mesmo.
+  await expect(turno.locator('h2')).toBeFocused();
+  await expect(ultima).not.toBeInViewport();
+  await naoEncoberto(page, enviar);
+
+  // No meio e no fim da lista de opções, ele continua acima da barra.
+  await rolar(opcao(turno, 'Buracos'));
+  await naoEncoberto(page, enviar);
+  await rolar(ultima);
+  await naoEncoberto(page, ultima);
+  await naoEncoberto(page, enviar);
 });
 
 test('só com o teclado, e cada pergunta nova recebe o foco', async ({ page }, info) => {
