@@ -844,6 +844,10 @@ progress {
   border-radius: 0.875rem;
 }
 
+.heroi .botao {
+  margin-top: 0.75rem;
+}
+
 .heroi h1 {
   font-weight: 400;
 }
@@ -935,6 +939,38 @@ progress {
 
 .campos .acoes {
   margin: 0;
+}
+
+/* Pergunta mais alta que a tela: o Continuar espera logo acima da barra do total. */
+.pergunta > .campos > .acoes {
+  position: sticky;
+  bottom: var(--barra);
+  z-index: 1;
+  padding-top: 0.5rem;
+  background: var(--fundo);
+}
+
+/* A opção com foco não para atrás dele. */
+.pergunta > .campos .escolha {
+  scroll-margin-bottom: 4rem;
+}
+
+.resolvidos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resolvidos li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.resolvidos span {
+  min-width: 0;
 }
 
 .atalhos button[aria-pressed='false'] {

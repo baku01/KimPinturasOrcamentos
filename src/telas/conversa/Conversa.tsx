@@ -35,6 +35,7 @@ import {
   useAviso,
 } from '../comum';
 import { Icone, Lata } from '../icones';
+import { quantosOrcamentos } from '../Lista';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
 import { guardarConversa, lerConversa } from './atual';
 import { tintaDe, ultimaCor } from './cores';
@@ -90,6 +91,7 @@ export function TelaConversa({ nova }: { nova: boolean }) {
   const [editando, setEditando] = useState<string | null>(null);
   const [semRascunho, setSemRascunho] = useState(false);
   const [aviso, avisar] = useAviso();
+  const [guardados] = useState(quantosOrcamentos);
 
   const g = o.guia ?? novasRespostas();
   const contexto = { perfil, temRegiao: o.regiao !== null };
@@ -224,6 +226,12 @@ export function TelaConversa({ nova }: { nova: boolean }) {
         <img src="icones/icone-192.png" alt="" width={56} height={56} />
         <h1 tabIndex={-1}>Que pintura vamos orçar?</h1>
         <p className="nota">Uma pergunta por vez. Dá para mudar qualquer resposta.</p>
+        {/* Quem já usava o app abre numa conversa vazia: os orçamentos continuam à mão. */}
+        {o.guia === undefined && guardados > 0 ? (
+          <a className="botao" href="#/orcamentos">
+            Seus orçamentos ({guardados})
+          </a>
+        ) : null}
       </div>
 
       {semRascunho ? (

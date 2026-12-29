@@ -623,3 +623,66 @@ export function definirCor(o: Orcamento, lugarId: string, nome: string): Orcamen
   });
   return { ...o, guia: { ...g, comodos, externas } };
 }
+
+// --- O que se resolveu no resultado ---------------------------------------------------------
+
+export interface Resolvido {
+  id: string; // do insumo ou do extra
+  nome: string;
+  como: string;
+}
+
+const foiDigitado = (p: Preco): boolean => p.centavos !== null && p.origem?.tipo === 'digitado';
+
+/** 'cliente' ou 'jatem' só neste item, diferente da resposta de "Quem compra o material?". */
+const marcadoAMao = (o: Orcamento, i: Insumo): boolean => {
+  const dele = i.fornecedor ?? 'profissional';
+  return dele !== 'profissional' && dele !== (o.materiaisPor ?? 'profissional');
+};
+
+/**
+ * O que a pessoa respondeu à falta de um preço: quem fornece ou o valor digitado. Sai do
+ * próprio orçamento, para o "Desfazer" continuar ali depois de recarregar.
+ */
+export function resolvidos(o: Orcamento, r: Resultado): Resolvido[] {
+  const usados = new Set(r.materiais.map((m) => m.insumoId));
+  const materiais = o.insumos.flatMap((i): Resolvido[] => {
+    if (!usados.has(i.id)) return [];
+    if (marcadoAMao(o, i)) {
+      const como = i.fornecedor === 'cliente' ? 'o cliente compra' : 'já tenho';
+      return [{ id: i.id, nome: i.nome, como }];
+    }
+    if (i.fornecedor === 'cliente') return []; // do cliente, o preço nem entra
+    const preco = i.embalagens.find((e) => foiDigitado(e.preco))?.preco.centavos ?? null;
+    return preco === null ? [] : [{ id: i.id, nome: i.nome, como: `preço ${dinheiro(preco)}` }];
+  });
+  // O deslocamento tem o seu bloco, com recálculo.
+  const extras = o.extras.flatMap((x): Resolvido[] =>
+    x.deslocamento || x.preco.centavos === null || x.preco.origem?.tipo !== 'digitado'
+      ? []
+      : [{ id: x.id, nome: x.descricao, como: `preço ${dinheiro(x.preco.centavos)}` }],
+  );
+  return [...materiais, ...extras];
+}
+
+/** Volta o item ao que era: quem fornece segue a resposta geral; o preço digitado sai. */
+export function desfazerResolvido(o: Orcamento, id: string): Orcamento {
+  const semValor: Preco = { centavos: null, origem: null };
+  return {
+    ...o,
+    insumos: o.insumos.map((i) => {
+      if (i.id !== id) return i;
+      if (!marcadoAMao(o, i)) {
+        const embalagens = i.embalagens.map((e) =>
+          foiDigitado(e.preco) ? { ...e, preco: semValor } : e,
+        );
+        return { ...i, embalagens };
+      }
+      const novo: Insumo = { ...i };
+      delete novo.fornecedor;
+      if (o.materiaisPor === 'cliente') novo.fornecedor = 'cliente';
+      return novo;
+    }),
+    extras: o.extras.map((x) => (x.id === id ? { ...x, preco: semValor } : x)),
+  };
+}

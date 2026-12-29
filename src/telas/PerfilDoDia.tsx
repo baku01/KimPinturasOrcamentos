@@ -68,8 +68,8 @@ export function PerfilDoDia({
     <section className="bloco" aria-labelledby="titulo-perfil">
       <h2 id="titulo-perfil">Quanto custa o seu dia</h2>
       <p className="nota">
-        Vale para os próximos orçamentos. Fica só no aparelho: não vai na cópia de segurança nem
-        para a IA.
+        Vale para os próximos orçamentos. Fica só neste aparelho. A cópia de segurança leva os
+        valores usados em cada orçamento salvo. Nada disso vai para a IA.
       </p>
       <div className="grade">
         <CampoNumero

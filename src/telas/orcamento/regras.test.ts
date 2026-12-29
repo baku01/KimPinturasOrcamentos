@@ -17,6 +17,7 @@ import {
   custoDigitado,
   definirCor,
   definirEmbalagem,
+  desfazerResolvido,
   detalheDoRascunho,
   editarDeslocamento,
   kmDesatualizado,
@@ -34,6 +35,7 @@ import {
   rascunhoTemConteudo,
   referenciaPorUnidade,
   removerAmbiente,
+  resolvidos,
   restaurarDeslocamento,
   rotuloDoRascunho,
   trocarMedida,
@@ -475,6 +477,41 @@ describe('mudanças feitas no resultado da conversa', () => {
     expect(pintado.guia?.respondidas).toBe(o.guia?.respondidas);
     expect(pintado.servicos).toBe(o.servicos);
     expect(definirCor(pintado, 'quarto-2', '').guia?.comodos[1]?.corNova).toBe('');
+  });
+
+  const lista = (o: Orcamento) => resolvidos(o, calcular(o));
+  const marcar = (o: Orcamento, id: string, fornecedor: 'cliente' | 'jatem'): Orcamento => ({
+    ...o,
+    insumos: o.insumos.map((i) => (i.id === id ? { ...i, fornecedor } : i)),
+  });
+
+  it('o preço digitado no aviso aparece e se desfaz, voltando a ficar pendente', () => {
+    const o = montado(quarto('quarto-1'));
+    expect(lista(o)).toEqual([]);
+    const [primeiro] = o.insumos;
+    if (!primeiro) throw new Error('sem material');
+    const preco: Preco = { centavos: 5000, origem: { tipo: 'digitado', data: '2000-01-01' } };
+    const com = {
+      ...o,
+      insumos: o.insumos.map((i) => (i === primeiro ? definirEmbalagem(i, 1, preco) : i)),
+    };
+    expect(lista(com)).toMatchObject([{ id: primeiro.id, nome: primeiro.nome }]);
+    expect(lista(com)[0]?.como).toMatch(/^preço R\$\s50,00$/);
+    const desfeito = desfazerResolvido(com, primeiro.id);
+    expect(lista(desfeito)).toEqual([]);
+    expect(calcular(desfeito).pendencias).toEqual(calcular(o).pendencias);
+  });
+
+  it('desfazer "Já tenho" devolve o item a quem compra o material', () => {
+    const eu = montado(quarto('quarto-1'));
+    const id = eu.insumos[0]?.id ?? '';
+    const tenho = marcar(eu, id, 'jatem');
+    expect(lista(tenho)).toMatchObject([{ id, como: 'já tenho' }]);
+    expect(desfazerResolvido(tenho, id).insumos).toEqual(eu.insumos);
+
+    const cliente = montar(eu, { ...(eu.guia ?? novasRespostas()), materiais: 'cliente' }, perfil);
+    expect(lista(cliente)).toEqual([]);
+    expect(desfazerResolvido(marcar(cliente, id, 'jatem'), id).insumos).toEqual(cliente.insumos);
   });
 });
 

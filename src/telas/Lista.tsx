@@ -31,6 +31,10 @@ function emAberto(): { o: Orcamento; salvo: boolean }[] {
     .filter(({ o, salvo }) => salvo || rascunhoTemConteudo(o, branco));
 }
 
+/** Quantos a lista mostra: os salvos e os rascunhos que ainda não foram salvos. */
+export const quantosOrcamentos = (): number =>
+  listar().length + emAberto().filter((x) => !x.salvo).length;
+
 export function Lista() {
   const [lista, setLista] = useState(() => listar());
   const [rascunhos, setRascunhos] = useState(emAberto);

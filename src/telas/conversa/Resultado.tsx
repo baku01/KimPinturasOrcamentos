@@ -37,7 +37,9 @@ import {
   composicaoDoPreco,
   definirCor,
   definirEmbalagem,
+  desfazerResolvido,
   incluirDoAviso,
+  resolvidos,
 } from '../orcamento/regras';
 import { comAjudantes, precoDaEquipe, quantosAjudantes } from '../perfil';
 import { Amostras, Contador, Formulario } from './Controles';
@@ -98,6 +100,7 @@ export function ResultadoDaConversa({
       )}
 
       <Alertas o={o} r={r} perfil={perfil} mudar={mudar} abrirPergunta={abrirPergunta} />
+      <Resolvidos o={o} r={r} mudar={mudar} />
 
       {temConta ? (
         <>
@@ -350,6 +353,44 @@ function Alertas({
   );
 }
 
+/** O que saiu dos avisos ("O cliente compra", "Já tenho", preço digitado), com volta. */
+function Resolvidos({ o, r, mudar }: { o: Orcamento; r: Resultado; mudar: Mudar }) {
+  const itens = resolvidos(o, r);
+  if (itens.length === 0) return null;
+
+  const desfazer = (id: string) => {
+    const pede = calcular(desfazerResolvido(o, id)).pendencias.some(
+      (p) => p.motivo === 'preco' && p.itemId === id,
+    );
+    mudar((a) => desfazerResolvido(a, id));
+    anunciar('Desfeito.');
+    focar(pede ? `falta-${id}` : 'titulo-resultado');
+  };
+
+  return (
+    <>
+      <h3>Resolvido por você</h3>
+      <ul className="resolvidos">
+        {itens.map(({ id, nome, como }) => (
+          <li key={id}>
+            <span>
+              {nome}: {como}
+            </span>
+            <button
+              type="button"
+              className="discreto"
+              aria-label={`Desfazer: ${nome}`}
+              onClick={() => desfazer(id)}
+            >
+              Desfazer
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** O preço só vale ao tocar no botão: a cada tecla, o item sairia da lista no meio. */
 function PrecoQueFalta({
   id,
@@ -533,6 +574,7 @@ function Time({ o, perfil, mudar }: { o: Orcamento; perfil: PerfilProfissional; 
           </div>
         ))}
       </dl>
+      <p className="nota">Com o mesmo gasto de condução e comida por dia.</p>
       <div className="grade-curta">
         <CampoNumero
           rotulo="Sua diária (R$)"
