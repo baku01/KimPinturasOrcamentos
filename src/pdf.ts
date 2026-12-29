@@ -1,4 +1,4 @@
-import type { Content, TableCell, TDocumentDefinitions, TVirtualFileSystem } from 'pdfmake/interfaces';
+import type { Content, ContentText, TableCell, TDocumentDefinitions, TVirtualFileSystem } from 'pdfmake/interfaces';
 import { calcular, materiaisPorCor, type MaterialPorCor } from './calculo';
 import {
   GRUPOS_DA_LISTA,
@@ -30,11 +30,18 @@ const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const numero = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
 
 /** Valor ausente aparece como "pendente", nunca como zero. */
-const reais = (c: Centavos | null): string => (c === null ? 'pendente' : moeda.format(c / 100));
+const reais = (c: Centavos | null): string =>
+  c === null ? 'pendente' : moeda.format(c / 100).replace(/R\$\s/u, 'R$\u00a0');
+
+const comUnidade = (n: number | string, unidade: string): string =>
+  `${typeof n === 'number' ? numero.format(n) : n}\u00a0${unidade}`;
+
+// As quantidades da lista de compras já chegam formatadas pelo cálculo.
+const quantidadeSemQuebra = (texto: string): string => texto.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
 
 /** AAAA-MM-DD vira DD/MM/AAAA, sem passar por fuso horário; outro texto fica como está. */
 function data(texto: string): string {
-  const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(texto);
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
   return partes ? `${partes[3] ?? ''}/${partes[2] ?? ''}/${partes[1] ?? ''}` : texto;
 }
 
@@ -134,7 +141,7 @@ const DE: Record<Superficie, string> = {
 };
 
 const demaosPorExtenso = (n: number): string =>
-  `${numero.format(n)} ${n === 1 ? 'demão' : 'demãos'}`;
+  comUnidade(n, n === 1 ? 'demão' : 'demãos');
 
 const ORDEM_DAS_SUPERFICIES: Superficie[] = ['paredes', 'teto', 'area', 'piso'];
 
@@ -220,6 +227,9 @@ const CINZA = '#4B5563';
 const FIO = '#D8D3D0';
 const MARGEM = 24;
 const LARGURA = 419 - 2 * MARGEM; // A5, arredondado para dentro das margens.
+const RECUO_CELULA = 6;
+const CORPO = 11;
+const DETALHE = 9.5;
 
 const secao = (texto: string): Content => ({ text: texto, style: 'secao', headlineLevel: 1 });
 const titulo = (texto: string): Content => ({ text: texto, style: 'ambiente', headlineLevel: 1 });
@@ -240,8 +250,8 @@ const layoutLinhas = {
     i === 0 || i === no.table.body.length ? 0 : 0.5,
   vLineWidth: () => 0,
   hLineColor: () => FIO,
-  paddingLeft: () => 6,
-  paddingRight: () => 6,
+  paddingLeft: () => RECUO_CELULA,
+  paddingRight: () => RECUO_CELULA,
   paddingTop: () => 3,
   paddingBottom: () => 3,
 };
@@ -276,8 +286,8 @@ function medidas(o: Orcamento, a: Ambiente): string {
   const m = a.medidas;
   if (m.tipo === 'direto') {
     const areas = [
-      m.paredesM2 === null ? '' : `paredes ${numero.format(m.paredesM2)} m²`,
-      m.tetoM2 === null ? '' : `teto e piso ${numero.format(m.tetoM2)} m²`,
+      m.paredesM2 === null ? '' : `paredes ${comUnidade(m.paredesM2, 'm²')}`,
+      m.tetoM2 === null ? '' : `teto e piso ${comUnidade(m.tetoM2, 'm²')}`,
     ];
     return `Área informada: ${juntar(areas, ', ')}`;
   }
@@ -287,16 +297,16 @@ function medidas(o: Orcamento, a: Ambiente): string {
     const azulejo = azulejoDe(o, a.id);
     const altura =
       azulejo === null
-        ? `pé-direito ${numero.format(m.peDireitoM)} m`
-        : `paredes acima do azulejo (${numero.format(azulejo)} m)`;
-    base = `${numero.format(m.comprimentoM)} × ${numero.format(m.larguraM)} m, ${altura}`;
+        ? `pé-direito ${comUnidade(m.peDireitoM, 'm')}`
+        : `paredes acima do azulejo (${comUnidade(azulejo, 'm')})`;
+    base = `${numero.format(m.comprimentoM)} × ${comUnidade(m.larguraM, 'm')}, ${altura}`;
   } else {
-    base = `Área informada: ${numero.format(m.areaM2)} m²`;
+    base = `Área informada: ${comUnidade(m.areaM2, 'm²')}`;
   }
   if (a.vaos.length === 0) return base;
   const vaos = a.vaos.map(
     (v) =>
-      `${numero.format(v.quantidade)} de ${numero.format(v.larguraM)} × ${numero.format(v.alturaM)} m`,
+      `${numero.format(v.quantidade)} de ${numero.format(v.larguraM)} × ${comUnidade(v.alturaM, 'm')}`,
   );
   return `${base} · vãos: ${vaos.join(', ')}`;
 }
@@ -311,7 +321,7 @@ function linhasDetalhadas(r: Resultado, servicos: Servico[]): string[] {
       return juntar([
         caber(s.nome),
         SUPERFICIES[s.superficie],
-        area === undefined ? 'área pendente' : `${numero.format(area)} m²`,
+        area === undefined ? 'área pendente' : comUnidade(area, 'm²'),
         calada ? '' : demaosPorExtenso(s.demaos),
       ]);
     });
@@ -362,15 +372,17 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
 }
 
 function amostra(cor: string): Content {
-  const texto: Content = { text: `Cor: ${caber(cor)}`, style: 'detalhe' };
+  const texto: ContentText = { text: `Cor: ${caber(cor)}`, style: 'detalhe' };
+  const margin: [number, number, number, number] = [0, 0, 0, 2];
   const tinta = tintaDe(cor);
-  if (!tinta) return texto;
+  if (!tinta) return { ...texto, margin };
   return {
+    margin,
     columns: [
       {
-        width: 11,
+        width: 14,
         canvas: [{
-          type: 'ellipse', x: 4, y: 6, r1: 3.5, r2: 3.5,
+          type: 'ellipse', x: 5.5, y: 6, r1: 5, r2: 5,
           color: tinta, lineColor: MARINHO, lineWidth: 0.65,
         }],
       },
@@ -437,21 +449,6 @@ function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | 
   };
 }
 
-/** Mão de obra e materiais, somando o total. Se não der para separar, só o total. */
-function valorDaProposta(r: Resultado): Content {
-  const materiais = r.subtotalMateriais;
-  const separa = r.total !== null && materiais > 0 && r.total > materiais;
-  return quadroDeValores(
-    separa
-      ? [
-          ['Mão de obra', (r.total ?? 0) - materiais],
-          ['Materiais', materiais],
-        ]
-      : [],
-    r.total,
-  );
-}
-
 // --- PDF detalhado --------------------------------------------------------------------
 
 /** Só os itens do orçamento: transporte e alimentação da equipe são mão de obra. */
@@ -470,8 +467,8 @@ export const podeDetalhar = (o: Orcamento, r: Resultado): boolean =>
 
 function linhaMaterial(o: Orcamento, m: MaterialPorCor): TableCell[] {
   const necessario = m.rotulo
-    ? `${m.rotulo} – ${quantidadeDe(o, m)}`
-    : `Necessário: ${quantoPrecisa(m.consumo)} ${m.unidade}`;
+    ? `${m.rotulo} – ${quantidadeSemQuebra(quantidadeDe(o, m))}`
+    : `Necessário: ${comUnidade(quantoPrecisa(m.consumo), m.unidade)}`;
   const doCliente = m.fornecedor === 'cliente';
   const semPreco = m.fornecedor === 'jatem' && m.embalagens.length === 0;
   const quantidades = doCliente
@@ -480,8 +477,8 @@ function linhaMaterial(o: Orcamento, m: MaterialPorCor): TableCell[] {
         // A referência é um preço por unidade, não uma lata à venda.
         const porUnidade = e.origem.tipo === 'referencia' && e.tamanho === 1;
         return porUnidade
-          ? `${numero.format(e.quantidade)} ${m.unidade} × ${reais(e.precoUnitario)} por ${m.unidade}`
-          : `${numero.format(e.quantidade)} × embalagem de ${numero.format(e.tamanho)} ${m.unidade} a ${reais(e.precoUnitario)}`;
+          ? `${comUnidade(e.quantidade, m.unidade)} × ${reais(e.precoUnitario)} por ${m.unidade}`
+          : `${numero.format(e.quantidade)} × embalagem de ${comUnidade(e.tamanho, m.unidade)} a ${reais(e.precoUnitario)}`;
       });
   return [
     {
@@ -520,7 +517,7 @@ function linhaDeExtra(l: Linha): { descricao: Content[]; valor: string } {
   return {
     descricao: [
       { text: caber(l.descricao), bold: true },
-      `${numero.format(l.quantidade)} ${unidade} × ${reais(l.precoUnitario)}`,
+      `${comUnidade(l.quantidade, unidade)} × ${reais(l.precoUnitario)}`,
     ],
     valor: reais(l.subtotal),
   };
@@ -557,13 +554,14 @@ function pagina(tituloDoArquivo: string, id: string, content: Content[]): TDocum
     // A5 com letra 11: lê-se na tela do celular e amplia bem na impressão em A4.
     pageSize: 'A5',
     pageMargins: [MARGEM, 19, MARGEM, 32],
-    defaultStyle: { fontSize: 11, lineHeight: 1.1, color: '#242424' },
+    defaultStyle: { fontSize: CORPO, lineHeight: 1.1, color: '#242424' },
     styles: {
       titulo: { fontSize: 18, bold: true, color: MARINHO },
       prestador: { fontSize: 17, bold: true, color: MARINHO },
+      subtitulo: { fontSize: 13, bold: true, color: MARINHO, margin: [0, 4, 0, 0] },
       secao: { fontSize: 12, bold: true, color: MARINHO, margin: [0, 8, 0, 3] },
       ambiente: { bold: true, color: MARINHO, margin: [0, 5, 0, 1] },
-      detalhe: { fontSize: 9.5, color: CINZA },
+      detalhe: { fontSize: DETALHE, color: CINZA },
       total: { fontSize: 15, bold: true, color: MARINHO },
       totalResumo: { fontSize: 22, bold: true, color: MARINHO },
       cabecaTabela: { fontSize: 10, bold: true, color: MARINHO },
@@ -591,14 +589,27 @@ function pagina(tituloDoArquivo: string, id: string, content: Content[]): TDocum
   };
 }
 
-function resumo(total: Centavos | null, prazo: string, validade: string): Content {
+function resumo(r: Resultado, prazo: string, validade: string, detalhado: boolean): Content {
+  const materiais = r.subtotalMateriais;
+  const total: Content[] = [
+    { text: 'Total', style: 'cabecaTabela' },
+    { text: reais(r.total), style: 'totalResumo' },
+  ];
+  if (!detalhado && r.total !== null && materiais > 0 && r.total > materiais) {
+    const linha = (rotulo: string, valor: Centavos): Content => ({
+      columns: [{ text: rotulo }, { text: reais(valor), width: 'auto' }],
+      columnGap: 4,
+      style: 'detalhe',
+    });
+    total.push(linha('Mão de obra', r.total - materiais), linha('Materiais', materiais));
+  }
   return {
     margin: [0, 8, 0, 2],
     table: {
       widths: prazo ? ['*', 90, 67] : ['*', 79],
       dontBreakRows: true,
       body: [[
-        { stack: [{ text: 'Total', style: 'cabecaTabela' }, { text: reais(total), style: 'totalResumo' }] },
+        { stack: total },
         ...(prazo ? [{
           stack: [{ text: 'Prazo estimado', style: 'cabecaTabela' }, { text: prazo }],
         }] : []),
@@ -629,36 +640,47 @@ function aviso(texto: string): Content {
   };
 }
 
-const informado = (texto: string): string => {
-  const valor = texto.trim();
-  return valor.toLocaleLowerCase('pt-BR') === 'a combinar' ? '' : valor;
-};
+/** Mantém identificadores juntos mesmo ao fim de uma linha. O restante usa a quebra do pdfmake. */
+function copiavel(texto: string, largura: number, fontSize: number): ContentText {
+  const partes = texto.split(/(\S+)/u).filter(Boolean).map((trecho) => {
+    if (!/^[!-~]+$/.test(trecho) || !/[a-z0-9]/i.test(trecho) || !/[@./:+-]/.test(trecho)) return trecho;
+    // Limites conservadores da Roboto regular: até 0,7 em no grupo estreito, 1 em no restante ASCII.
+    const em = [...trecho].reduce((soma, c) => soma + (/[a-ln-vx-z0-9./_:-]/.test(c) ? 0.7 : 1), 0);
+    return em * fontSize <= largura ? { text: trecho, noWrap: true } : trecho;
+  });
+  return { fontSize, text: partes.some((parte) => typeof parte !== 'string') ? partes : texto };
+}
 
-function informacoes(o: Orcamento, prazo: string, validade: string): Content {
-  const pares: [string, string][] = [
-    ['Prazo estimado:', prazo],
-    ['Condições de pagamento:', caber(informado(o.condicoesPagamento), 23)],
-    ['Início previsto:', caber(data(informado(o.inicioPrevisto)), 23)],
-    ['Término previsto:', caber(data(informado(o.terminoPrevisto)), 23)],
-    ['Validade:', `${validade} a contar do recebimento deste orçamento.`],
-    ['Observações:', caber(o.observacoes.trim(), 23)],
+function informacoes(o: Orcamento): Content[] {
+  const larguraRotulo = 112;
+  const larguraValor = LARGURA - larguraRotulo - 4 * RECUO_CELULA;
+  const pares: [string, string, boolean?][] = [
+    ['Condições de pagamento:', o.condicoesPagamento, true],
+    ['Início previsto:', data(o.inicioPrevisto)],
+    ['Término previsto:', data(o.terminoPrevisto)],
+    ['Observações:', o.observacoes, true],
   ];
-  return {
+  const preenchidos = pares.filter(([, valor]) => valor.trim());
+  if (preenchidos.length === 0) return [];
+  return [{
     table: {
-      widths: [112, '*'],
+      // Colunas fixas deixam o pdfmake quebrar pelo espaço real, mesmo com uma palavra muito longa.
+      widths: [larguraRotulo, larguraValor],
       headerRows: 1,
       keepWithHeaderRows: 1,
       dontBreakRows: true,
       body: [
-        [{ text: 'Informações', style: 'secao', colSpan: 2 }, {}],
-        ...pares.filter(([, valor]) => valor).map(([rotulo, valor]): TableCell[] => [
-          { text: rotulo, bold: true, color: MARINHO, fontSize: 10 },
-          { text: valor },
-        ]),
+        [{ text: 'Informações', style: 'secao', margin: [-RECUO_CELULA, 8, 0, 3], colSpan: 2 }, {}],
+        ...preenchidos.map(([rotulo, valor, larguraToda]): TableCell[] => {
+          const cabeca: ContentText = { text: rotulo, bold: true, color: MARINHO, fontSize: 10 };
+          return larguraToda
+            ? [{ colSpan: 2, stack: [cabeca, copiavel(valor, LARGURA - 2 * RECUO_CELULA, CORPO)] }, {}]
+            : [cabeca, { text: valor }];
+        }),
       ],
     },
     layout: layoutLinhas,
-  };
+  }];
 }
 
 /** Proposta ao cliente; com `detalhado`, mostra também quantidades e preços. */
@@ -670,39 +692,48 @@ export function montarDocumento(
 ): TDocumentDefinitions {
   const detalhado = opcoes.detalhado === true && podeDetalhar(o, r);
   const dias = Number.isFinite(o.validadeDias) && o.validadeDias > 0 ? o.validadeDias : 10;
-  const validade = `${numero.format(dias)} dias`;
+  const validade = comUnidade(dias, 'dias');
   const vistas = condicoesVistas(o);
   const visitas = r.prazo?.visitas ?? 0;
-  const prazo = visitas > 0 ? `${String(visitas)} ${visitas === 1 ? 'dia' : 'dias'} de obra` : '';
+  const prazo = visitas > 0 ? `${comUnidade(visitas, visitas === 1 ? 'dia' : 'dias')} de obra` : '';
   const imovel = o.guia?.imovel;
   const subtitulo = imovel ? PINTURA_DE[imovel] : '';
   const id = caber(o.id.slice(0, 8));
   const prestador = o.prestador.nome.trim();
-  const contato = caber(juntar([o.prestador.documento, o.prestador.contato]));
+  const contato = juntar([o.prestador.documento, o.prestador.contato]);
   const local = o.regiao ? `${o.regiao.cidade}/${o.regiao.uf}` : '';
   const cliente = [
-    caber(juntar([o.cliente.nome, o.cliente.contato])),
-    caber(juntar([o.cliente.enderecoObra, local], ' - ')),
+    juntar([o.cliente.nome, o.cliente.contato]),
+    juntar([o.cliente.enderecoObra, local], ' - '),
   ].filter(Boolean);
   const exclusoes = exclusoesPorUmidade(o);
   const tituloDoArquivo = 'Orçamento de pintura';
+  const contatoDoPrestador: Content = { ...copiavel(contato, LARGURA, DETALHE), style: 'detalhe' };
+  const cabecalho: Content[] = prestador ? [
+    { text: caber(prestador, 20), style: 'prestador' },
+    ...(contato ? [contatoDoPrestador] : []),
+    {
+      text: [tituloDoArquivo, ...(subtitulo ? [' · ', { text: subtitulo, fontSize: CORPO, bold: false }] : [])],
+      style: 'subtitulo',
+    },
+  ] : [
+    { text: tituloDoArquivo, style: 'titulo' },
+    ...(contato ? [contatoDoPrestador] : []),
+    ...(subtitulo ? [{ text: subtitulo, color: MARINHO }] : []),
+  ];
 
   return pagina(tituloDoArquivo, id, [
     pincelada(),
-    ...(prestador ? [{ text: caber(prestador, 20), style: 'prestador' }] : []),
-    ...(prestador && contato ? [{ text: contato, style: 'detalhe' }] : []),
-    { text: tituloDoArquivo, style: 'titulo' },
-    ...(!prestador && contato ? [{ text: contato, style: 'detalhe' }] : []),
-    ...(subtitulo ? [{ text: subtitulo, color: MARINHO }] : []),
-    { text: `Nº ${id} · ${caber(data(hoje))} · válido por ${validade}`, style: 'detalhe' },
-    resumo(r.total, prazo, validade),
+    ...cabecalho,
+    { text: `Nº ${id} · ${caber(data(hoje))}`, style: 'detalhe' },
+    resumo(r, prazo, validade, detalhado),
     ...(r.total === null ? [aviso('ORÇAMENTO INCOMPLETO: há itens pendentes.')] : []),
     ...(r.incertezaPct > 0 || vistas.has('nao-sei')
       ? [aviso('Orçamento preliminar, sujeito à confirmação das medidas no local.')]
       : []),
     ...(cliente.length ? [{
       unbreakable: cliente.join('').length <= 180,
-      stack: [secao('Cliente'), ...cliente],
+      stack: [secao('Cliente'), ...cliente.map((linha) => copiavel(linha, LARGURA, CORPO))],
     }] : []),
     secao('Ambientes e serviços'),
     ...ambientes(o, r, detalhado),
@@ -713,8 +744,8 @@ export function montarDocumento(
         ? ['O conserto da umidade não está incluído e precisa ser feito antes da pintura.']
         : []),
     ...materiaisDaProposta(o, r),
-    ...(detalhado ? custosDetalhados(o, r) : [valorDaProposta(r)]),
-    informacoes(o, prazo, validade),
+    ...(detalhado ? custosDetalhados(o, r) : []),
+    ...informacoes(o),
   ]);
 }
 
@@ -723,6 +754,7 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
   const grupos = GRUPOS_DA_LISTA.flatMap(([chave, nome]): Content[] => {
     if (!lista[chave].length) return [];
     return [{
+      margin: [0, 5, 0, 0],
       table: {
         widths: [12, '*', 132],
         headerRows: 1,
@@ -734,8 +766,8 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
             {
               canvas: [{ type: 'rect', x: 1, y: 2, w: 8, h: 8, lineColor: MARINHO, lineWidth: 0.7 }],
             },
-            { text: `${caber(i.nome, 17)}:` },
-            { text: caber(i.quantidade, 15), bold: true, color: MARINHO },
+            { text: caber(i.nome, 17) },
+            { text: caber(quantidadeSemQuebra(i.quantidade), 15), bold: true, color: MARINHO },
           ]),
         ],
       },
