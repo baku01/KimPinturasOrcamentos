@@ -1036,6 +1036,33 @@ describe('correções na mesma obra', () => {
     ]);
   });
 
+  it('N15: ao voltar, avisa se a resposta curta guardou só parte do estado', () => {
+    const voltar = (marcadas: string[]) => {
+      const soTeto = guiado([
+        ['elementos', ambos.incluir],
+        ['comodos', { sala: 1 }],
+        ['tamanho:sala-1', { modo: 'medidas', comprimentoM: 4, larguraM: 3, alturaM: 2.6 }],
+        ['estado', marcadas],
+        ['teto', 'bom'],
+        ['materiais', 'cliente'],
+        ['elementos', ['tetos']],
+      ]);
+      return aplicar([ambos], soTeto);
+    };
+    const aviso = ['As paredes voltaram ao orçamento. Diga de novo como elas estão.'];
+    expect(voltar(['liso']).recusadas).toEqual(aviso);
+    expect(voltar(['brilho']).recusadas).toEqual(aviso);
+    const mofo = voltar(['mofo', 'descascando']);
+    expect(mofo.recusadas).toEqual(aviso);
+    expect(doLugar(mofo.orcamento, 'sala-1', 'tratamento-mofo')).toBeDefined();
+    const umida = voltar(['umidade', 'mofo']);
+    expect(umida.recusadas).toEqual(aviso);
+    expect(doLugar(umida.orcamento, 'sala-1', 'pintura-parede-interna')).toBeUndefined();
+    const inteira = voltar(['descascando']);
+    expect(inteira.recusadas).toEqual([]);
+    expect(doLugar(inteira.orcamento, 'sala-1', 'raspagem')).toBeDefined();
+  });
+
   it('N9: repetir a medida do guia corrige só o lado citado na conversa', () => {
     const o = aplicar([medido('quarto', 3, 3)]).orcamento;
     const medidas = { tipo: 'comodo' as const, comprimentoM: 3.2, larguraM: 4, peDireitoM: 2.8 };

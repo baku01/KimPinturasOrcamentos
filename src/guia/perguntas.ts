@@ -828,11 +828,16 @@ function trocarSuperficie(antes: RespostasGuia, r: RespostasGuia): RespostasGuia
   });
   const voltamParedes = r.elementos.includes('paredes-internas');
   const perdido = ESTADO_PERDIDO + (voltamParedes ? 'tetos' : 'paredes-internas');
+  const marcarPerda = () => {
+    if (!respondidas.includes(perdido)) respondidas.push(perdido);
+  };
   const resumir = (
     d: Diagnostico | null,
     outra: Teto | null,
   ): { teto: Teto | null; tetoParte?: Parte } => {
     if (!d) return { teto: null };
+    // A resposta curta guarda uma só condição, sem brilho nem pedido de massa.
+    if (d.liso || d.brilho || d.condicoes.length > 1) marcarPerda();
     if (umida(d)) return { teto: 'umidade' };
     if (d.condicoes.every((x) => x.condicao === 'conservada')) return { teto: 'bom' };
     for (const { condicao, parte } of d.condicoes) {
@@ -841,9 +846,8 @@ function trocarSuperficie(antes: RespostasGuia, r: RespostasGuia): RespostasGuia
       }
     }
     // O estado não cabe na resposta curta. Na dúvida, aguardar a confirmação pelos botões.
-    if (outra === 'umidade') return { teto: 'umidade' };
-    if (!respondidas.includes(perdido)) respondidas.push(perdido);
-    return { teto: null };
+    marcarPerda();
+    return { teto: outra === 'umidade' ? 'umidade' : null };
   };
   const geral = resumir(antes.paredes, antes.teto);
   const restaurar = (d: Diagnostico, teto: Teto | null): Diagnostico =>
