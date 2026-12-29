@@ -896,6 +896,10 @@ const normalizarNomeDaArea = (nome: string): string =>
 const outrasAreas = (r: RespostasGuia): AreaExterna[] =>
   r.externas.filter((a) => a.elemento === 'outros');
 
+const areasSomaveis = (r: RespostasGuia, elemento: AreaExterna['elemento']): AreaExterna[] =>
+  r.externas.filter((a) => a.elemento === elemento &&
+    (elemento !== 'outros' || a.material === undefined));
+
 const areaVazia = (a: AreaExterna): boolean =>
   a.material === null && !a.nome.trim() &&
   a.areaM2 === null && a.larguraM === null && a.alturaM === null;
@@ -985,9 +989,8 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     return;
   }
   garantir(p, m.area);
-  const [atual, outra] = p.r.externas.filter((a) => a.elemento === m.area);
+  const [atual, outra] = areasSomaveis(p.r, m.area);
   if (!atual) return;
-  const anterior = p.o.guia?.externas.find((a) => a.id === atual.id);
   let alvo = outra && areaExterna(atual) > 0 ? outra : atual;
   if (m.acao === 'incluir' && existe) {
     if (outra) {
@@ -1005,19 +1008,24 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     };
     p.r = { ...p.r, externas: [...p.r.externas, alvo] };
   }
-  // O primeiro muro pode ter sido medido de novo na edição avançada.
-  if (alvo !== atual && anterior && Object.is(areaExterna(anterior), areaExterna(atual))) {
-    const medida = p.o.ambientes.find((a) => a.id === atual.id)?.medidas;
-    if (medida?.tipo === 'area' && medida.areaM2 > 0 && medida.areaM2 !== areaExterna(atual)) {
-      p.r = {
-        ...p.r,
-        externas: p.r.externas.map((a) =>
-          a === atual ? { ...a, larguraM: null, alturaM: null, areaM2: medida.areaM2 } : a,
-        ),
-      };
-    }
-  }
+  aproveitarMedidaDaPrimeiraArea(p, alvo);
   ajustarArea(p, m, alvo);
+}
+
+// A soma deve partir da medida vigente, inclusive quando ela foi ajustada na edição avançada.
+function aproveitarMedidaDaPrimeiraArea(p: Passo, alvo: AreaExterna): void {
+  const [primeira] = areasSomaveis(p.r, alvo.elemento);
+  if (!primeira || primeira.id === alvo.id || (alvo.elemento === 'outros' && alvo.material !== undefined)) return;
+  const anterior = p.o.guia?.externas.find((a) => a.id === primeira.id);
+  if (!anterior || !Object.is(areaExterna(anterior), areaExterna(primeira))) return;
+  const medida = p.o.ambientes.find((a) => a.id === primeira.id)?.medidas;
+  if (medida?.tipo !== 'area' || !(medida.areaM2 > 0) || medida.areaM2 === areaExterna(primeira)) return;
+  p.r = {
+    ...p.r,
+    externas: p.r.externas.map((a) =>
+      a === primeira ? { ...a, larguraM: null, alturaM: null, areaM2: medida.areaM2 } : a,
+    ),
+  };
 }
 
 function ajustarArea(p: Passo, m: De<'area-externa'>, alvo: AreaExterna, nome?: string): void {
@@ -1032,13 +1040,17 @@ function ajustarArea(p: Passo, m: De<'area-externa'>, alvo: AreaExterna, nome?: 
       acabamento: material === 'ferro' ? 'esmalte' : m.acabamento ?? alvo.acabamento ?? 'esmalte',
     }, []);
   }
-  if (m.areaM2 !== null) {
-    p.r = responder(p.r, id, { larguraM: null, alturaM: null, areaM2: m.areaM2 });
-  } else if (m.larguraM !== null || m.alturaM !== null) {
+  if (m.areaM2 !== null || m.larguraM !== null || m.alturaM !== null) {
+    const atual = p.r.externas.find((a) => a.id === alvo.id) ?? alvo;
+    // Corrigir uma área já medida pelo nome não completa outra área do legado.
+    const somar = m.area !== 'outros' || !m.nome?.trim() ||
+      (alvo.id !== 'outros' && !(areaExterna(alvo) > 0));
+    if (somar && m.area === 'outros' && m.nome?.trim()) aproveitarMedidaDaPrimeiraArea(p, atual);
     p.r = responder(p.r, id, {
-      larguraM: m.larguraM ?? alvo.larguraM,
-      alturaM: m.alturaM ?? alvo.alturaM,
-      areaM2: null,
+      larguraM: m.areaM2 === null ? m.larguraM ?? alvo.larguraM : null,
+      alturaM: m.areaM2 === null ? m.alturaM ?? alvo.alturaM : null,
+      areaM2: m.areaM2,
+      somar,
     });
   }
   const a = p.r.externas.find((x) => x.id === alvo.id) ?? p.r.externas.find((x) => x.id === m.area);
@@ -1652,11 +1664,14 @@ export function aplicarMudancas(
   // Marcar "muro" em elementos e dar a medida na mesma fala é uma única inclusão.
   const areas = new Set(inicial.externas.map((a) => a.elemento));
   const outras = outrasAreas(inicial);
-  const outrasLegadas = outras.length > 0 && outras.every((a) => a.material === undefined);
+  const legadas = areasSomaveis(inicial, 'outros');
   const nomeadas: De<'area-externa'>[] = [];
   for (const m of mudancasDeArea) {
-    const medidaLegada = outrasLegadas && !m.material && !m.novoNome && !m.estadoPeca && !m.acabamento &&
-      (m.acao !== 'incluir' || !m.nome?.trim());
+    const semIdentificacao = !m.nome?.trim() && !m.material && !m.novoNome && !m.estadoPeca && !m.acabamento;
+    const medidaLegada = semIdentificacao && (
+      (m.acao === 'mudar' && (legadas.length > 1 || (legadas.length === 1 && outras.length === 1))) ||
+      (m.acao === 'incluir' && legadas.length > 0 && legadas.length === outras.length)
+    );
     if (m.area === 'outros' && !medidaLegada) {
       nomeadas.push(m);
       continue;
@@ -1671,7 +1686,14 @@ export function aplicarMudancas(
     if (m.acao === 'tirar') return 3;
     return m.novoNome?.trim() ? 1 : 2;
   };
-  for (const m of nomeadas.sort((a, b) => ordemDaArea(a) - ordemDaArea(b))) mudarOutraArea(p, m);
+  const cartaoVazio = outras.length === 1 ? outras.find(areaVazia) : undefined;
+  const incluirNoCartao = cartaoVazio && nomeadas.some((m) => m.acao === 'incluir');
+  for (const m of nomeadas.sort((a, b) => ordemDaArea(a) - ordemDaArea(b))) {
+    // A inclusão reaproveitou o cartão, por isso a retirada do espaço vazio já foi atendida.
+    if (incluirNoCartao && m.acao === 'tirar' && !m.nome?.trim() &&
+        p.r.externas.some((a) => a.id === cartaoVazio?.id && !areaVazia(a))) continue;
+    mudarOutraArea(p, m);
+  }
   for (const m of de('peca')) mudarPeca(p, m);
   for (const m of de('piso')) mudarPiso(p, m);
 

@@ -1566,12 +1566,12 @@ describe('outra coisa por área', () => {
     area({ nome: 'Estrutura do telhado', material: 'ferro', areaM2: 8 }),
   ]).orcamento;
 
-  it.each(['botões', 'IA'] as const)('completa o rascunho publicado como antes por %s', (modo) => {
+  const guiaLegado = (): RespostasGuia => {
     const diagnostico = {
       condicoes: [{ condicao: 'descascando', parte: 25 }],
       brilho: false, liso: false, cor: 'parecida',
     } as const;
-    const guia: RespostasGuia = {
+    return {
       ...novasRespostas(),
       imovel: 'casa',
       elementos: ['outros'],
@@ -1592,6 +1592,10 @@ describe('outra coisa por área', () => {
         'execucao', 'andaime', 'materiais',
       ],
     };
+  };
+
+  it.each(['botões', 'IA'] as const)('completa o rascunho publicado como antes por %s', (modo) => {
+    const guia = guiaLegado();
     const p = { ...perfil, transporteDia: 0, alimentacaoDia: 0, reservaPct: 0, lucroPct: 0 };
     const base = vazio();
     const o = montar({ ...base, percentuais: { ...base.percentuais, despesasPct: 0 } }, guia, p);
@@ -1619,6 +1623,90 @@ describe('outra coisa por área', () => {
     ]);
     // Na versão publicada, 5 m² de preparo e 20 m² de pintura dão 15,869 horas.
     expect(calcular(pronto)).toMatchObject({ prazo: { dias: 2, horasPintor: 15.87 }, total: 40_000 });
+  });
+
+  it('soma a medida avançada à segunda área legada mesmo com uma peça nova na obra', () => {
+    const guia = guiaLegado();
+    const o = montar(vazio(), guia, perfil);
+    const ajustado: Orcamento = {
+      ...o,
+      ambientes: o.ambientes.map((a) => a.id === 'outros'
+        ? { ...a, medidas: { tipo: 'area', areaM2: 16 } }
+        : a),
+    };
+    const misto = aplicar([area({
+      nome: 'Pergolado', material: 'madeira', acabamento: 'verniz', areaM2: 10,
+    })], ajustado).orcamento;
+    const pergolado = misto.guia?.externas.find((a) => a.nome === 'Pergolado');
+    expect(pergolado).toBeDefined();
+    expect(misto.ambientes.find((a) => a.id === 'outros')?.medidas).toEqual({ tipo: 'area', areaM2: 16 });
+
+    const volta = aplicar([area({ acao: 'mudar', nome: 'Outra área 2', areaM2: 6 })], misto);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas).toEqual([{ ...guia.externas[0], areaM2: 22 }, pergolado]);
+    expect(volta.orcamento.ambientes.find((a) => a.id === 'outros')?.medidas).toEqual({
+      tipo: 'area', areaM2: 22,
+    });
+  });
+
+  it('corrige só a primeira área legada quando ela é nomeada', () => {
+    const guia = guiaLegado();
+    const o = montar(vazio(), guia, perfil);
+    const volta = aplicar([area({ acao: 'mudar', nome: 'Outra área', areaM2: 15 })], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas).toEqual([{ ...guia.externas[0], areaM2: 15 }, guia.externas[1]]);
+    expect(volta.orcamento.ambientes.find((a) => a.id === 'outros')?.medidas).toEqual({
+      tipo: 'area', areaM2: 15,
+    });
+    expect(volta.orcamento.ambientes.find((a) => a.id === 'outros-2')?.medidas).toEqual(
+      o.ambientes.find((a) => a.id === 'outros-2')?.medidas,
+    );
+  });
+
+  it('retira só a segunda área legada e conserva a medida, o diagnóstico e os serviços da primeira', () => {
+    const guia = guiaLegado();
+    const o = montar(vazio(), guia, perfil);
+    const volta = aplicar([area({ acao: 'tirar', nome: 'Outra área 2' })], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas).toEqual([guia.externas[0]]);
+    expect(volta.orcamento.ambientes).toEqual(o.ambientes.filter((a) => a.id === 'outros'));
+    expect(volta.orcamento.servicos).toEqual(o.servicos.filter((s) => s.ambienteId === 'outros'));
+  });
+
+  it('pede qual área legada deve tirar quando o nome falta', () => {
+    const o = montar(vazio(), guiaLegado(), perfil);
+    const volta = aplicar([area({ acao: 'tirar' })], o);
+    expect(volta.orcamento).toBe(o);
+    expect(volta.recusadas).toEqual(['Qual área você quer alterar: Outra área ou Outra área 2?']);
+  });
+
+  it('dar nome próprio à segunda área pelo cartão separa seu diagnóstico', () => {
+    const guia = guiaLegado();
+    const g = responder(guia, 'area:outros-2', {
+      nome: 'Fundos', material: 'alvenaria', estadoPeca: 'boa', acabamento: 'esmalte',
+      larguraM: null, alturaM: null, areaM2: 8,
+    });
+    expect(g.externas).toEqual([
+      guia.externas[0],
+      expect.objectContaining({ id: 'outros-2', nome: 'Fundos', areaM2: 8, material: 'alvenaria' }),
+    ]);
+    expect(perguntas(g, { perfil, temRegiao: true })).toContainEqual(expect.objectContaining({
+      id: 'estado:outros-2', texto: 'Fundos: como está?',
+    }));
+  });
+
+  it.each([false, true])('retira o cartão vazio ao preencher a peça nova (inclusão primeiro: %s)', (incluirPrimeiro) => {
+    const o = montar(vazio(), responder(novasRespostas(), 'elementos', ['outros']), perfil);
+    const incluir = area({ nome: 'Pergolado', material: 'madeira', acabamento: 'verniz', areaM2: 12 });
+    const tirar = area({ acao: 'tirar' });
+    const volta = aplicar(incluirPrimeiro ? [incluir, tirar] : [tirar, incluir], o);
+    expect(volta.recusadas).toEqual([]);
+    expect(volta.orcamento.guia?.externas).toEqual([
+      expect.objectContaining({ id: 'outros', nome: 'Pergolado', material: 'madeira', areaM2: 12 }),
+    ]);
+    expect(volta.orcamento.ambientes).toEqual([
+      expect.objectContaining({ id: 'outros', nome: 'Pergolado', medidas: { tipo: 'area', areaM2: 12 } }),
+    ]);
   });
 
   it('preenche o cartão de Outra coisa vazio que veio dos botões', () => {

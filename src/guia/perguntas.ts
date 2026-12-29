@@ -755,9 +755,9 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       };
     }
     case 'area': {
-      const dados = valor as Partial<Pick<
+      const { somar = true, ...dados } = valor as Partial<Pick<
         AreaExterna, 'larguraM' | 'alturaM' | 'areaM2' | 'nome' | 'material' | 'estadoPeca' | 'acabamento'
-      >>;
+      >> & { somar?: boolean };
       const externas = r.externas.map((x) => {
         if (x.id !== alvo) return x;
         if (x.elemento === 'outros' && x.material === undefined &&
@@ -775,7 +775,7 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       // A segunda área só se junta à primeira quando conhecemos as duas medidas.
       const area = externas.find((x) => x.id === alvo);
       // As áreas novas têm preparos próprios. As antigas ainda somam no primeiro ambiente.
-      if (area?.elemento === 'outros' && area.material !== undefined) return { ...r, externas };
+      if (!somar || (area?.elemento === 'outros' && area.material !== undefined)) return { ...r, externas };
       const [primeira, outra] = externas.filter((x) =>
         x.elemento === area?.elemento && (x.elemento !== 'outros' || x.material === undefined),
       );
