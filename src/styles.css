@@ -2382,10 +2382,11 @@ button[aria-disabled='true'] {
   flex: 1;
   min-width: 0;
   min-height: var(--alt-controle);
+  /* Cinco linhas inteiras: 5 × 1,5. */
   max-height: calc(7.5em + 1.25rem);
   padding: 0.625rem 0.25rem 0.625rem 0;
   font-size: var(--fs-md);
-  line-height: 1.45;
+  line-height: 1.5;
   resize: none;
   background: transparent;
   border: 0;
@@ -3971,7 +3972,8 @@ main .contato-loja a:active {
     row-gap: 0;
   }
   .abertura + .privacidade-na-conversa {
-    padding-bottom: env(safe-area-inset-bottom);
+    /* Sem folga, o arredondamento da rolagem corta a base do link no fim da página. */
+    padding-bottom: max(1px, env(safe-area-inset-bottom));
   }
 }
 

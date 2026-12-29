@@ -439,7 +439,8 @@ function materiaisDaProposta(o: Orcamento, r: Resultado): Content[] {
   if (doPrestador && doCliente) {
     materiais = [`Incluídos no valor: ${doPrestador}.`, `Por conta do cliente: ${doCliente}.`];
   } else if (doPrestador) {
-    materiais = ['Materiais incluídos no valor.'];
+    // A frase já diz do que trata: um título só para ela abriria uma página a mais.
+    return [{ text: 'Materiais incluídos no valor.', margin: [0, ESPACO.pequeno, 0, 0] }];
   } else if (clienteCompra) {
     materiais = ['Materiais não incluídos no valor: são comprados pelo cliente.'];
     if (doCliente) materiais.push(`São eles: ${doCliente}.`);
