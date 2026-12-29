@@ -250,8 +250,9 @@ client.messages.stream({
 }, { signal })
 ```
 
-O exemplo é o da cotação e da sugestão. A conversa usa `max_tokens: 32000`, não leva `tools` e,
-com esquema, marca o texto fixo com `cache_control`. No modo simples não vai `format`.
+O exemplo é o da sugestão (até 6 buscas); a cotação é igual, com até 12 (`max_uses`). A conversa
+usa `max_tokens: 32000`, não leva `tools` e, com esquema, marca o texto fixo com `cache_control`.
+No modo simples não vai `format`.
 Passar o esquema cru (não `zodOutputFormat`/`parse()`). Depois de `finalMessage()`:
 `pause_turn` → reenviar (no máximo 2 vezes, só com busca); `refusal` → `recusa`; outro motivo
 que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_turn` → último bloco
@@ -271,18 +272,22 @@ que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_tur
   "instructions": "…", "input": "…" }
 ```
 
-Todo pedido (conversa, cotação e sugestão, com e sem esquema) vai com `stream: true` e a
-resposta é `text/event-stream`, lida com `fetch`. Vale o objeto `response` do evento final
+O exemplo é o da sugestão (`max_tool_calls: 6`). A cotação usa `max_tool_calls: 12`. A conversa
+usa `max_output_tokens: 32000`, sem `tools`, `max_tool_calls` nem `include`.
+
+Todo pedido (conversa, cotação e sugestão, com e sem esquema) vai com `stream: true` e a resposta é
+`text/event-stream`, lida com `fetch`. Vale o objeto `response` do evento final
 (`response.completed`, `response.incomplete` ou `response.failed`), com a conferência de sempre:
-parte `refusal` ou `content_filter` → `recusa`; `failed` → `indisponivel`; incompleta ou sem
-texto → `resposta_invalida`. Uso e fontes da busca saem desse objeto. O texto não aparece aos
-poucos na tela.
+parte `refusal` ou `content_filter` → `recusa`; `failed` → `saldo` ou `limite` conforme
+`response.error.code`, senão `indisponivel`; incompleta ou sem texto → `resposta_invalida`. Uso e
+fontes da busca saem desse objeto. O texto não aparece aos poucos na tela.
 
 Erros:
 
 - Status fora de 2xx vem em JSON, inclusive o 400 que aciona o modo simples.
-- Evento `error` (`code` e `message` no topo): `saldo` ou `limite` conforme o código; o resto,
-  `indisponivel`. O texto do provedor não é repassado.
+- Evento `error`: `saldo` ou `limite` conforme o código; o resto, `indisponivel`. A referência
+  oficial mostra `code` no topo, mas o serviço manda aninhado, em `error.type` e `error.code`
+  (não confirmado com chave real). O app aceita os dois. O texto do provedor não é repassado.
 - Conexão que acaba sem evento final: `rede`.
 - Cancelar aborta a leitura na hora: `cancelado`.
 - Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
