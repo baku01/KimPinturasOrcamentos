@@ -346,10 +346,19 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     });
   }
 
-  perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', { opcoes: ELEMENTOS });
-  if (perguntarImovel(r)) {
+  const outras = r.externas.filter((a) => a.elemento === 'outros');
+  const legado = outras.length > 0 && outras.every((a) => a.material === undefined);
+  if (!legado) perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', { opcoes: ELEMENTOS });
+  if (legado || perguntarImovel(r)) {
     perguntar('imovel', 'obra', 'uma', 'Qual o tipo de imóvel?', {
       opcoes: permiteApartamento(r) ? IMOVEIS : IMOVEIS.filter((o) => o.valor !== 'apartamento'),
+    });
+  }
+  if (legado) {
+    perguntar('elementos', 'obra', 'varias', 'O que vai pintar?', {
+      opcoes: r.imovel === 'apartamento'
+        ? ELEMENTOS.filter((o) => !FORA_DO_APARTAMENTO.some((e) => e === o.valor))
+        : ELEMENTOS,
     });
   }
 
@@ -479,7 +488,8 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
       alvo: area.id,
       ajuda: 'Largura e altura, ou os metros quadrados.',
     });
-    if ((area.elemento === 'outros' || area.id === area.elemento) && areaDeAlvenaria(area)) {
+    if ((area.id === area.elemento || (area.elemento === 'outros' && area.material !== undefined)) &&
+        areaDeAlvenaria(area)) {
       diagnosticar(area.diagnostico, area.nome, `${area.nome}: como está?`, area.id);
     }
   }
@@ -748,12 +758,27 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       const dados = valor as Partial<Pick<
         AreaExterna, 'larguraM' | 'alturaM' | 'areaM2' | 'nome' | 'material' | 'estadoPeca' | 'acabamento'
       >>;
-      const externas = r.externas.map((x) => (x.id === alvo ? { ...x, ...dados } : x));
+      const externas = r.externas.map((x) => {
+        if (x.id !== alvo) return x;
+        if (x.elemento === 'outros' && x.material === undefined &&
+            dados.material === 'alvenaria' && (dados.nome ?? x.nome) === x.nome) {
+          // O cartão preenche alvenaria por padrão ao editar um registro antigo.
+          return {
+            ...x,
+            larguraM: dados.larguraM === undefined ? x.larguraM : dados.larguraM,
+            alturaM: dados.alturaM === undefined ? x.alturaM : dados.alturaM,
+            areaM2: dados.areaM2 === undefined ? x.areaM2 : dados.areaM2,
+          };
+        }
+        return { ...x, ...dados };
+      });
       // A segunda área só se junta à primeira quando conhecemos as duas medidas.
-      const elemento = externas.find((x) => x.id === alvo)?.elemento;
-      // Por exemplo, um pergolado e uma quadra têm nomes e preparos próprios.
-      if (elemento === 'outros') return { ...r, externas };
-      const [primeira, outra] = externas.filter((x) => x.elemento === elemento);
+      const area = externas.find((x) => x.id === alvo);
+      // As áreas novas têm preparos próprios. As antigas ainda somam no primeiro ambiente.
+      if (area?.elemento === 'outros' && area.material !== undefined) return { ...r, externas };
+      const [primeira, outra] = externas.filter((x) =>
+        x.elemento === area?.elemento && (x.elemento !== 'outros' || x.material === undefined),
+      );
       if (!primeira || !outra || !(areaExterna(primeira) > 0 && areaExterna(outra) > 0)) {
         return { ...r, externas };
       }
