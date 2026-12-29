@@ -194,7 +194,7 @@ export function App() {
   const gaveta = useGaveta(botaoAbrir, botaoFechar);
   const rota = useRota(gaveta.recolher);
   const { vez } = rota;
-  const larga = useSyncExternalStore(observarLargura, telaLarga);
+  const larga = useSyncExternalStore(observarLargura, telaLarga, () => true);
   const [aberto, setAberto] = useState<{ vez: number; id: string; nome?: string }>();
   const mostrarOrcamento = useCallback<MostrarOrcamento>((id, nome) => {
     setAberto({ vez, id, nome });
