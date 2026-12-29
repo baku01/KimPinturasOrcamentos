@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import {
   ORIGEM,
-  abrirMenu,
+  abrirHistorico,
   baixarPdf,
   barra,
   botao,
@@ -227,7 +227,7 @@ for (const width of LARGURAS) {
     await expect(topo).toContainText(texto);
     await fotografar(page, info, '11-conversa-com-cabecalho');
 
-    await abrirMenu(page);
+    await abrirHistorico(page);
     await expect(historico(page).getByRole('link', { name: texto, exact: true }))
       .toHaveAttribute('aria-current', 'true');
     await expect(historico(page).getByRole('link', { name: 'Cliente Foto' })).toBeVisible();

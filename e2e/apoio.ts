@@ -306,15 +306,25 @@ export const doResumo = (page: Page, nome: string) =>
 
 /** Deixa os links do menu à vista, inclusive quando a gaveta já está aberta. */
 export async function abrirMenu(page: Page): Promise<void> {
-  const abrir = botao(page, 'Abrir menu');
-  const fechar = botao(lado(page), 'Fechar menu');
-  const orcamentos = linkDoMenu(page, 'Orçamentos');
-  await expect(abrir.or(fechar).or(orcamentos).filter({ visible: true }).first()).toBeVisible();
-  if (!(await fechar.isVisible()) && await abrir.isVisible()) {
-    await abrir.click();
-    await expect(fechar).toBeVisible();
+  if (!(await page.evaluate(() => matchMedia('(min-width: 64rem)').matches))) {
+    // Fechar pode continuar visível durante a animação de saída. O estado da gaveta
+    // vem de aria-expanded, mesmo quando o cabeçalho está inerte por ela estar aberta.
+    const abrir = page.locator('button[aria-label="Abrir menu"][aria-controls="menu-lateral"]');
+    await expect(abrir).toBeVisible();
+    if ((await abrir.getAttribute('aria-expanded')) === 'false') await abrir.click();
+    await expect(abrir).toHaveAttribute('aria-expanded', 'true');
   }
-  await expect(orcamentos).toBeVisible();
+  await expect(linkDoMenu(page, 'Orçamentos')).toBeVisible();
+}
+
+/** Abre a gaveta ou expande a faixa. O histórico ainda pode estar vazio. */
+export async function abrirHistorico(page: Page): Promise<void> {
+  await abrirMenu(page);
+  const expandir = botao(lado(page), 'Expandir menu');
+  if (await expandir.isVisible()) {
+    await expandir.click();
+    await expect(botao(lado(page), 'Recolher menu')).toBeVisible();
+  }
 }
 
 /** Vai a uma tela pelo menu, sem confundir os links dele com os do cabeçalho. */

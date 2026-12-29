@@ -10,7 +10,7 @@ import {
   MODELO,
   ORIGEM,
   TETO,
-  abrirMenu,
+  abrirHistorico,
   adicionarComodo,
   adicionarServico,
   artefato,
@@ -2315,13 +2315,13 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await abrirComIA(page, 'openai');
   await expect(topo(page)).toContainText('Kim Pinturas');
   await expect(novaNoTopo(page)).toHaveAttribute('href', '#/nova');
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(recentes).toHaveCount(0);
   if (isMobile) await botao(page, 'Fechar menu').click();
 
   await conta(page, primeira, 'Anotei a primeira obra.');
   await expect(topo(page)).toContainText(nomeA);
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const rotaA = await rotaDaConversa(itemA);
   const enderecoA = new URL(rotaA, page.url()).href;
   await expect(page).toHaveURL(enderecoA);
@@ -2335,7 +2335,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(topo(page)).toContainText('Kim Pinturas');
   await conta(page, nomeB, 'Anotei a segunda obra.');
   await expect(escrever(page)).toBeFocused();
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(links).toHaveText([nomeB, nomeA]);
   const rotaB = await rotaDaConversa(itemB);
   const enderecoB = new URL(rotaB, page.url()).href;
@@ -2348,7 +2348,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(lista(page)).not.toContainText('Anotei a segunda obra.');
   await expect(topo(page)).toContainText(nomeA);
 
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(links).toHaveText([nomeB, nomeA]);
   await itemB.click();
   await expect(page).toHaveURL(enderecoB);
@@ -2370,7 +2370,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await page.reload();
   await expect(page).toHaveURL(enderecoB);
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await itemA.click();
   await expect(page).toHaveURL(enderecoA);
   await page.reload();
@@ -2378,7 +2378,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(lista(page)).toContainText('Anotei a primeira obra.');
 
   // Registra A → B no mesmo documento para testar o Voltar do app com um pedido pendente.
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await itemB.click();
   await expect(page).toHaveURL(enderecoB);
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
@@ -2392,7 +2392,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
   await expect(botao(page, 'Parar')).toBeVisible();
 
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const perguntas: string[] = [];
   const anotarPergunta = (dialogo: Dialog) => {
     perguntas.push(dialogo.message());
@@ -2406,7 +2406,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   page.off('dialog', anotarPergunta);
 
   // A mesma proteção impede perder um pedido quando o alvo é outro orçamento.
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const recusada = confirmacao(page, false);
   await itemA.click();
   expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
@@ -2435,7 +2435,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(grupo(page, NOMES.inicio)).toBeVisible();
   await expect(lista(page)).not.toContainText('Anotei a primeira obra.');
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(links).toHaveText([nomeB, nomeA]);
   await expect(itemA).not.toHaveAttribute('aria-current', 'true');
   await itemA.click();
@@ -2652,7 +2652,7 @@ test('orçamento começado com IA segue pelos botões até o PDF sem chave, incl
   await expect(botao(page, 'Apagar chave da OpenAI')).toHaveCount(0);
 
   const terminar = async (nomeDoPdf: string) => {
-    await abrirMenu(page);
+    await abrirHistorico(page);
     const entrada = historico(page).getByRole('link', { name: nome, exact: true });
     const rota = await rotaDaConversa(entrada);
     await entrada.click();
@@ -2684,7 +2684,7 @@ test('orçamento começado com IA segue pelos botões até o PDF sem chave, incl
     sessionStorage.clear();
   });
   await page.reload();
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(historico(page)).toHaveCount(0);
   if (await botao(page, 'Fechar menu').isVisible()) await botao(page, 'Fechar menu').click();
   await expect(botao(page, 'Apagar chave da OpenAI')).toHaveCount(0);
@@ -2710,13 +2710,16 @@ test('orçamento começado por botões pode continuar na IA depois de guardar a 
   expect(pedidos()).toHaveLength(0);
 
   await guardarChave(page, 'openai');
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const rascunhoNoMenu = historico(page).getByRole('link', {
     name: /^Orçamento de \d{2}\/\d{2}\/\d{4}$/,
   });
   const rota = await rotaDaConversa(rascunhoNoMenu);
   await rascunhoNoMenu.click();
   await expect(page).toHaveURL(new URL(rota, page.url()).href);
+  await expect(perguntaAtiva(page)).toBeVisible();
+  await botao(page, NOMES.voltar).click();
+  await expect(escrever(page)).toBeVisible();
   const mensagem = 'Vou pintar as paredes de dentro';
   await conta(page, mensagem, resposta);
   expect(pedidos()).toHaveLength(1);

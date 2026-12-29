@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import {
   ENDERECO_COM_ID,
-  abrirMenu,
+  abrirHistorico,
   botao,
   campo,
   confirmacao,
@@ -30,7 +30,7 @@ test('histórico ignora o vazio, mostra a data e cidade e acompanha edição, de
   page,
 }) => {
   await novoOrcamento(page);
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(historico(page)).toHaveCount(0);
   const fechar = botao(lado(page), 'Fechar menu');
   if (await fechar.isVisible()) await fechar.click();
@@ -41,14 +41,14 @@ test('histórico ignora o vazio, mostra a data e cidade e acompanha edição, de
   await expect(page).toHaveURL(ENDERECO_COM_ID);
   const endereco = new URL(page.url()).hash;
   const semNome = /^Orçamento de \d{2}\/\d{2}\/\d{4}, Cidade de Teste - SP$/;
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(item(page, semNome)).toHaveAttribute('href', endereco);
   await expect(item(page, semNome)).toHaveAttribute('aria-current', 'true');
   if (await fechar.isVisible()) await fechar.click();
 
   const nome = 'Cliente Fictício com um nome longo para conferir as reticências no menu';
   await campo(page, 'Nome do cliente').fill(nome);
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(item(page, nome)).toHaveAttribute('title', nome);
   await expect(item(page, nome)).toHaveAttribute('href', endereco);
   await expect(item(page, nome)).toHaveAttribute('aria-current', 'true');
@@ -66,7 +66,7 @@ test('histórico ignora o vazio, mostra a data e cidade e acompanha edição, de
   await descartar.click();
   await descarte;
   await expect(descartar).toHaveCount(0);
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(item(page, semNome)).toHaveAttribute('href', endereco);
   await expect(item(page, nome)).toHaveCount(0);
   if (await fechar.isVisible()) await fechar.click();
@@ -74,14 +74,14 @@ test('histórico ignora o vazio, mostra a data e cidade e acompanha edição, de
   const exclusao = confirmacao(page, true);
   await botao(page, 'Excluir orçamento de Cliente sem nome').click();
   await exclusao;
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(historico(page)).toHaveCount(0);
 });
 
 test('histórico reage ao armazenamento de outra aba com o menu à vista', async ({ page, context }) => {
   await page.goto('./#/orcamentos');
   await expect(titulo(page, 'Orçamentos')).toBeVisible();
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(historico(page)).toHaveCount(0);
 
   const outra = await context.newPage();
@@ -131,7 +131,7 @@ test('histórico limita a 20, preserva a ordem e rola com o pé do menu à vista
     buffer: Buffer.from(JSON.stringify(copia)),
   });
   await expect(page.getByText(/Importados: 22\. Ignorados/)).toBeVisible();
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const recentes = historico(page);
   await expect(recentes.getByText('Recentes', { exact: true })).toBeVisible();
   const orcamentos = recentes.getByRole('list').getByRole('link').filter({
@@ -167,7 +167,7 @@ test('histórico limita a 20, preserva a ordem e rola com o pé do menu à vista
 
   await item(page, nome(4)).click();
   await expect(campo(page, 'Nome do cliente')).toHaveValue(nome(4));
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(item(page, nome(4))).toHaveAttribute('aria-current', 'true');
   await expect(orcamentos).toHaveText(nomes);
   await todos.click();
@@ -185,7 +185,7 @@ test('histórico limita a 20, preserva a ordem e rola com o pé do menu à vista
   // Em cada largura a gaveta é aberta só depois de mudar o viewport.
   for (const width of [320, 360, 390, 768, 1023, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 740 });
-    await abrirMenu(page);
+    await abrirHistorico(page);
     await expect(orcamentos).toHaveText(nomes);
     await semRolagemLateral(page, 'histórico cheio com o menu à vista', [width]);
     expect.soft(await menoresQue44(page, '#menu-lateral a, #menu-lateral button', false))

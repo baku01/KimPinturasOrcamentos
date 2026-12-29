@@ -273,10 +273,16 @@ for (const width of [320, 1440]) {
       const salvar = botao(page, 'Salvar orçamento');
       const descartar = botao(page, 'Descartar alterações');
       const excluir = botao(page, 'Excluir orçamento');
-      await page.evaluate(() => {
-        (document.activeElement as HTMLElement | null)?.blur();
-        window.scrollTo(0, document.documentElement.scrollHeight);
-      });
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // O aviso pode aparecer antes de o ResizeObserver atualizar a folga do fim.
+      await expect.poll(() => barra(page).evaluate((fita) => {
+        const rolagem = document.scrollingElement;
+        if (!rolagem) return false;
+        const reserva = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--barra'));
+        if (reserva !== (fita as HTMLElement).offsetHeight) return false;
+        window.scrollTo({ top: rolagem.scrollHeight, behavior: 'instant' });
+        return rolagem.scrollHeight - rolagem.clientHeight - rolagem.scrollTop <= 1;
+      }), { message: 'fim da página com a altura atual da barra reservada' }).toBe(true);
       for (const acao of [salvar, descartar, excluir]) {
         await expect(acao).toBeInViewport({ ratio: 1 });
         await naoEncoberto(page, acao);

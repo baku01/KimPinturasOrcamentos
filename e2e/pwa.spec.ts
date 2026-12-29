@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import {
   ORIGEM,
   TITULO_CONVERSA,
-  abrirMenu,
+  abrirHistorico,
   adicionarComodo,
   adicionarServico,
   aguardarControle,
@@ -460,7 +460,7 @@ test.describe('com servidor próprio', () => {
       await expect(perguntaDeImovel(page)).toBeVisible();
       await opcao(perguntaAtiva(page), 'Apartamento').click();
       await expect(respostaDeImovel(page)).toContainText('Apartamento');
-      await abrirMenu(page);
+      await abrirHistorico(page);
       const atual = conversaAtualNoHistorico(page);
       const href = await rotaDaConversa(atual);
       await expect(page).toHaveURL(new URL(href, servidor.url).href);
@@ -485,7 +485,7 @@ test.describe('com servidor próprio', () => {
       await expect(respostaDeImovel(page)).toContainText('Casa');
       await visto.semAvisoNemPergunta(1, 'a conversa tocada continua aberta');
 
-      await abrirMenu(page);
+      await abrirHistorico(page);
       await expect(primeira).toBeVisible();
       await expect(primeira).not.toHaveAttribute('aria-current', 'true');
       const outroHref = await rotaDaConversa(atual);
@@ -502,7 +502,7 @@ test.describe('com servidor próprio', () => {
       if (destino === 'Nova conversa') {
         await menu(page, 'Nova conversa');
       } else {
-        await abrirMenu(page);
+        await abrirHistorico(page);
         await primeira.click();
       }
 
@@ -522,7 +522,7 @@ test.describe('com servidor próprio', () => {
       } else {
         await expect(respostaDeImovel(page)).toContainText('Apartamento');
         await expect(respostaDeImovel(page)).not.toContainText('Casa');
-        await abrirMenu(page);
+        await abrirHistorico(page);
         await expect(primeira).toHaveAttribute('aria-current', 'true');
       }
       await repetirAvisoDoControlador(page);
@@ -659,7 +659,7 @@ test.describe('com servidor próprio', () => {
     await menu(page, 'Orçamentos');
     await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
     await expect(titulo(page, 'Orçamentos')).toBeVisible();
-    await abrirMenu(page);
+    await abrirHistorico(page);
     const retomada = historico(page).getByRole('link', { name: nome, exact: true });
     const rota = await rotaDaConversa(retomada);
     await retomada.click();
