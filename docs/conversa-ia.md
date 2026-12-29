@@ -35,7 +35,8 @@ e a IA escolhe as palavras. Assim ela nunca esquece uma pergunta nem repete a qu
    da fila. O mesmo assunto em vários cômodos vira uma pergunta só ("Quantas portas e janelas tem
    cada um?"). Se a IA não perguntar e a fila não estiver vazia, o app faz a pergunta do guia.
    A fala guarda de qual pergunta da fila tratava. Se ela for respondida por outro caminho (botões),
-   o app troca pela próxima. Valor recusado repete a mesma pergunta, nunca passa adiante.
+   o app troca pela próxima. Valor recusado repete a mesma pergunta, com o texto do app,
+   e nunca passa adiante.
 4. **Respostas prontas:** até 4 botões curtos sugeridos pela IA, mais **"Não sei"**. Tocar envia. Nunca
    trazem dinheiro. Só os da última pergunta ficam ativos. Quando é o app que pergunta, só há botão
    se tocar nele responde a pergunta inteira.
@@ -81,6 +82,7 @@ interface PedidoConversa {
   historico: { de: 'pessoa' | 'ia'; texto: string }[];   // últimas 12 mensagens
   obra: ObraParaIA;       // respostas do guia, sem perfil, cliente, valores, cidade da base nem ids internos
   faltam: { n: number; pergunta: string }[]; // a fila da entrevista, na ordem
+  ultima: { id: string; texto: string } | null; // a pergunta que a pessoa responde; o id não sai do app
   opcoes: { referencias: { id: string; nome: string }[]; cores: string[] };
 }
 interface RespostaConversa {
@@ -88,10 +90,12 @@ interface RespostaConversa {
   mudancas: Mudanca[];                  // só o que mudou nesta mensagem
   suposicoes: string[];                 // "altura de 2,60 m"
   pergunta: string;                     // a próxima pergunta; '' = nenhuma
+  sobre: number;                        // o `n` de "faltam" de que ela trata; 0 = nenhuma
   respostas: string[];                  // até 4 respostas prontas, até 40 caracteres cada
   puladas: number[];                    // `n` das perguntas que a pessoa não sabe ou não quer responder
   acao: 'nenhuma' | 'gerar-pdf' | 'cotar' | 'lista-de-compras' | 'desfazer';
   ignoradas: number;                    // o app conta as mudanças descartadas
+  valorRecusado: boolean;               // um valor em reais não entrou: o app repete a pergunta dele
 }
 function conversar(c: { cliente; provedor; modelo; chave; pedido: PedidoConversa; sinal: AbortSignal }): Promise<RespostaConversa & Uso & { removidos: number }>;
 function aplicarMudancas(o: Orcamento, m: Mudanca[], perfil): { orcamento: Orcamento; feitas: string[]; recusadas: string[]; supostas: string[] };
