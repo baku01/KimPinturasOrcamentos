@@ -1,6 +1,7 @@
 // A conversa como tela: recarregar e ficar sem internet, larguras, alvos de toque e teclado.
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
+  TITULO_CONVERSA,
   aguardarControle,
   artefato,
   baixarPdf,
@@ -8,11 +9,13 @@ import {
   campo,
   expect,
   menoresQue44,
+  menu,
   naoEncoberto,
   salvar,
   semRolagemLateral,
   tabAte,
   test,
+  titulo,
 } from './apoio';
 import {
   BASE,
@@ -80,6 +83,54 @@ test.describe('com o service worker', () => {
     await salvar(page);
     expect(rede.pedidos).toEqual([]);
   });
+});
+
+test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({ page, context }) => {
+  const outra = await context.newPage();
+  const pergunta = 'Qual o tipo de imóvel?';
+  const inicio = (aba: Page) => perguntaAtiva(aba).getByRole('heading', {
+    name: pergunta, exact: true,
+  });
+  const escolherImovel = (aba: Page, nome: string) => opcao(perguntaAtiva(aba), nome).click();
+  const resposta = (aba: Page, nome: string) =>
+    aba.getByRole('listitem')
+      .filter({ has: botao(aba, `Mudar: ${pergunta}`) })
+      .getByText(nome, { exact: true });
+
+  await comPerfil(page);
+  await page.goto('./');
+  await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+  await expect(inicio(page)).toBeVisible();
+  await outra.goto('./');
+  await expect(inicio(outra)).toBeVisible();
+  await escolherImovel(outra, 'Apartamento');
+  await expect(resposta(outra, 'Apartamento')).toBeVisible();
+
+  const novaAba = await context.newPage();
+  await novaAba.goto('./');
+  await expect(resposta(novaAba, 'Apartamento')).toBeVisible();
+  await novaAba.close();
+
+  await page.reload();
+  await expect(inicio(page)).toBeVisible();
+  await expect(resposta(page, 'Apartamento')).toHaveCount(0);
+  await escolherImovel(page, 'Casa');
+  await expect(resposta(page, 'Casa')).toBeVisible();
+
+  await outra.reload();
+  await expect(resposta(outra, 'Apartamento')).toBeVisible();
+  await expect(resposta(outra, 'Casa')).toHaveCount(0);
+
+  await menu(outra, 'Nova conversa');
+  await expect(outra).toHaveURL(/#\/$/);
+  await expect(titulo(outra, TITULO_CONVERSA)).toBeVisible();
+  await expect(inicio(outra)).toBeVisible();
+  await outra.reload();
+  await expect(outra).toHaveURL(/#\/$/);
+  await expect(inicio(outra)).toBeVisible();
+  await expect(resposta(outra, 'Apartamento').or(resposta(outra, 'Casa'))).toHaveCount(0);
+  await page.reload();
+  await expect(resposta(page, 'Casa')).toBeVisible();
 });
 
 test('de 320 a 1440 px: sem rolagem lateral e com alvos de 44 px', async ({ page }) => {

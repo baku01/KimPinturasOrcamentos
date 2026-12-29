@@ -97,6 +97,11 @@ O resto daqueles documentos continua valendo.
     navegador pode desistir por falta de dados (o Firefox, em 5 min) e a resposta paga se perde;
     todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
 
+24. **Atualização automática (29/12/2026, a pedido do usuário).** A versão entra sem perguntar.
+    A recarga segue a mesma regra em todas as abas. Se houve interação com a tela, a atualização
+    espera a troca de tela ou a reabertura do app. O cache prioriza a última versão que esteve ativa.
+    As regras e os limites estão na seção 5 de `arquitetura.md`.
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`
@@ -226,7 +231,9 @@ export function podeCompartilhar(f: File): boolean;                         // n
 export function compartilhar(f: File): Promise<void>;                       // cancelar não é erro
 
 // pwa.ts
-export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void): void;
+export function registrarPwa(): void;                                       // aplica sozinho as versões novas
+export function abrirTela(): void;                                          // troca aceita: tela intocada
+export function atualizarSePuder(): void;                                   // recarrega se o momento for seguro
 export function observarInstalacao(avisar: (instalar: (() => Promise<void>) | null) => void): () => void;
 export function ehIosNaoInstalado(): boolean;                               // mostrar "Adicionar à Tela de Início"
 

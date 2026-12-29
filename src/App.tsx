@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, RefObject } from 'react';
+import { guardarMenuRecolhido, lerMenuRecolhido } from './armazenamento';
 import { REFERENCIA } from './padroes';
-import { ehIosNaoInstalado, observarInstalacao, registrarPwa } from './pwa';
+import {
+  abrirTela,
+  atualizarSePuder,
+  ehIosNaoInstalado,
+  observarInstalacao,
+  registrarPwa,
+} from './pwa';
 import { ouvirAnuncios, podeSair, revelarCampo, useOnline } from './telas/comum';
 import { TelaConfig } from './telas/Config';
 import { TelaConversa } from './telas/conversa/Conversa';
@@ -26,6 +33,7 @@ function useRota(): Rota {
         window.history.replaceState(null, '', evento.oldURL);
         return;
       }
+      abrirTela();
       setRota(({ vez }) => ({ endereco: window.location.hash, vez: vez + 1 }));
       window.scrollTo(0, 0);
     };
@@ -33,9 +41,12 @@ function useRota(): Rota {
     return () => window.removeEventListener('hashchange', ler);
   }, []);
 
-  // Ao trocar de tela, o foco vai para o título.
+  // Ao trocar de tela, o foco vai para o título. Os efeitos da tela nova já rodaram, então o que
+  // ela marcou como não gravado segura a atualização.
   useEffect(() => {
-    if (rota.vez > 0) document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+    if (rota.vez === 0) return;
+    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+    atualizarSePuder();
   }, [rota.vez]);
 
   return rota;
@@ -149,23 +160,41 @@ export function App() {
   const botaoAbrir = useRef<HTMLButtonElement>(null);
   const botaoFechar = useRef<HTMLButtonElement>(null);
   const gaveta = useGaveta(botaoAbrir, botaoFechar);
-  const [atualizar, setAtualizar] = useState<(() => void) | null>(null);
+  // Lido já no primeiro render: o menu recolhido nunca aparece aberto.
+  const [recolhido, setRecolhido] = useState(lerMenuRecolhido);
   const [anuncio, setAnuncio] = useState('');
   useCampoVisivel();
-  useEffect(() => registrarPwa((f) => setAtualizar(() => f)), []);
+  useEffect(() => registrarPwa(), []);
   useEffect(() => ouvirAnuncios(setAnuncio), []);
 
   const { pagina } = paginaDe(rota.endereco);
   // Sem troca de endereço não há novo título para receber o foco.
   const escolheu = (e: MouseEvent<HTMLAnchorElement>) =>
     gaveta.recolher(e.currentTarget.hash === (window.location.hash || '#/'));
+  // Só no computador; o botão não existe na gaveta do celular.
+  const alternarMenu = (e: MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.focus(); // o Safari não foca o botão clicado
+    guardarMenuRecolhido(!recolhido);
+    setRecolhido(!recolhido);
+  };
+  const classes = ['app', gaveta.aberta && 'gaveta', recolhido && 'recolhido'];
 
   return (
-    <div className={gaveta.aberta ? 'app gaveta' : 'app'}>
+    <div className={classes.filter(Boolean).join(' ')}>
       <div className="lado" id="menu-lateral">
         <div className="lado-cabeca">
           <img src={MARCA} alt="" width={28} height={28} />
           <span>Kim Pinturas</span>
+          <button
+            type="button"
+            className="icone recolher"
+            aria-label={recolhido ? 'Expandir menu' : 'Recolher menu'}
+            aria-expanded={!recolhido}
+            aria-controls="menu-lateral"
+            onClick={alternarMenu}
+          >
+            <Icone nome="painel" />
+          </button>
           <button
             type="button"
             className="icone fechar"
@@ -185,7 +214,7 @@ export function App() {
               onClick={escolheu}
             >
               <Icone nome={item.icone} />
-              {item.nome}
+              <span className="nome">{item.nome}</span>
             </a>
           ))}
         </nav>
@@ -210,14 +239,6 @@ export function App() {
         </header>
 
         <main>
-          {atualizar ? (
-            <div className="faixa" role="status">
-              <p>Há uma versão nova. O rascunho é mantido.</p>
-              <button type="button" onClick={() => (podeSair() ? atualizar() : undefined)}>
-                Atualizar agora
-              </button>
-            </div>
-          ) : null}
           {!online ? (
             <p className="faixa" role="status">
               Sem internet. Você pode criar, editar, salvar e gerar PDF; lojas, CEP e IA ficam
