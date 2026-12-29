@@ -71,18 +71,22 @@ const ENTRE_DIGITOS = '[\\s().–-]*';
 const NUMERO = new RegExp(`\\d(?:${ENTRE_DIGITOS}\\d)*`, 'gu');
 
 /** Tira os telefones do contato escritos com outra pontuação (8 dígitos ou mais). */
-function semTelefones(texto: string, contato: string): string {
+function semTelefones(texto: string, contato: string, remover: () => string): string {
   return (contato.match(NUMERO) ?? [])
     .map((numero) => numero.replace(/\D/g, ''))
     .filter((digitos) => digitos.length >= 8)
     .reduce((limpo, digitos) => {
       const padrao = digitos.split('').join(ENTRE_DIGITOS);
-      return limpo.replace(new RegExp(`(?<!\\d)[+(]*${padrao}(?!\\d)`, 'gu'), '[removido]');
+      return limpo.replace(new RegExp(`(?<!\\d)[+(]*${padrao}(?!\\d)`, 'gu'), remover);
     }, texto);
 }
 
 /** Tira do texto livre o nome, o contato e o endereço do cliente, se foram repetidos nele. */
-export function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']): string {
+export function semDadosDoCliente(
+  texto: string,
+  cliente: Orcamento['cliente'],
+  remover = () => '[removido]',
+): string {
   let limpo = texto;
   // Contato e endereço antes do nome, que pode fazer parte deles. Do endereço sai também
   // só o logradouro (antes da primeira vírgula).
@@ -93,10 +97,10 @@ export function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']):
     const literal = trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     limpo = limpo.replace(
       new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, 'giu'),
-      '[removido]',
+      remover,
     );
   }
-  limpo = semTelefones(limpo, cliente.contato);
+  limpo = semTelefones(limpo, cliente.contato, remover);
   // Depois cada parte do nome ("dona Ana" para "Ana Souza"), só como palavra inteira.
   const partes = new Set(
     semAcento(cliente.nome)
@@ -104,7 +108,7 @@ export function semDadosDoCliente(texto: string, cliente: Orcamento['cliente']):
       ?.filter((parte) => parte.length >= 3 && !PREPOSICOES.includes(parte)),
   );
   return limpo.replace(PALAVRA, (palavra) =>
-    partes.has(semAcento(palavra)) ? '[removido]' : palavra,
+    partes.has(semAcento(palavra)) ? remover() : palavra,
   );
 }
 

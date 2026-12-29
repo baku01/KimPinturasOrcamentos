@@ -75,6 +75,7 @@ const obra: ObraParaIA = {
   execucao: null,
   andaime: null,
   materiais: null,
+  tintasDoCliente: false,
 };
 
 const pedido: PedidoConversa = {
@@ -122,12 +123,14 @@ const PROIBIDOS = [
   '98765',
 ];
 
+const cliente = { nome: 'Zuleica Souza', contato: 'contato privado', enderecoObra: 'Rua Fictícia, 85' };
+
 const falar = (
   provedor: Provedor,
   p: PedidoConversa = pedido,
   sinal = new AbortController().signal,
   chave = CHAVE,
-) => conversar({ provedor, modelo: MODELO[provedor], chave, pedido: p, sinal });
+) => conversar({ provedor, modelo: MODELO[provedor], chave, pedido: p, sinal, cliente });
 
 const corpoEnviado = () => String(fetchFalso.mock.calls[0]?.[1]?.body);
 
@@ -151,6 +154,45 @@ afterEach(() => {
 });
 
 describe('pedido enviado', () => {
+  it.each(PROVEDORES)('%s: B7 limpa os números no histórico e no JSON sem perder medidas nem dinheiro', async (provedor) => {
+    const medidas = '3x3, 2.500 reais, R$ 2000-2500 e 12 por 2,10. Diárias 300 350. Quarto 3,20 2,80 2,60';
+    const historico: PedidoConversa['historico'] = [
+      { de: 'pessoa', texto: 'zap 1198765-4321 e CPF 123.456.78909' },
+      { de: 'ia', texto: 'Anotei (11)987654321.' },
+      { de: 'pessoa', texto: `Ligue 11 9 8765 4321 ou +5511987654321. Obra ${medidas}` },
+    ];
+    fetchFalso.mockResolvedValueOnce(responde(provedor, daIA()));
+    const r = await falar(provedor, { ...pedido, historico });
+    expect(r.removidos).toBe(5);
+    const corpo = JSON.parse(corpoEnviado());
+    expect(corpoEnviado()).not.toMatch(/8765|78909|4321|98765|5511/);
+    const falas = corpo.messages ?? corpo.input.slice(1);
+    expect(falas[0].content).toBe('zap [removido] e CPF [removido]');
+    expect(falas[1].content).toBe('Anotei [removido].');
+    expect(JSON.parse(falas[2].content).mensagem).toBe(`Ligue [removido] ou [removido]. Obra ${medidas}`);
+  });
+
+  it.each(PROVEDORES)('%s: C13 remove e conta os dados conhecidos em todas as falas', async (provedor) => {
+    const historico: PedidoConversa['historico'] = [
+      { de: 'pessoa', texto: 'Obra de Zuleica Souza, Rua Fictícia, 85' },
+      { de: 'ia', texto: 'A obra de Zuleica?' },
+      { de: 'pessoa', texto: 'Rua Fictícia, contato privado. Quarto 3x3.' },
+    ];
+    fetchFalso.mockResolvedValueOnce(responde(provedor, daIA()));
+    const r = await falar(provedor, { ...pedido, historico });
+    expect(r.removidos).toBe(5);
+    expect(corpoEnviado()).not.toMatch(/Zuleica|Souza|Fictícia|privado/);
+    expect(corpoEnviado()).toContain('[removido], [removido]. Quarto 3x3.');
+    expect(limparTextoDaPessoa('Zuleica [removido]', cliente).removidos).toBe(1);
+  });
+
+  it('explica inclusão de lotes e a compra só da tinta', () => {
+    expect(INSTRUCOES_CONVERSA).toContain('tem mais duas portas de ferro');
+    expect(INSTRUCOES_CONVERSA).toContain('mais um muro de 5 por 2');
+    expect(INSTRUCOES_CONVERSA).toContain('o cliente compra a tinta');
+    expect(INSTRUCOES_CONVERSA).toContain('"quem":"cliente","itens":"tinta"');
+  });
+
   it('Anthropic: texto fixo com cache, esforço baixo, esquema e sem busca', async () => {
     fetchFalso.mockResolvedValueOnce(responde('anthropic', daIA()));
     await falar('anthropic');
@@ -257,6 +299,75 @@ describe('pedido enviado', () => {
 describe('resposta', () => {
   const imovel = { tipo: 'imovel', imovel: 'casa' };
 
+  const mudar = (mudancas: object[], ...falas: string[]) => {
+    fetchFalso.mockResolvedValueOnce(responde('openai', daIA({ mudancas })));
+    return falar('openai', {
+      ...pedido,
+      historico: falas.map((texto) => ({ de: 'pessoa', texto })),
+    });
+  };
+
+  it('B2: barra dinheiro inventado no valor final e em toda a equipe', async () => {
+    const r = await mudar([
+      imovel, { tipo: 'valor-final', reais: 1200 }, { tipo: 'valor-final' },
+      { tipo: 'equipe', diariaReais: 200 }, { tipo: 'equipe', diariaAjudanteReais: 150 },
+      { tipo: 'equipe', transporteReais: 50 }, { tipo: 'equipe', alimentacaoReais: 30 },
+    ], 'quanto deu?');
+    expect(r.mudancas).toEqual([imovel]);
+    expect(r.ignoradas).toBe(6);
+    expect(r.texto).toMatch(/valor de novo/);
+  });
+
+  it('B2: só um pedido explícito na última fala permite voltar ao cálculo', async () => {
+    const tirar = { tipo: 'valor-final', reais: null };
+    expect((await mudar([tirar], 'tira o valor final', 'quanto deu?')).mudancas).toEqual([]);
+    expect((await mudar([tirar], 'não tire o valor')).mudancas).toEqual([]);
+    expect((await mudar([tirar], 'tira a porta, como fica o valor?')).mudancas).toEqual([]);
+    expect((await mudar([{ tipo: 'valor-final' }], 'tira o valor')).mudancas).toEqual([]);
+    expect((await mudar([tirar], 'volta pro valor calculado')).mudancas).toEqual([tirar]);
+    expect((await mudar([tirar], 'tira o preço fechado')).mudancas).toEqual([tirar]);
+  });
+
+  it.each(['2.500', 'dois mil e quinhentos', '2500'])('B2: aceita %s e a diária já dita', async (valor) => {
+    const r = await mudar([
+      { tipo: 'valor-final', reais: 2500 }, { tipo: 'equipe', diariaReais: 350 },
+    ], 'cobro trezentos e cinquenta por dia', `fecha em ${valor}`);
+    expect(r.mudancas).toMatchObject([{ reais: 2500 }, { diariaReais: 350 }]);
+  });
+
+  it.each([
+    ['cobro 300 dia', { tipo: 'equipe', diariaReais: 300 }],
+    ['300/dia', { tipo: 'equipe', diariaReais: 300 }],
+    ['300 o dia', { tipo: 'equipe', diariaReais: 300 }],
+    ['300 a diária', { tipo: 'equipe', diariaReais: 300 }],
+    ['ajudante 150 dia', { tipo: 'equipe', diariaAjudanteReais: 150 }],
+    ['fecha em 2500 reais', { tipo: 'valor-final', reais: 2500 }],
+    ['R$ 2.500,00', { tipo: 'valor-final', reais: 2500 }],
+    ['2,5 mil', { tipo: 'valor-final', reais: 2500 }],
+  ] as const)('B2: aceita o número de “%s” mesmo em fala anterior', async (fala, mudanca) => {
+    const r = await mudar([mudanca], fala, 'pode anotar');
+    expect(r.mudancas).toMatchObject([mudanca]);
+    expect(r.ignoradas).toBe(0);
+  });
+
+  it('B2: aceita 2 mil sem transformar cálculo de área em dinheiro', async () => {
+    const r = await mudar([
+      { tipo: 'valor-final', reais: 2000 }, { tipo: 'equipe', diariaReais: 120 },
+    ], '10 por 12, fecho em 2 mil');
+    expect(r.mudancas).toEqual([{ tipo: 'valor-final', reais: 2000 }]);
+  });
+
+  it('B2: conserva as medidas e identifica as que a pessoa não disse', async () => {
+    const r = await mudar([
+      { tipo: 'comodo', acao: 'incluir', comodo: 'sala', comprimentoM: 5, larguraM: 3.2, alturaM: 2.6 },
+      { tipo: 'area-externa', acao: 'incluir', area: 'muro', alturaM: 3.5, larguraM: 7 },
+      { tipo: 'piso', areaM2: 12 },
+      { tipo: 'peca', acao: 'incluir', peca: 'portas', quantidade: 1, alturaM: 2.1 },
+    ], 'sala 3 e 20 de largura, 260 cm de altura', 'muro de três e meio por 4 mais 3, piso 3x4 e uma porta');
+    expect(r.mudancas).toHaveLength(4);
+    expect(r.suposicoes).toEqual(['sala com 5 m de comprimento', 'portas com 2,1 m de altura']);
+  });
+
   it.each(PROVEDORES)('%s: devolve texto, mudanças, ação e consumo', async (provedor) => {
     fetchFalso.mockResolvedValueOnce(
       responde(
@@ -272,6 +383,7 @@ describe('resposta', () => {
     await expect(falar(provedor)).resolves.toEqual({
       mudancas: [imovel],
       ignoradas: 0,
+      removidos: 1,
       suposicoes: ['altura de 2,60 m'],
       acao: 'gerar-pdf',
       texto: 'Vou gerar.',
@@ -382,7 +494,7 @@ describe('modo simples', () => {
     modelo: string,
     p: PedidoConversa = pedido,
     sinal = new AbortController().signal,
-  ) => conversar({ provedor, modelo, chave: CHAVE, pedido: p, sinal });
+  ) => conversar({ provedor, modelo, chave: CHAVE, pedido: p, sinal, cliente });
 
   const erroDoProvedor = (status: number, detalhes: object = {}) =>
     json(
@@ -521,6 +633,14 @@ describe('limparTextoDaPessoa', () => {
     ['CNPJ 12.345.678/0001-90', 'CNPJ [removido]', 1],
     ['CEP 01310-100', 'CEP [removido]', 1],
     ['cep 01310100', 'cep [removido]', 1],
+    ['cep 01.310/100', 'cep [removido]', 1],
+    ['CNPJ 12.345678/000190', 'CNPJ [removido]', 1],
+    ['zap +55 (11) 9.8765/4321', 'zap [removido]', 1],
+    ['CPF 123.456.78909', 'CPF [removido]', 1],
+    ['123 456 789 09', '[removido]', 1],
+    ['11 9 8765 4321', '[removido]', 1],
+    ['1198765-4321', '[removido]', 1],
+    ['quarto 3,20 2,80 2,60, zap 1198765-4321', 'quarto 3,20 2,80 2,60, zap [removido]', 1],
     ['manda em pintor.ficticio@exemplo.com.', 'manda em [removido].', 1],
     ['01310100 e 11987654321', '[removido] e [removido]', 2],
   ])('troca %s', (texto, limpo, removidos) => {
@@ -529,9 +649,15 @@ describe('limparTextoDaPessoa', () => {
 
   it.each([
     'quarto 3x3',
+    'quarto 3,20 2,80 2,60',
+    '3,20 / 2,80 / 2,60',
+    '12,50 - 3,20',
+    '3,2, 2,8, 2,6, 0,80, 2,10',
+    '120 3,50 280',
     'parede de 2.500 por 2,60',
     'sala 12 por 2,10',
     'R$ 2.500,00 fechado',
+    'R$ 100.000,00 fechado',
     'faixa de R$ 2000-3000',
     'pé-direito 2,60, 2 portas de 0,80 x 2,10',
     'quero 300 por dia, obra em 2027',

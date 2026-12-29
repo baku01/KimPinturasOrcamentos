@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { novasRespostas } from '../guia/perguntas';
 import { adicionarServico, aplicarRegiao, novoOrcamento } from '../padroes';
 import { ORIGENS } from '../rede';
 import type { Orcamento, Provedor } from '../tipos';
@@ -42,10 +43,32 @@ function comParede(): Orcamento {
 }
 
 const o = comParede();
+
+function comCores(cores: string[], superficie: 'paredes' | 'teto'): Orcamento {
+  const guia = novasRespostas();
+  const vaos = { quantidade: 0, larguraM: 1, alturaM: 1 };
+  guia.comodos = cores.map((corNova, i) => ({
+    id: String(i), nome: `Quarto ${i}`, tipo: 'quarto', corNova,
+    tamanho: { modo: 'direto', paredesM2: 7, tetoM2: 7 },
+    portas: vaos, janelas: vaos, azulejoAteM: null,
+  }));
+  let base: Orcamento = {
+    ...novoOrcamento(HOJE), regiao, guia,
+    ambientes: guia.comodos.map(({ id, nome }) => ({
+      id, nome, medidas: { tipo: 'direto', paredesM2: 7, tetoM2: 7 }, vaos: [],
+    })),
+  };
+  const servico = superficie === 'teto' ? 'pintura-teto' : 'pintura-parede-interna';
+  for (const c of guia.comodos) base = adicionarServico(base, servico, c.id, superficie);
+  return base;
+}
+
 const tinta = o.insumos[0]!;
 const referencia = tinta.embalagens[0]!.preco.centavos!;
 const item = (tamanho = 18, vezes = 1, fonteUrl: string | null = PAGINA) => ({
   insumoId: tinta.id,
+  produto: `Tinta acrílica ${tamanho} L`,
+  unidade: 'L',
   tamanho,
   precoReais: Math.round(referencia * tamanho * vezes) / 100,
   lojaId: '1',
@@ -104,7 +127,7 @@ const mensagem = JSON.stringify({
   cidade: regiao.cidade,
   uf: 'SP',
   materiais: [
-    { id: tinta.id, nome: tinta.nome, consumo: 22.85, unidade: 'L', tamanhosComuns: [18, 3.6, 0.9] },
+    { id: tinta.id, nome: tinta.nome, consumo: 22.85, unidade: 'L', cores: [], tamanhosComuns: [18, 3.6, 0.9] },
   ],
   lojas: [
     { id: '1', nome: 'Tintas', site: SITE },
@@ -160,7 +183,7 @@ it('o esquema pede apenas preços e avisos, sem limites incompatíveis com os pr
         items: {
           additionalProperties: false,
           required: expect.arrayContaining([
-            'insumoId', 'tamanho', 'precoReais', 'lojaId', 'loja', 'fonteUrl',
+            'insumoId', 'produto', 'unidade', 'tamanho', 'precoReais', 'lojaId', 'loja', 'fonteUrl',
           ]),
         },
       },
@@ -203,6 +226,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
       avisos: [],
     });
     expect(r.materiais[0]?.opcoes[0]).toEqual({
+      produto: 'Tinta acrílica 18 L',
       insumoId: tinta.id, nome: tinta.nome, tamanho: 18, loja: 'Tintas', distanciaM: 334,
       url: PAGINA, data: HOJE, marcado: true, motivoDesmarcado: null,
       preco: {
@@ -301,6 +325,63 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
     expect(r.semPreco.map((l) => l.nome)).toEqual(['Loja 1', 'Loja 2']);
   });
 
+  it('B5: envia um insumo com as duas cores e o consumo total', async () => {
+    const cores = ['Areia', 'Azul'];
+    const r = await cotar([item()], comCores(cores, 'paredes'));
+    expect(dados(1).materiais).toMatchObject([{
+      id: tinta.id, nome: 'Tinta acrílica premium fosca', consumo: 3.199, cores,
+    }]);
+    expect(r.materiais).toHaveLength(1);
+    expect(r.materiais[0]?.opcoes).toHaveLength(1);
+  });
+
+  it('C5: só o teto recebe a cor pedida em vez da branca do catálogo', async () => {
+    await cotar([], comCores(['Azul céu'], 'teto'));
+    expect(dados(1).materiais).toMatchObject([{ cores: ['Azul céu'] }]);
+    expect(dados(1).materiais[0].nome).not.toMatch(/branca/i);
+  });
+
+  it('B6: rejeita contradições de produto, unidade e conteúdo mesmo com URL consultada', async () => {
+    const r = await cotar([
+      { ...item(), produto: 'Tinta acrílica', unidade: 'kg' },
+      { ...item(), produto: 'Tinta 3,6 litros' },
+      { ...item(3.6), produto: 'Tinta 18L' },
+      { ...item(25), produto: 'Tinta 25 kg' },
+      ...['Massa corrida', 'Fundo', 'Verniz', 'Tinta esmalte', ''].map((produto) => ({
+        ...item(), produto,
+      })),
+      { ...item(3.6, 0.9), produto: 'Tinta 3,6 litros' },
+      { ...item(18), produto: 'Acrílica 18L' },
+    ]);
+    expect(r.materiais[0]?.opcoes.map((x) => x.produto)).toEqual(['Tinta 3,6 litros', 'Acrílica 18L']);
+  });
+
+  it('C8: só o id compatível distingue duas filiais do mesmo domínio', async () => {
+    const filial = elemento(4, { shop: 'paint', website: SITE });
+    const precos = [null, 'inexistente', '3', '2'].map((lojaId, i) => ({
+      ...item(i + 1), lojaId, loja: 'Nome na oferta',
+    }));
+    fetchFalso.mockResolvedValueOnce(mapa([...locais, filial]))
+      .mockResolvedValueOnce(resposta(provedor, precos));
+    const r = await cotarMateriais(pedido(provedor));
+    expect(r.materiais[0]?.opcoes.map((x) => [x.loja, x.distanciaM])).toEqual([
+      ['Nome na oferta', null], ['Nome na oferta', null], ['Nome na oferta', null], ['Loja 4', 445],
+    ]);
+    expect(r.semPreco.map((l) => l.nome)).toContain('Tintas');
+  });
+
+  it('C8: uma plataforma nunca identifica a loja, mesmo com id', async () => {
+    const sites = ['facebook.com', 'instagram.com', 'linktr.ee', 'wa.me', 'maps.google.com.br'];
+    const lojas = sites.map((host, i) => elemento(i + 1, { website: `https://${host}/perfil` }));
+    const urls = sites.map((host) => `https://${host}/produto`);
+    const precos = urls.map((url, i) => ({ ...item(1, 1, url), lojaId: String(i + 1) }));
+    fetchFalso.mockResolvedValueOnce(mapa(lojas))
+      .mockResolvedValueOnce(resposta(provedor, precos, urls));
+    const r = await cotarMateriais(pedido(provedor));
+    expect(r.materiais[0]?.opcoes.map((x) => x.distanciaM)).toEqual(sites.map(() => null));
+    expect(r.semPreco).toHaveLength(5);
+  });
+
   it('descarta só os itens sem página consultada, inválidos ou de material desconhecido', async () => {
     const r = await cotar([
       item(1, 1, null),
@@ -311,7 +392,7 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
       item(6, 1, `${PAGINA}?utm_source=openai#preco`),
     ]);
     expect(r.materiais[0]?.opcoes).toMatchObject([{ tamanho: 6, url: PAGINA }]);
-    expect(r.avisos.join(' ')).toMatch(/ignorados/);
+    expect(r.avisos).toEqual(['Descartei 5 preços que não deu para conferir.']);
   });
 
   it('ordena por unidade e marca por tamanho a mais barata dentro dos limites', async () => {
