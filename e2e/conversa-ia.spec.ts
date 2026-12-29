@@ -2383,12 +2383,24 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   await expect(page).toHaveURL(enderecoB);
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
 
+  const conferirGavetaAposRecusa = async () => {
+    if (isMobile) {
+      const abrir = botao(page, 'Abrir menu');
+      await expect(botao(page, 'Fechar menu')).toBeHidden();
+      await expect(abrir).toHaveAttribute('aria-expanded', 'false');
+      await expect(abrir).toBeFocused();
+      await escrever(page).tap();
+      await expect(escrever(page)).toBeFocused();
+    }
+  };
   await dizer(page, 'Também precisa de duas demãos');
   await expect.poll(() => pedidos().length).toBe(3);
+  await abrirHistorico(page);
   const voltarRecusado = confirmacao(page, false);
   await page.goBack();
   expect(await voltarRecusado).toMatch(/^confirm: Há um pedido à IA em andamento/);
   await expect(page).toHaveURL(enderecoB);
+  await conferirGavetaAposRecusa();
   await expect(lista(page)).toContainText('Anotei a segunda obra.');
   await expect(botao(page, 'Parar')).toBeVisible();
 
@@ -2412,9 +2424,7 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   expect(await recusada).toMatch(/^confirm: Há um pedido à IA em andamento/);
   await expect(page).toHaveURL(enderecoB);
   await expect(topo(page)).toContainText(nomeB);
-  if (isMobile && await botao(page, 'Fechar menu').isVisible()) {
-    await botao(page, 'Fechar menu').click();
-  }
+  await conferirGavetaAposRecusa();
   await botao(page, 'Parar').click();
   pendente.soltar({ texto: 'Resposta cancelada.' });
   await expect(escrever(page)).toHaveValue('Também precisa de duas demãos');
