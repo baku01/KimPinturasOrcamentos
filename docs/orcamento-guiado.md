@@ -261,6 +261,7 @@ function marcadasDoEstado(d: Diagnostico | null | undefined): string[];  // cond
 const REFERENCIAS: { id; nome; tipo; comprimentoM; larguraM; paredesPct; tetoPct; classe; fonte }[];
 function servicosDaParede(d: Diagnostico, onde: 'parede' | 'teto' | 'externa'): { catalogoId; parteArea; fatorHoras; demaos?; motivo }[];
 function corDoComodo(r: RespostasGuia, c: Comodo): string | undefined;   // c.corNova ?? o do diagnóstico que vale
+function pinturaDoComodo(o: Orcamento, ambienteId: string): { paredes: string | null; teto: string | null };
 function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissional): Orcamento;
 interface Alerta { id: string; nivel: 'indispensavel' | 'sugestao'; texto: string;
   acao?: { rotulo: string; tipo: 'incluir-servico' | 'abrir-pergunta' | 'abrir-item'; alvo: string } }
@@ -283,11 +284,19 @@ perguntas depois do perfil.
 **Tamanho:** não há pergunta "como quer medir". `tamanho:<id>` existe sempre, com as referências
 em `opcoes`; responder grava `jeitoDeMedir` = o `modo` usado. Cada cômodo pode ser medido de um
 jeito: trocar não apaga os outros. Só o cômodo com tamanho `direto` dispensa portas, janelas e
-azulejo (a área digitada já é a líquida).
+azulejo (a área digitada já é a líquida). Na conversa, com um só lado medido, o cômodo fica
+no modo `olho` com `ajuste`. O outro lado aparece em "Supus" e a folga vale até a segunda medida.
 
-**Cor por cômodo:** `Comodo.corNova` dá a cor de um cômodo sem separar o diagnóstico dele; a
-proposta usa `corDoComodo`. Responder `cor-nova` do cômodo (ou a geral, se só há um) apaga a
-dele: vale a resposta mais nova.
+**Medida em falta.** Cada superfície pedida sem medida fica no orçamento. Em área externa, só a
+largura não basta. `calcular` aponta a superfície e o ambiente na pendência e deixa `total` nulo.
+Isso bloqueia a proposta simples e a detalhada, tanto na conversa quanto na edição avançada.
+Também bloqueia o PDF e o envio da lista de compras.
+
+**Cor por cômodo.** `Comodo.corNova` dá a cor sem separar o diagnóstico. Responder `cor-nova` do
+cômodo (ou a geral, se só há um) apaga essa escolha. A resposta mais nova vale.
+`pinturaDoComodo` indica o que se pinta e de que cor para a conta, a proposta e o desenho.
+`null` indica superfície sem pintura e `''`, cor a definir. Se só o teto é pintado, recebe a cor
+do cômodo. Se as paredes também são pintadas, elas recebem essa cor e o teto fica branco.
 
 **Tipo de imóvel:** em `apartamento` não se oferecem paredes externas, fachada, muro nem portões;
 trocar para ele apaga o que estava marcado desses (e, se não sobra nada, pergunta de novo o que
@@ -299,7 +308,9 @@ de andaime é outro).
 
 **`montar`** é repetível: aplicar duas vezes dá o mesmo orçamento (mesmos ids). Recria só o que
 tem `guia`; mantém o que a pessoa incluiu e o que ela editou num item do guia (demãos, preço,
-fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica em `descartados`).
+fornecedor, parte da área). Medidas e vãos são comparados campo a campo. Mudar a largura preserva
+o comprimento editado à mão. Se o cliente compra só as tintas, `montar` mantém a exceção por
+insumo, inclusive para vernizes e esmaltes. Item removido não volta (fica em `descartados`).
 
 **Regras de serviço:** tabela da seção 8 de `diagnostico-superficies.md`, com estas decisões:
 
@@ -321,8 +332,10 @@ fornecedor, parte da área). Item do guia que a pessoa removeu não volta (fica 
   limpeza, proteção, `horasFixas` nem andaime.
 - `descascando`, `po`: raspagem + fundo preparador (descascando também massa).
 - `nova`: selador na área toda. Selador e fundo preparador nunca juntos na mesma área: fundo.
-- `umidade`: nenhum serviço automático; alerta indispensável, até a pessoa confirmar que o
-  conserto será feito antes; a proposta diz que ele não está incluso.
+- `umidade` gera alerta indispensável e impede serviços automáticos na superfície afetada.
+  Trocar o que pintar mantém a umidade no diagnóstico que passa a valer. Só pelos botões a pessoa
+  pode corrigir o estado ou confirmar que o conserto será feito antes da pintura.
+  A proposta avisa que o conserto não está incluído.
 - `nao-sei`: como conservada, orçamento preliminar.
 - Demãos: 2; `escura-clara` e `viva` 3; `clara-escura` 2.
 - Externa usa massa acrílica, selador e pintura externos. Altura acima de 6 m (hipótese):
@@ -357,7 +370,8 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
   (a tela de hoje) · `#/config` como hoje. Menu lateral no celular e no computador.
 - Visual: o do protótipo da conversa (fora do repositório). Os números dele são fictícios e não
   entram no código.
-- A conversa pergunta uma coisa por vez, com botões grandes. Cada resposta vira bolha com
+- Com chave, o orçamento novo abre na conversa livre de `conversa-ia.md`.
+  Por botões, o guia pergunta uma coisa por vez. Cada resposta vira bolha com
   "Mudar". Preço e pendências sempre à vista. Voltar nunca perde o que já foi respondido.
 - Equipe: ao lado do − e +, mostrar dias e preço de sozinho e com ajudante, para a pessoa ver
   quando o ajudante não compensa. Imposto aceita de 0 a 50.
@@ -381,4 +395,4 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
 - Subtítulo pelo tipo de imóvel: "Pintura de casa", "de apartamento" ou "de comércio"; `outro`,
   sem subtítulo. Condições (como a umidade) valem em qualquer superfície pintada, teto inclusive.
 - **Lista de compras:** "O cliente compra", "Eu compro", "Confira se já tem", com quantidade e
-  embalagem; por texto no WhatsApp ou em PDF. Sem preços na lista do cliente.
+  embalagem por cor nas tintas de parede e teto. Vai por texto no WhatsApp ou em PDF, sem preços.

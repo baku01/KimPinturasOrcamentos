@@ -19,10 +19,16 @@ escrever, tocar nos botões e voltar a escrever.
 ## 2. O que a IA nunca faz
 
 1. Não dá total, área, litros, horas, dias nem preço. Se perguntarem, o app responde com o que
-   calculou. Frase da IA com valor em reais que a pessoa não escreveu é descartada.
-2. Não inventa medida: sem medida, usa os tamanhos de referência "no olho" e marca como suposto.
-3. Não muda nada que a pessoa editou à mão sem ela pedir.
-4. Não libera pintura sobre umidade: só a pessoa confirma o conserto.
+   calculou. O app descarta frases e suposições da IA com valores em reais, m², litros,
+   horas ou dias que não reconhece nas falas da pessoa. Para mudar diárias, transporte, alimentação
+   ou valor final, o número precisa constar nessas falas. Só apaga o valor final a pedido expresso
+   na última mensagem.
+2. A IA deve deixar medidas desconhecidas em branco. Se devolver uma medida que o app não
+   reconhece nas falas, ela pode entrar na conta, mas aparece em "Supus". Sem medidas, o cômodo
+   novo usa uma referência "no olho". Com só um lado medido, o outro continua estimado, com folga.
+3. Não muda nada que a pessoa editou à mão sem ela pedir. As medidas são comparadas campo a campo.
+4. A conversa não tira umidade nem confirma o conserto. Tirar mofo não tira umidade. Só a pessoa
+   pode confirmar o conserto ou corrigir o estado pelos botões.
 5. Fora do assunto, responde em uma frase e volta para a obra.
 
 ## 3. Uma mensagem
@@ -40,18 +46,33 @@ interface RespostaConversa {
   mudancas: Mudanca[];                  // só o que mudou nesta mensagem
   suposicoes: string[];                 // "altura de 2,60 m"
   acao: 'nenhuma' | 'gerar-pdf' | 'cotar' | 'lista-de-compras' | 'desfazer';
+  ignoradas: number;                    // o app conta as mudanças descartadas
 }
-function conversar(c: { provedor; modelo; chave; pedido: PedidoConversa; sinal: AbortSignal }): Promise<RespostaConversa & Uso>;
-function aplicarMudancas(o: Orcamento, m: Mudanca[], perfil): { orcamento: Orcamento; feitas: string[]; recusadas: string[] };
+function conversar(c: { cliente; provedor; modelo; chave; pedido: PedidoConversa; sinal: AbortSignal }): Promise<RespostaConversa & Uso & { removidos: number }>;
+function aplicarMudancas(o: Orcamento, m: Mudanca[], perfil): { orcamento: Orcamento; feitas: string[]; recusadas: string[]; supostas: string[] };
 ```
 
 `Mudanca` é uma união pequena e validada por zod, item a item (item inválido cai sozinho e é
-contado em `recusadas`): imóvel; elementos; cômodo (incluir, mudar, tirar; por nome, nunca por id);
+contado em `ignoradas`): imóvel; elementos; cômodo (incluir, mudar, tirar; por nome, nunca por id);
 estado das paredes, do teto ou de um cômodo; cor; área externa; peça; móveis; piso; execução;
 andaime; quem compra; cidade e UF; equipe (diária, ajudantes, gastos do dia); valor final; demãos
 de uma superfície. `aplicarMudancas` é pura, usa `responder` e `montar`, e uma mensagem vira **um**
 passo que "Desfazer" reverte inteiro. `feitas` são frases do app ("Sala: 5 × 4 m"), que aparecem no
 cartão "Anotei". A pessoa vê sempre o que o app gravou, não o que a IA disse que fez.
+
+- `peca` e `area-externa` recebem `acao` com `incluir`, `mudar` ou `tirar`. Em peças, incluir cria
+  outro lote com a quantidade pedida, sem herdar material nem acabamento. Para mudar ou tirar,
+  o material distingue os lotes. Se ainda houver dúvida, o app pergunta qual.
+- Em áreas externas, incluir soma as áreas do mesmo tipo assim que as medidas estiverem completas.
+  Dois muros de 24 m² e 10 m² aparecem em "Anotei" como 34 m². Mudar corrige a medida e tirar
+  remove toda a área daquele tipo.
+- `material` recebe `quem` e `itens`. Com `tudo`, a escolha vale para todo o material. Com `tinta`,
+  o cliente pode assumir só tintas, vernizes e esmaltes. Fundo, massa, lixa e fita ficam de fora.
+- `elementos` recebe `comodo` e `nome` além de `incluir` e `tirar`. Com `comodo` e `nome` nulos,
+  a escolha vale para todos. O guia usa a mesma escolha de paredes e tetos em todos os cômodos.
+  Se o pedido exigir escolhas diferentes, o app recusa a mensagem inteira e indica a edição avançada.
+- O app identifica os cômodos antes de renumerá-los, inclusive para as demãos. Um problema
+  informado para um cômodo se soma ao diagnóstico que vale ali e continua local ao entrar outro.
 
 ## 4. Pedido ao provedor
 
@@ -72,25 +93,33 @@ lojas da região. É a ação principal depois que há material calculado.
    confirmação: não há outra tela perguntando. Sem cidade, o app pede a cidade.
 2. O app acha as lojas de tinta e de material pelo mapa (`buscarLojas`, 10 km; menos de 3 lojas,
    20 km). Falha do mapa não impede a cotação: segue só com a cidade.
-3. A IA pesquisa na internet o preço de cada material calculado, primeiro nessas lojas e depois em
-   outras que atendam a cidade. Só vale preço lido numa página, com o link. Nunca estimado.
-4. O cartão **"Cotação"** mostra, por material, as opções da mais barata para a mais cara: preço,
-   embalagem, loja, distância (se for do mapa) e link. Vem marcada a mais barata que tenha página,
-   não esteja longe demais da referência e não troque preço digitado pela pessoa. Loja fora do mapa
-   aparece como "Confirme se atende <cidade>".
+3. A IA pesquisa os materiais com consumo positivo que não ficam por conta do cliente. Procura
+   primeiro nessas lojas e depois em outras que atendam a cidade. Pede-se um preço por tamanho
+   que sirva para todas as cores. Só vale preço lido na página, sem estimativa. O link precisa
+   constar da busca. A pessoa confere o preço na página.
+4. O app compara preços por litro, quilo ou unidade. Marca a oferta mais barata de cada tamanho.
+   Quando há referência, só marca preços entre a metade e o dobro dela. Se já há preço digitado
+   ou de loja, nada vem marcado para aquele material. O cartão **"Cotação"** mostra as marcadas
+   primeiro, com embalagem, loja, distância e link. Sem distância, pede para confirmar se a loja
+   atende a cidade.
 5. Loja do mapa sem preço na internet é o caso comum em cidade pequena. O cartão lista até 5, da
    mais perto, com telefone e site, em "Sem preço na internet: ligue e pergunte". O app não inventa
    preço para elas.
 6. **"Usar estes preços"** grava os marcados e refaz o total; "Desfazer" volta. Sem esse toque nada
    muda. O PDF do cliente não cita a pesquisa.
+7. Trocar a cidade ou a UF retira os preços de origem `ia`. Se havia algum, "Anotei" avisa
+   "Os preços cotados saíram: cote de novo."
 
 ## 5. Privacidade
 
-- Vai para o provedor: o que a pessoa escreveu, a obra e, na cotação, a cidade, os materiais e os nomes e sites das lojas. Não vão: cliente,
-  prestador, endereço, contato, perfil, diária guardada, valor final, base de saída.
+- A conversa envia ao provedor escolhido até 12 mensagens, a obra, as perguntas em aberto e
+  as opções de tamanho e cor. Os cadastros, a base de saída e os valores guardados não fazem
+  parte do pedido. Valores escritos nas mensagens podem seguir no histórico.
+- A cotação envia cidade, UF, materiais, consumos, unidades, cores, tamanhos comuns e nomes e
+  sites de até 15 lojas, sem o histórico.
 - Aviso curto na primeira vez, junto do campo: "O que você escrever aqui vai para <provedor>, com a
-  sua chave. Não escreva dados do cliente." Telefone, CPF e e-mail digitados são trocados por
-  "[removido]" antes do envio, e a tela avisa.
+  sua chave. Não escreva dados do cliente." O app troca dados pessoais que reconhece por
+  "[removido]" antes do envio e avisa. O filtro pode falhar.
 - A conversa fica com o orçamento (rascunho e salvo), só neste aparelho; apaga junto com ele. A cópia de
   segurança **não** leva a conversa. A chave segue a regra R8.
 
