@@ -9,10 +9,12 @@ import {
   exportarDados,
   gravarRascunho,
   guardarChave,
+  guardarMenuRecolhido,
   importarDados,
   itensIgnorados,
   lerChave,
   lerConfig,
+  lerMenuRecolhido,
   lerRascunho,
   listar,
   listarRascunhos,
@@ -352,14 +354,14 @@ describe('configuração', () => {
       },
       avisoIaVisto: true,
     };
-    const antigos = { anthropic: 'claude-opus-5-6', openai: 'gpt-6-luna' };
+    const antigos = { anthropic: 'claude-opus-5-6', openai: 'gpt-6.3-astra' };
     local.setItem('orc:v1:config', JSON.stringify({ ...resto, modelos: antigos }));
 
     expect(lerConfig()).toEqual(resto);
     salvarConfig(lerConfig());
     expect(JSON.parse(local.getItem('orc:v1:config') ?? '')).toEqual({
       ...resto,
-      modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.3-astra' },
+      modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
     });
   });
 
@@ -876,5 +878,31 @@ describe('conversa guardada', () => {
     expect(lerConfig().avisoIaVisto).toBe(false);
     salvarConfig({ ...lerConfig(), avisoIaVisto: true });
     expect(lerConfig().avisoIaVisto).toBe(true);
+  });
+});
+
+describe('menu recolhido', () => {
+  it('começa aberto e guarda a escolha na chave própria', () => {
+    expect(lerMenuRecolhido()).toBe(false);
+    guardarMenuRecolhido(true);
+    expect(lerMenuRecolhido()).toBe(true);
+    expect([...local.itens.keys()]).toEqual(['orc:v1:menu']);
+    guardarMenuRecolhido(false);
+    expect(lerMenuRecolhido()).toBe(false);
+  });
+
+  it('não entra na configuração nem na cópia exportada', () => {
+    const antes = { config: lerConfig(), copia: exportarDados() };
+    guardarMenuRecolhido(true);
+    expect({ config: lerConfig(), copia: exportarDados() }).toEqual(antes);
+  });
+
+  it('com o armazenamento bloqueado não lança erro', () => {
+    const bloqueado = () => {
+      throw new Error('SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: bloqueado, setItem: bloqueado });
+    expect(lerMenuRecolhido()).toBe(false);
+    expect(() => guardarMenuRecolhido(true)).not.toThrow();
   });
 });

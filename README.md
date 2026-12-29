@@ -142,7 +142,7 @@ O modelo é fixo em cada provedor:
 | Provedor | Modelo | Esforço |
 | --- | --- | --- |
 | Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
-| OpenAI | GPT-6.3-Astra (`gpt-6.3-astra`) | alto |
+| OpenAI | GPT-6.2 Sol (`gpt-6.2-sol`) | alto |
 
 - Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
@@ -203,7 +203,8 @@ A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir 
 | **Rascunho não guardado** | O aparelho está sem espaço ou bloqueou o armazenamento. Salve ou gere o PDF antes de sair. |
 | Não foi possível carregar o gerador de PDF | Recarregue o aplicativo e tente de novo. |
 | O WhatsApp abre sem número | Deixe em **Contato do cliente** um só telefone, com DDD. |
-| **Há uma versão nova** | Toque em **Atualizar agora**. O rascunho é mantido. |
+| O app recarregou sozinho | Uma versão nova entrou automaticamente. Se você já interagiu com a tela, a atualização espera você trocar de tela ou reabrir o app. |
+| **Há uma versão nova** ainda aparece | Quem ainda usa a versão publicada antes desta vê esse aviso uma última vez. Toque em **Atualizar agora**. |
 
 ## Desenvolvimento
 

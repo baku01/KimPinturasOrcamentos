@@ -3,7 +3,18 @@
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import type { Orcamento } from '../src/tipos';
-import { baixarPdf, botao, campo, expect, secao, test, titulo } from './apoio';
+import {
+  baixarPdf,
+  botao,
+  campo,
+  expect,
+  linkDoMenu,
+  salvarSimples,
+  secao,
+  tabAte,
+  test,
+  titulo,
+} from './apoio';
 import {
   BASE,
   ESTADO,
@@ -240,4 +251,33 @@ async function baixarAmostras(page: Page, info: TestInfo, base: Orcamento): Prom
     expect(textoCores).toContain(texto.replace(/\s/g, ''));
   }
   for (const cor of cores) expect(textoCores).toContain(`Cor:${cor.replace(/\s/g, '')}`);
+}
+
+test('fotos do menu lateral aberto e recolhido em 1280 px', async ({ page }, info) => {
+  test.skip(info.project.name !== 'computador', 'o menu recolhível é do computador');
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await salvarSimples(page, 'Cliente Foto');
+  await page.goto('./#/orcamentos');
+  await expect(titulo(page, 'Orçamentos')).toBeVisible();
+  await fotografar(page, info, '07-menu-aberto');
+
+  await botao(page, 'Recolher menu').click();
+  await expect(botao(page, 'Expandir menu')).toBeVisible();
+  await page.mouse.move(900, 600);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await fotografar(page, info, '08-menu-recolhido');
+  await tabAte(page, linkDoMenu(page, 'Orçamentos'));
+  await fotografar(page, info, '08-menu-recolhido-com-nome');
+});
+
+// O provedor escolhido mostra os dois campos de escolha da IA, um deles travado.
+for (const width of LARGURAS) {
+  test(`foto dos campos de escolha em ${String(width)}px`, async ({ page }, info) => {
+    test.skip(info.project.name !== 'computador', 'um navegador basta para as fotos');
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('./#/config');
+    await campo(page, 'Provedor de IA').selectOption('openai');
+    await expect(campo(page, 'Modelo')).toBeDisabled();
+    await fotografar(page, info, '09-configuracoes-ia', { inteira: true });
+  });
 }

@@ -238,7 +238,7 @@ describe('pedido enviado', () => {
     expect(INSTRUCOES_CONVERSA).toContain('"quem":"cliente","itens":"tinta"');
   });
 
-  it('Anthropic: texto fixo com cache, esforço baixo, esquema e sem busca', async () => {
+  it('Anthropic: texto fixo com cache, esforço alto, esquema e sem busca', async () => {
     fetchFalso.mockResolvedValueOnce(responde('anthropic', daIA()));
     await falar('anthropic');
     expect(fetchFalso).toHaveBeenCalledTimes(1);
@@ -266,7 +266,7 @@ describe('pedido enviado', () => {
     expect(fetchFalso.mock.calls[0]?.[0]).toBe('https://api.openai.com/v1/responses');
     expect(corpoEnviado()).not.toContain(CHAVE);
     expect(JSON.parse(corpoEnviado())).toEqual({
-      model: 'gpt-6.3-astra',
+      model: 'gpt-6.2-sol',
       store: false,
       max_output_tokens: 32000,
       reasoning: { effort: 'high' },

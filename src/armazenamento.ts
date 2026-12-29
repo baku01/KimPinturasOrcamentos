@@ -569,6 +569,23 @@ export function salvarConfig(c: Config): void {
   gravar('localStorage', CHAVE_CONFIG, JSON.stringify({ ...valida, modelos }));
 }
 
+// --- menu lateral ---------------------------------------------------------
+
+const CHAVE_MENU = 'orc:v1:menu';
+
+/** Menu recolhido no computador. É do aparelho: não entra na configuração nem na cópia. */
+export function lerMenuRecolhido(): boolean {
+  return ler('localStorage', CHAVE_MENU) === 'recolhido';
+}
+
+export function guardarMenuRecolhido(recolhido: boolean): void {
+  try {
+    gravar('localStorage', CHAVE_MENU, recolhido ? 'recolhido' : 'aberto');
+  } catch {
+    // Armazenamento bloqueado: a escolha vale só enquanto a página estiver aberta.
+  }
+}
+
 // --- chave de API ---------------------------------------------------------
 
 export function lerChave(p: Provedor): string | null {

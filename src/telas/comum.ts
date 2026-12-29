@@ -243,10 +243,27 @@ export function focar(idElemento: string): void {
 
 let pedidoIa = false;
 let semRascunho = false;
+type PendenciaDeAtualizacao = 'texto' | 'chave' | 'cotacao';
+const pendenciasDeAtualizacao = new Set<PendenciaDeAtualizacao>();
 const segurarSaida = (e: BeforeUnloadEvent) => e.preventDefault();
 
+/** Há algo só na memória (pedido à IA ou rascunho sem gravar) que fechar ou recarregar perde. */
+export function haOQuePerder(): boolean {
+  return pedidoIa || semRascunho;
+}
+
+/** Texto, chave e cotação só seguram a atualização automática. */
+export function marcarPendenciaDeAtualizacao(tipo: PendenciaDeAtualizacao, ativa: boolean): void {
+  if (ativa) pendenciasDeAtualizacao.add(tipo);
+  else pendenciasDeAtualizacao.delete(tipo);
+}
+
+export function haPendenciaDeAtualizacao(): boolean {
+  return haOQuePerder() || pendenciasDeAtualizacao.size > 0;
+}
+
 function vigiarFechamento(): void {
-  if (pedidoIa || semRascunho) window.addEventListener('beforeunload', segurarSaida);
+  if (haOQuePerder()) window.addEventListener('beforeunload', segurarSaida);
   else window.removeEventListener('beforeunload', segurarSaida);
 }
 
@@ -269,7 +286,7 @@ export function podeInterromperIa(): boolean {
   return sair;
 }
 
-/** Antes de trocar de tela ou atualizar a versão. */
+/** Antes de trocar de tela. */
 export function podeSair(): boolean {
   const pergunta =
     'O rascunho não está sendo guardado neste aparelho: se sair agora, as alterações se perdem. Gere o PDF antes. Sair mesmo assim?';

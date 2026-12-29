@@ -508,7 +508,7 @@ export const ROTULO_CHAVE: Record<Provedor, string> = {
 /** O modelo travado de cada provedor. Cópia independente da do aplicativo. */
 export const MODELO: Record<Provedor, string> = {
   anthropic: 'claude-sonnet-5-6',
-  openai: 'gpt-6.3-astra',
+  openai: 'gpt-6.2-sol',
 };
 /** Tetos de saída, raciocínio incluído. */
 export const TETO = { conversa: 32_000, pesquisa: 64_000 } as const;

@@ -1,13 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   dataBr,
   dataDe,
   descreverOrigem,
   formatarDigitacao,
+  haOQuePerder,
+  haPendenciaDeAtualizacao,
   hojeIso,
   lerNumero,
   linkSeguro,
+  marcarPedidoIa,
+  marcarPendenciaDeAtualizacao,
+  marcarSemRascunho,
   paraCampo,
+  podeSair,
   textoDoTotal,
 } from './comum';
 
@@ -263,5 +269,38 @@ describe('datas e origens', () => {
     expect(linkSeguro('https://exemplo.example/x')).toBe('https://exemplo.example/x');
     expect(linkSeguro('javascript:alert(1)')).toBeNull();
     expect(linkSeguro('loja')).toBeNull();
+  });
+});
+
+describe('haOQuePerder', () => {
+  it('é o mesmo critério da confirmação ao fechar ou recarregar', () => {
+    const janela = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal('window', janela);
+    for (const marcar of [marcarPedidoIa, marcarSemRascunho]) {
+      marcar(true);
+      expect(haOQuePerder()).toBe(true);
+      expect(janela.addEventListener).toHaveBeenLastCalledWith('beforeunload', expect.anything());
+      marcar(false);
+      expect(haOQuePerder()).toBe(false);
+      expect(janela.removeEventListener).toHaveBeenLastCalledWith('beforeunload', expect.anything());
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['texto', 'chave', 'cotacao'] as const)('%s segura só a atualização automática', (tipo) => {
+    const janela = { addEventListener: vi.fn(), removeEventListener: vi.fn(), confirm: vi.fn() };
+    vi.stubGlobal('window', janela);
+    try {
+      marcarPendenciaDeAtualizacao(tipo, true);
+      expect(haPendenciaDeAtualizacao()).toBe(true);
+      expect(haOQuePerder()).toBe(false);
+      expect(podeSair()).toBe(true);
+      expect(janela.confirm).not.toHaveBeenCalled();
+      expect(janela.addEventListener).not.toHaveBeenCalled();
+    } finally {
+      marcarPendenciaDeAtualizacao(tipo, false);
+      vi.unstubAllGlobals();
+    }
+    expect(haPendenciaDeAtualizacao()).toBe(false);
   });
 });

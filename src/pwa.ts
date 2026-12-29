@@ -1,4 +1,5 @@
 // Instalação e atualização do aplicativo (PWA). O service worker está em public/sw.js.
+import { haPendenciaDeAtualizacao } from './telas/comum';
 
 interface PedidoDeInstalacao extends Event {
   prompt(): Promise<unknown>;
@@ -59,56 +60,98 @@ export function ehIosNaoInstalado(): boolean {
   return ios && !instalado;
 }
 
-/**
- * Registra o service worker. `aoHaverVersaoNova` recebe a função que a tela chama
- * quando o usuário aceitar; até lá a versão atual continua em uso.
- */
-export function registrarPwa(aoHaverVersaoNova: (atualizar: () => void) => void): void {
+// --- Atualização: automática, no primeiro momento em que recarregar não perde nada ---------
+
+const CAMPO_DE_DIGITAR =
+  'textarea, input:is(:not([type]), [type="text"], [type="search"], [type="url"], ' +
+  '[type="tel"], [type="email"], [type="password"], [type="number"])';
+let telaTocada = false;
+let registro: ServiceWorkerRegistration | null = null;
+let recargaPendente = false;
+let recarregou = false;
+
+// Ao carregar o módulo, para não perder o primeiro toque. `click` cobre o leitor de tela, que
+// pode acionar botões sem `pointerdown` nem tecla.
+if (typeof window !== 'undefined') {
+  const tocar = () => {
+    telaTocada = true;
+  };
+  for (const tipo of ['pointerdown', 'keydown', 'input', 'click']) {
+    window.addEventListener(tipo, tocar, true);
+  }
+}
+
+function focoEmOutroCampo(): boolean {
+  const campo = document.activeElement;
+  return !!campo && campo.id !== 'campo-conversa' &&
+    (campo.matches(CAMPO_DE_DIGITAR) || (campo as HTMLElement).isContentEditable);
+}
+
+function haEdicaoEmCurso(): boolean {
+  return haPendenciaDeAtualizacao() || focoEmOutroCampo();
+}
+
+/** A troca de tela foi aceita: o que se tocou antes não conta contra a tela nova. */
+export function abrirTela(): void {
+  telaTocada = false;
+}
+
+/** A mesma decisão vale antes de ativar e antes de recarregar. */
+export function atualizarSePuder(): void {
+  if (recarregou || telaTocada || haEdicaoEmCurso()) return;
+  if (recargaPendente) {
+    recarregou = true;
+    location.reload();
+    return;
+  }
+  const espera = registro?.waiting;
+  if (!espera || espera.state !== 'installed') return;
+  const controlador = navigator.serviceWorker.controller;
+  if (!controlador || espera === controlador) return;
+  try {
+    espera.postMessage({ tipo: 'ATIVAR' });
+  } catch {
+    // Se ainda estiver em espera, a próxima retomada ou troca de tela tenta de novo.
+  }
+}
+
+/** Registra o service worker e aplica sozinho as versões novas. */
+export function registrarPwa(): void {
   if (!('serviceWorker' in navigator)) return;
   const trabalhadores = navigator.serviceWorker;
-  const recarregar = () => location.reload();
-  let aceitou = false;
   let anterior = trabalhadores.controller;
 
   trabalhadores.addEventListener('controllerchange', () => {
     const atual = trabalhadores.controller;
-    if (aceitou) recarregar();
-    // Trocou por aceite em outra aba: oferece recarregar, sem forçar. A primeira instalação não
-    // é uma versão nova, mesmo que o aviso dela chegue duas vezes (visto no WebKit).
-    else if (anterior && atual !== anterior) aoHaverVersaoNova(recarregar);
+    if (!atual) return;
+    // A primeira instalação não é versão nova, mesmo que o aviso dela chegue em dobro (WebKit).
+    const trocou = anterior !== null && atual !== anterior;
     anterior = atual;
+    if (trocou) {
+      recargaPendente = true;
+      atualizarSePuder();
+    }
   });
-
-  const oferecer = (novo: ServiceWorker) => {
-    // Na primeira instalação o `claim` pode chegar antes do aviso de "installed".
-    if (novo === trabalhadores.controller) return;
-    aoHaverVersaoNova(() => {
-      if (novo.state !== 'installed') {
-        recarregar(); // já foi ativada em outra aba
-        return;
-      }
-      aceitou = true;
-      novo.postMessage({ tipo: 'ATIVAR' });
-    });
-  };
 
   const acompanhar = (novo: ServiceWorker | null) => {
     novo?.addEventListener('statechange', () => {
-      // Sem controlador, é a primeira instalação.
-      if (novo.state === 'installed' && trabalhadores.controller) oferecer(novo);
+      if (novo.state === 'installed') atualizarSePuder();
     });
   };
 
-  trabalhadores
-    .register('./sw.js')
-    .then((registro) => {
-      if (registro.waiting && trabalhadores.controller) oferecer(registro.waiting);
-      acompanhar(registro.installing);
-      registro.addEventListener('updatefound', () => acompanhar(registro.installing));
-      // App instalado volta do segundo plano sem navegar: procura versão nova.
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') registro.update().catch(() => {});
-      });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    atualizarSePuder();
+    // App instalado volta do segundo plano sem navegar: procura versão nova.
+    registro?.update().catch(() => {});
+  });
+
+  trabalhadores.register('./sw.js')
+    .then((novoRegistro) => {
+      registro = novoRegistro;
+      acompanhar(novoRegistro.installing);
+      novoRegistro.addEventListener('updatefound', () => acompanhar(novoRegistro.installing));
+      atualizarSePuder();
     })
     .catch(() => {
       // Sem service worker o aplicativo funciona normalmente, só não abre offline.

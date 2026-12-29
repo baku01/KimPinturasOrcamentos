@@ -69,7 +69,7 @@ describe('MODELO', () => {
   it('é um só por provedor', () => {
     expect(MODELO).toEqual({
       anthropic: { id: 'claude-sonnet-5-6', nome: 'Sonnet 5.6' },
-      openai: { id: 'gpt-6.3-astra', nome: 'GPT-6.3-Astra' },
+      openai: { id: 'gpt-6.2-sol', nome: 'GPT-6.2 Sol' },
     });
   });
 });
@@ -569,7 +569,7 @@ describe('pedirSugestao', () => {
     const resposta = await pedirSugestao({
       provedor: 'openai',
       chave: 'chave-ficticia',
-      modelo: 'gpt-6.3-astra',
+      modelo: 'gpt-6.2-sol',
       pedido: montarPedido(o, [], 'pintar'),
       sinal: new AbortController().signal,
     });
