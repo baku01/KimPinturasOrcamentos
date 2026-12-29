@@ -592,7 +592,7 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
   await conta(page, 'sala 5 por 4', 'Anotei a sala.');
 
   await expect(lista(page).getByText(/^Supus: /)).toHaveText(
-    'Supus: altura de 2,60 m. Se não for assim, é só escrever.',
+    'Supus: sala com 2,6 m de altura. Se não for assim, é só escrever.',
   );
   await expect(anotei(page).getByRole('button')).toHaveCount(0);
   await expect(page.getByText(/^Ainda falta: tipo de imóvel,/)).toHaveText(

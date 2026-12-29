@@ -368,6 +368,19 @@ describe('resposta', () => {
     expect(r.suposicoes).toEqual(['sala com 5 m de comprimento', 'portas com 2,1 m de altura']);
   });
 
+  it.each(PROVEDORES)('%s: mantém a medida com o cômodo e só tira a repetição da IA', async (provedor) => {
+    const sala = {
+      tipo: 'comodo', acao: 'incluir', comodo: 'sala', comprimentoM: 5, larguraM: 4, alturaM: 2.6,
+    };
+    const outras = ['largura de 2,60 m', 'altura de 2,80 m', 'altura do quarto de 2,60 m', 'parede sem textura'];
+    fetchFalso.mockResolvedValueOnce(responde(provedor, daIA({
+      mudancas: [sala],
+      suposicoes: ['altura de 2,60 m', '2.60m de altura', 'pé-direito da sala de 2,6 metros', ...outras],
+    })));
+    const r = await falar(provedor, { ...pedido, historico: [{ de: 'pessoa', texto: 'sala 5 por 4' }] });
+    expect(r.suposicoes).toEqual(['sala com 2,6 m de altura', ...outras]);
+  });
+
   it.each(PROVEDORES)('%s: devolve texto, mudanças, ação e consumo', async (provedor) => {
     fetchFalso.mockResolvedValueOnce(
       responde(

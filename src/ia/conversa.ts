@@ -194,14 +194,15 @@ function medidasDitas(falasEmDigitos: string[]) {
   return medidas;
 }
 
-function medidasSupostas(m: Mudanca, ditas: Set<string>): string[] {
+function medidasSupostas(m: Mudanca, ditas: Set<string>) {
   const onde = m.tipo === 'comodo' ? m.nome || m.comodo
     : m.tipo === 'area-externa' ? m.area
     : m.tipo === 'peca' ? m.peca : m.tipo;
-  const supostas: string[] = [];
+  const supostas: { texto: string; medida: string }[] = [];
   const conferir = (n: number | null, descricao: string) => {
     if (n !== null && !ditas.has(decimal(n))) {
-      supostas.push(`${onde} com ${decimal(n)} ${descricao}`);
+      const medida = `${decimal(n)} ${descricao}`;
+      supostas.push({ texto: `${onde} com ${medida}`, medida });
     }
   };
   if ('comprimentoM' in m) conferir(m.comprimentoM, 'm de comprimento');
@@ -216,6 +217,20 @@ function medidasSupostas(m: Mudanca, ditas: Set<string>): string[] {
     }
   }
   return supostas;
+}
+
+// Compara a frase inteira para preservar ressalvas e medidas de outros cômodos.
+function normalizarMedida(frase: string): string {
+  return frase.toLowerCase().replace(/\.$/, '').replace(/\s+/g, ' ')
+    .replace(/pé[- ]direito/g, 'altura')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(metros? quadrados?|m²|m2|metros?|m)(?!\p{L})/gu,
+      (_trecho, n: string, unidade: string) =>
+        `${decimal(emNumero(n))} ${/quadrados?|[²2]/.test(unidade) ? 'm²' : 'm'}`,
+    )
+    .replace(/^(\p{L}+)(?: d[ao] (.+?))?(?: de|:)? (\d+(?:,\d+)? m²?)$/u,
+      (_trecho, grandeza: string, onde: string | undefined, valor: string) =>
+        (onde ? onde + ' com ' : '') + valor + ' de ' + grandeza,
+    );
 }
 
 function pedeParaTirarValor(fala: string) {
@@ -378,14 +393,15 @@ function lerResposta(recebido: string, daPessoa: string[]): RespostaConversa {
   const faltouValor = itens.length < lida.data.mudancas.length || mudancas.length < lidas.mudancas.length;
   const medidas = medidasDitas(falas);
   const supostas = mudancas.flatMap((m) => medidasSupostas(m, medidas));
+  const repetidas = new Set(supostas.flatMap(({ texto, medida }) => [texto.toLowerCase(), medida]));
   const suposicoes = lida.data.suposicoes
     .flatMap((s) => (typeof s === 'string' && s.trim() ? [encurtar(s.trim())] : []))
-    .filter((s) => !inventa(s, conhecidos))
+    .filter((s) => !inventa(s, conhecidos) && !repetidas.has(normalizarMedida(s)))
     .slice(0, MAX_SUPOSICOES);
   return {
     mudancas,
     ignoradas: lida.data.mudancas.length - mudancas.length,
-    suposicoes: [...new Set([...supostas, ...suposicoes])],
+    suposicoes: [...new Set([...supostas.map((s) => s.texto), ...suposicoes])],
     acao: lida.data.acao,
     texto: faltouValor
       ? 'Pode informar o valor de novo?'
