@@ -49,7 +49,7 @@ const ok = (output: object[], resto: object = {}) =>
   });
 
 const pedir = (sinal = new AbortController().signal) =>
-  pedirSugestao({ provedor: 'openai', chave: CHAVE, modelo: 'gpt-6.3-astra', pedido, sinal });
+  pedirSugestao({ provedor: 'openai', chave: CHAVE, modelo: 'gpt-6.2-sol', pedido, sinal });
 
 async function falha(codigo: string) {
   const e: unknown = await pedir().then(
@@ -88,7 +88,7 @@ describe('OpenAI', () => {
     expect(String(opcoes?.body)).not.toContain(CHAVE);
     const corpo = JSON.parse(String(opcoes?.body));
     expect(corpo).toMatchObject({
-      model: 'gpt-6.3-astra',
+      model: 'gpt-6.2-sol',
       reasoning: { effort: 'high' },
       stream: true,
       store: false,

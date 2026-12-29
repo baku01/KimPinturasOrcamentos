@@ -4,7 +4,7 @@
 import {
   ORIGEM,
   PINTURA,
-  abrirMenu,
+  abrirHistorico,
   artefato,
   baixarPdf,
   barra,
@@ -39,7 +39,7 @@ import {
   total,
 } from './conversa';
 import type { Roteiro } from './conversa';
-import { textoDoPdf } from './pdf';
+import { paginasDoPdf, textoDoPdf } from './pdf';
 
 const PERFIL = /ganhar por dia|gasta|ajudante/i;
 const LONA = 'Cobrir o piso com lona';
@@ -75,18 +75,25 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   await campo(page, 'Seu telefone').fill('(11) 90000-0000');
 
   const pdf = await baixarPdf(page, artefato(info, 'proposta-da-conversa.pdf'));
-  const texto = textoDoPdf(pdf.bytes);
+  const paginas = paginasDoPdf(pdf.bytes);
+  const texto = paginas.join('');
+  const resumo = paginas[0]?.split('Ambienteseserviços')[0] ?? '';
+  for (const trecho of ['Total', 'R$290,17', 'Prazoestimado', '1diadeobra', 'Validade', '10dias']) {
+    expect(resumo).toContain(trecho);
+  }
+  expect(texto.match(/R\$290,17/g)).toHaveLength(1);
+  expect(texto.match(/1diadeobra/g)).toHaveLength(1);
+  expect(texto.match(/Validade/g)).toHaveLength(1);
+  expect(texto).not.toMatch(/Informações|válidopor/);
   for (const trecho of [
     'PintordeTeste',
     '(11)90000-0000',
-    'R$290,17',
     'Pinturadecasa',
     'Orçamentopreliminar',
     'Proteçãodopisocomlona',
     'Pinturacomtintaacrílicanasparedes,2demãos',
     'Limpezadopisoaofinal',
     'Materiaisnãoincluídosnovalor:sãocompradospelocliente.',
-    'Prazoestimado:1diadeobra',
   ]) {
     expect(texto).toContain(trecho);
   }
@@ -109,7 +116,7 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
 
   // O mesmo salvo também pode abrir na conversa pelo histórico.
   const endereco = new URL(page.url()).hash.replace('#/orcamento/', '#/conversa/');
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const salvo = historico(page).getByRole('link', { name: /^Orçamento de \d{2}\/\d{2}\/\d{4}/ });
   await expect(salvo).toHaveAttribute('href', endereco);
   await expect(salvo).toHaveAttribute('aria-current', 'true');
@@ -118,24 +125,26 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   // O item atual não troca de tela. A rota colada, sim, e abre o salvo sem rascunho.
   await expect(titulo(page, 'Orçamento')).toBeVisible();
   await page.goto(`./${endereco}`);
-  await expect(page).toHaveURL(/#\/$/);
+  await expect(page).toHaveURL(new URL(endereco, page.url()).href);
   await expect(resultado(page)).toBeVisible();
   await expect(total(page)).toHaveText('R$ 290,17');
   await expect(page.locator('header.topo')).toContainText(nomeSalvo);
 
   await menu(page, 'Privacidade e fontes');
   await expect(titulo(page, 'Privacidade e fontes')).toBeVisible();
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await salvo.click();
   await expect(resultado(page)).toBeVisible();
   await expect(total(page)).toHaveText('R$ 290,17');
-  await abrirMenu(page);
+  await abrirHistorico(page);
   await expect(salvo).toHaveAttribute('aria-current', 'true');
   await salvo.click();
   if (isMobile) await expect(botao(page, 'Fechar menu')).toBeHidden();
   await expect(resultado(page)).toBeVisible();
 
   await menu(page, 'Nova conversa');
+  await expect(page).toHaveURL(/#\/nova$/);
+  await expect(perguntaAtiva(page)).toBeVisible();
   const segunda = await conversar(page, BASE);
   expect(segunda.filter((pergunta) => PERFIL.test(pergunta))).toEqual([]);
   await expect(total(page)).toHaveText('R$ 290,17');
@@ -398,7 +407,7 @@ test('com rascunho ou salvo, a conversa vazia mostra o caminho', async ({ page }
   await expect(caminho).toHaveText('Seus orçamentos (2)');
   await caminho.click();
   await expect(titulo(page, 'Orçamentos')).toBeVisible();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Cliente Antigo' })).toContainText(
+  await expect(page.locator('main').getByRole('listitem').filter({ hasText: 'Cliente Antigo' })).toContainText(
     'R$ 556,25',
   );
 });
@@ -410,7 +419,7 @@ test('orçamento antigo abre com o mesmo total e não é alterado', async ({ pag
 
   await page.goto('./#/orcamentos');
   await page.reload();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Cliente Antigo' })).toContainText(
+  await expect(page.locator('main').getByRole('listitem').filter({ hasText: 'Cliente Antigo' })).toContainText(
     'R$ 556,25',
   );
   await botao(page, 'Abrir orçamento de Cliente Antigo').click();
@@ -464,7 +473,7 @@ test('histórico mostra a última tinta como amostra decorativa antes do nome', 
     return !!cabecalho && !!foco && foco.y >= cabecalho.y + cabecalho.height - 1;
   }).toBe(true);
 
-  await abrirMenu(page);
+  await abrirHistorico(page);
   const item = historico(page).getByRole('link', { name: /^Orçamento de \d{2}\/\d{2}\/\d{4}$/ });
   await expect(item).toHaveAttribute('aria-current', 'true');
   await expect.poll(() => item.evaluate((e) => {

@@ -23,16 +23,16 @@ O resto daqueles documentos continua valendo.
    lucro" = total − custo direto. A tela mostra os três separados.
 8. **Sugestão da IA na edição avançada:** a partir da descrição e dos ambientes, escolhe serviços do
    catálogo e procura preços. Nada é aplicado sem o usuário aceitar.
-9. **Modelos:** fixos, um por provedor, a pedido do usuário (29/12/2026): Anthropic Sonnet 5.6
-   (`claude-sonnet-5-6`) e OpenAI GPT-6.3-Astra (`gpt-6.3-astra`), os dois com esforço alto em
+9. **Modelos:** fixos, um por provedor. Anthropic Sonnet 5.6
+   (`claude-sonnet-5-6`) e OpenAI GPT-6.2 Sol (`gpt-6.2-sol`), os dois com esforço alto em
    toda chamada (conversa, cotação e sugestão). Um modelo gravado antes na configuração é
    ignorado. O gravado mantém o campo `modelos`, com os dois ids fixos, para uma aba ainda na
    versão anterior conseguir ler. Sem `fallbacks`, para não cobrar outro modelo. Rótulo: "OpenAI".
    Limite de saída: 32.000 tokens na conversa e 64.000 na cotação e na sugestão, porque o
    raciocínio no esforço alto gasta mais e uma resposta cortada é paga e perdida.
-   Custo por milhão de tokens (entrada/saída): `gpt-6.3-astra` US$ 8/40, contra US$ 2/10 do
-   `gpt-6.2-sol` usado antes; Sonnet 5.6 segue US$ 2/10. O esforço alto gasta mais tokens de
-   saída e demora mais (não medido).
+   Por milhão de tokens, o Sol custa US$ 2 na entrada e US$ 10 na saída, contra US$ 8 e US$ 40
+   do `gpt-6.3-astra` usado antes. O Sonnet 5.6 segue com US$ 2 na entrada e US$ 10 na saída.
+   O esforço alto gasta mais tokens de saída e demora mais (não medido).
 10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves nem conversas.
 11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
     `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
@@ -98,12 +98,13 @@ O resto daqueles documentos continua valendo.
     todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
 
 24. **Atualização automática (29/12/2026, a pedido do usuário).** A versão entra sem perguntar.
-    A mesma regra vale para todas as abas, inclusive entre o pedido de ativação e a troca do
-    controlador. A recarga espera até que a tela esteja intocada e não haja trabalho só na memória.
-    Voltar após pelo menos 30 minutos com o app oculto pode liberar a recarga na mesma tela.
-    O cache da versão anterior fica disponível e cada aba conserva sua conversa ao recarregar
-    (`arquitetura.md`, seção 5).
-    Quem ainda usa a versão publicada antes desta vê o aviso antigo uma última vez.
+    A recarga segue a mesma regra em todas as abas. Se houve interação com a tela, a atualização
+    espera a troca de tela ou a reabertura do app. O cache prioriza a última versão que esteve ativa.
+    As regras e os limites estão na seção 5 de `arquitetura.md`.
+
+25. **PDF do orçamento (29/12/2026).** Por decisão do usuário, o PDF explica os serviços e os
+    valores ao cliente, usa as cores do logo e sai sem assinatura, campo de aprovação ou seção
+    de responsabilidades. Os materiais indicam o que está incluído e o que o cliente compra.
 
 ## Tipos (`src/tipos.ts`)
 

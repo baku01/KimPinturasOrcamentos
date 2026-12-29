@@ -4,10 +4,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   apagarRascunho,
-  contarOrcamentosGuardados,
   gravarRascunho,
   lerConfig,
-  lerRascunho,
   obter,
   salvar,
   salvarConfig,
@@ -34,14 +32,13 @@ import {
   medirBarra,
   mensagemDeErro,
   textoDoTotal,
-  trocarEndereco,
   useAviso,
 } from '../comum';
 import { Icone, Lata } from '../icones';
-import { nomeDoOrcamento } from '../historico';
+import { contarOrcamentosGuardados, nomeDoOrcamento } from '../historico';
 import { usePdf } from '../orcamento/Resumo';
 import { PERFIL_INICIAL, equipeComResposta, perfilDoOrcamento, quantosAjudantes } from '../perfil';
-import { guardarConversa, lerConversa } from './atual';
+import { adotarEnderecoDaConversa, guardarConversa, obterConversa } from './atual';
 import { CartaoCotacao, Compositor, Conta, Espera, Falas } from './Chat';
 import { tintaDe, ultimaCor } from './cores';
 import { Resposta } from './Respostas';
@@ -61,8 +58,7 @@ const PERGUNTA_CIDADE: Pergunta = {
 
 /** A conversa aberta reabre de onde parou; o orçamento novo só é gravado na primeira resposta. */
 function carregar(nova: boolean, id: string | null): { o: Orcamento; guardado: boolean } {
-  const alvo = id ?? (nova ? null : lerConversa());
-  const guardado = alvo === null ? null : (lerRascunho(alvo) ?? obter(alvo));
+  const guardado = obterConversa(nova, id);
   const { prestador } = lerConfig();
   if (!guardado) {
     return { o: { ...novoOrcamento(new Date().toISOString(), prestador), versao: 2 }, guardado: false };
@@ -107,7 +103,15 @@ function textoDaResposta(o: Orcamento, g: RespostasGuia, p: Pergunta): string {
   }
 }
 
-export function TelaConversa({ nova, id, mostrarOrcamento }: {
+function AtalhoDosOrcamentos() {
+  const [guardados] = useState(contarOrcamentosGuardados);
+  return guardados > 0 ? (
+    <a className="botao" href="#/orcamentos">Seus orçamentos ({guardados})</a>
+  ) : null;
+}
+
+export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
+  endereco: string;
   nova: boolean;
   id: string | null;
   mostrarOrcamento: (id: string, nome: string) => void;
@@ -119,7 +123,6 @@ export function TelaConversa({ nova, id, mostrarOrcamento }: {
   const [semRascunho, setSemRascunho] = useState(false);
   const [aviso, avisar] = useAviso();
   const pdf = usePdf();
-  const [guardados] = useState(contarOrcamentosGuardados);
 
   const g = o.guia ?? novasRespostas();
   const contexto = { perfil, temRegiao: o.regiao !== null };
@@ -149,6 +152,7 @@ export function TelaConversa({ nova, id, mostrarOrcamento }: {
     setO(novo);
     const gravou = gravarRascunho(novo);
     guardarConversa(novo.id);
+    adotarEnderecoDaConversa(endereco, novo.id);
     marcarSemRascunho(!gravou);
     setSemRascunho(!gravou);
     avisar('');
@@ -188,6 +192,7 @@ export function TelaConversa({ nova, id, mostrarOrcamento }: {
     aoPedirCidade: () => setEditando('cotar'),
     aguardandoCidade: editando === 'cotar',
     aoEnviar: () => {
+      adotarEnderecoDaConversa(endereco, o.id);
       setEditando(null);
       setEscolhida(undefined);
     },
@@ -261,10 +266,13 @@ export function TelaConversa({ nova, id, mostrarOrcamento }: {
     novo?.scrollIntoView({ block: mostrarInicio ? 'start' : 'nearest' });
   }, [modo, ativa, falas, esperando, estadoDosPrecos]);
   useLayoutEffect(() => {
-    if (!nova && id === null) return;
-    guardarConversa(inicial.guardado ? inicial.o.id : null);
-    trocarEndereco('/');
-  }, [nova, id, inicial]);
+    if (inicial.guardado) {
+      guardarConversa(inicial.o.id);
+      adotarEnderecoDaConversa(endereco, inicial.o.id);
+    } else if (nova) {
+      guardarConversa(null);
+    }
+  }, [endereco, nova, inicial]);
   useEffect(() => () => marcarSemRascunho(false), []);
 
   const aplicar = (
@@ -406,11 +414,7 @@ export function TelaConversa({ nova, id, mostrarOrcamento }: {
               : 'Uma pergunta por vez. Dá para mudar qualquer resposta.'}
           </p>
           {/* Quem já usava o app abre numa conversa vazia: os orçamentos continuam à mão. */}
-          {modo === 'botoes' && !comecada && guardados > 0 ? (
-            <a className="botao" href="#/orcamentos">
-              Seus orçamentos ({guardados})
-            </a>
-          ) : null}
+          {aberturaPorBotoes ? <AtalhoDosOrcamentos /> : null}
         </div>
       )}
 

@@ -369,7 +369,7 @@ const emOrdem = (valor: unknown) =>
 
 /** Qualquer campo preenchido ou mudado em relação a um orçamento em branco. */
 export function rascunhoTemConteudo(o: Orcamento, branco: Orcamento): boolean {
-  const conteudo = (x: Orcamento) => emOrdem({ ...x, id: '', criadoEm: '', atualizadoEm: '' });
+  const conteudo = (x: Orcamento) => emOrdem({ ...x, versao: 1, id: '', criadoEm: '', atualizadoEm: '' });
   return conteudo(o) !== conteudo(branco);
 }
 

@@ -264,7 +264,7 @@ que não seja `end_turn` → `resposta_invalida`, sem usar o conteúdo; `end_tur
 `Authorization: Bearer`, limite de 20 min:
 
 ```json
-{ "model": "gpt-6.3-astra", "stream": true, "store": false, "max_output_tokens": 64000,
+{ "model": "gpt-6.2-sol", "stream": true, "store": false, "max_output_tokens": 64000,
   "max_tool_calls": 6, "reasoning": { "effort": "high" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
@@ -292,31 +292,39 @@ Erros:
 - Cancelar aborta a leitura na hora: `cancelado`.
 - Os 20 min cobrem a leitura inteira; estourado o prazo, `indisponivel`.
 
-Modelo fixo: `gpt-6.3-astra`, esforço alto. Nenhum modelo Codex.
+Modelo fixo: `gpt-6.2-sol`, esforço alto. Nenhum modelo Codex.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 
 ### 4.5 PDF (`pdf.ts`)
 
-```ts
-export function montarDocumento(o: Orcamento, r: Resultado, hoje: string): TDocumentDefinitions; // pura
-export function baixarPdf(o: Orcamento, hoje: string): Promise<void>;  // chama calcular()
-```
+`montarDocumento` usa o resultado do cálculo. Se houver nome do profissional, ele fica em
+destaque e **Orçamento de pintura** vira subtítulo. O resumo no topo mostra total, prazo
+estimado quando houver e validade. Prazo e validade aparecem só ali. Na proposta simples,
+o resumo também separa **Mão de obra** e **Materiais** quando o custo dos materiais for
+positivo e menor que o total. O quadro **Valor** no fim, as medidas dos ambientes, as
+quantidades e os preços aparecem só no PDF detalhado.
 
-Conteúdo: cliente, região, data e validade, ambientes e áreas, materiais (embalagens,
-preço unitário, subtotal), mão de obra, extras, despesas, imposto, lucro, total,
-condições e origem e data de cada preço. Com pendência, o botão de PDF fica desativado
-e a tela lista o que falta.
+**Informações** aparece apenas se houver pagamento, início, término ou observações. O texto
+sai como digitado, inclusive “A combinar”. Datas em `AAAA-MM-DD` aparecem em `DD/MM/AAAA`.
+Chaves Pix, e-mails e links saem sem espaços inseridos. O PDF informa serviços por ambiente,
+demãos, cores e materiais incluídos ou comprados pelo cliente. Mantém o aviso de orçamento
+preliminar e as exclusões por umidade quando se aplicam. Sai sem assinatura, aprovação, seção
+de responsabilidades, custos internos ou origem dos preços.
+
+As cores do logo são azul-marinho `#0E1F42` nos títulos, laranjas `#FB7A04` e `#FD9002`
+nos detalhes e quase branco `#FAF7F6` nos fundos. `gerarPdf` chama `calcular`, gera o arquivo
+no navegador e bloqueia a geração se faltar algo para fechar o total.
 
 ## 5. Telas e fluxo
 
-As rotas usam fragmentos e são tratadas no `hashchange` em `App.tsx`.
+As rotas usam fragmentos. `rotas.ts` trata o `hashchange` e `App.tsx` monta a tela correspondente.
 
 | Rota | Tela | Conteúdo |
 |---|---|---|
-| `#/` | Conversa | Abre a conversa atual, com IA ou por botões |
-| `#/nova` | Nova conversa | Abre uma conversa vazia e troca o endereço para `#/` |
-| `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo, torna-o a conversa atual e troca o endereço para `#/`. Um id inexistente ou ilegível abre a conversa vazia e preserva o orçamento anterior no histórico. |
+| `#/` | Conversa | Abre a conversa atual da aba e adota o endereço `#/conversa/:id`. Se a aba não tiver conversa atual, mostra a abertura vazia. |
+| `#/nova` | Nova conversa | Abre uma conversa vazia e mantém o endereço até a primeira resposta ou mensagem. |
+| `#/conversa/:id` | Retomar conversa | Abre o rascunho ou o orçamento salvo e mantém o endereço da conversa aberta. Um id inexistente ou ilegível abre a conversa vazia e preserva os orçamentos do histórico. |
 | `#/orcamentos` | Orçamentos | Lista salvos e rascunhos, permite abrir, descartar ou excluir |
 | `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | Edição avançada |
 | `#/config` | Configurações | Perfil, provedor, modelo fixo, chave e cópias de segurança |
@@ -336,7 +344,10 @@ com reticências se cortada) ou de **Orçamento de DD/MM/AAAA** com cidade e UF
 quando informadas. Uma amostra decorativa exibe a última cor, quando houver. O item
 atual usa `aria-current="true"`. Tocá-lo só fecha a gaveta. Guias e conversas
 abrem em `#/conversa/:id`. Os demais itens abrem na edição avançada. Trocas de
-tela seguem a proteção de saída existente.
+tela seguem a proteção de saída existente, inclusive ao usar Voltar ou
+Avançar no navegador. A primeira resposta ou mensagem na abertura adota o
+endereço da conversa com `replaceState`. A tela aberta, o foco e o que está
+em andamento na conversa são preservados.
 
 A leitura e a validação do histórico ocorrem com o menu aberto ou com a gaveta
 visível. Mudanças no armazenamento, inclusive eventos `storage` de outra aba,
@@ -385,12 +396,16 @@ Blocos do orçamento:
 Rascunho em `localStorage` (`decisoes.md`, 14), para recarregar sem perder. Carregamento, cancelamento e
 erros visíveis (`aria-live`); controles HTML nativos; a partir de 360 px, itens empilhados.
 
-**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app procura
-atualizações ao abrir e ao voltar do segundo plano. Ao encontrar uma versão pronta ou aceitar
-uma troca de tela, `atualizarSePuder` só prossegue se a tela estiver intocada e nenhum destes
-estados existir apenas na memória: pedido à IA em andamento, rascunho sem gravar, texto não
-enviado no campo da conversa, chave digitada e não guardada ou cotação pronta, ainda sem aplicar
-nem descartar.
+**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app tenta
+atualizar ao abrir, ao trocar de tela e ao voltar do segundo plano. `atualizarSePuder` adia a
+atualização se já houve interação com a tela, se o foco está em um campo de digitação que não
+seja o campo da conversa ou se há pedido à IA em andamento, rascunho sem gravar, texto não
+enviado na conversa, chave digitada e não guardada ou cotação pronta ainda sem aplicar nem descartar.
+Essas proteções funcionam sem novas perguntas nem novos gatilhos de `beforeunload`.
+
+Ao voltar do segundo plano, o app chama `registration.update()` para procurar uma versão nova.
+A cada volta e troca de tela, se houver um service worker em `registration.waiting` e nenhuma
+ação de atualização armada, o app prepara uma nova tentativa de `ATIVAR`.
 
 `pointerdown`, `click`, `keydown` e `input` marcam a tela como tocada. O toque no menu que abriu
 a tela não conta. Em `controllerchange`, a mesma função decide se pode recarregar, tanto na aba
@@ -398,20 +413,29 @@ que pediu `ATIVAR` quanto nas outras. Interações entre `ATIVAR` e `controllerc
 a recarga até o próximo momento seguro. Há no máximo uma recarga por página. A primeira
 instalação nunca recarrega.
 
-Ao voltar a `visible` por `visibilitychange` após pelo menos 30 minutos oculta, a tela deixa de
-contar como tocada se nenhum daqueles estados estiver presente. Isso permite que a atualização
-prossiga na mesma tela. Com menos de 30 minutos, a marca de toque permanece. Texto, chave e
-cotação adiam a atualização automática sem acionar `beforeunload` nem abrir novas perguntas.
+Voltar do segundo plano conserva a marca de toque. Se você ficar dias na mesma tela em que já
+interagiu, a versão nova só pode entrar quando você trocar de tela ou reabrir o app.
 
-**Cache entre versões.** Ao ativar, `sw.js` mantém o cache da versão imediatamente anterior e
-apaga os mais velhos deste app. Para arquivos, procura primeiro no cache atual, depois nos outros
-caches com o mesmo `PREFIXO` e por fim na rede. Assim, uma aba na versão imediatamente anterior
-pode carregar offline arquivos que ainda não pediu, como PDF e SDK. A navegação para o início usa
-apenas o `index.html` atual. Se a instalação falhar, o service worker apaga o cache que criou.
+**Cache entre versões.** Ao ativar, `sw.js` grava a data e a hora da ativação no próprio cache.
+Mantém o cache atual e o outro cache do app com a marca de ativação mais recente. Se nenhum
+outro cache tiver marca, como na migração de versões publicadas antes desta, mantém o último
+criado antes do atual. A sequência de ativações A → B → A → C mantém C e A. A limpeza apaga os
+demais caches do app, preservando também os de versões em instalação ou em espera naquele
+momento. Se a instalação falhar, só apaga o cache da tentativa se ele ainda não existia quando
+ela começou.
+
+Para carregar arquivos, `sw.js` procura no cache atual, depois nos demais caches com o mesmo
+`PREFIXO` e por fim na rede. A marca interna de ativação nunca é servida como arquivo do site.
+A navegação para o início usa apenas o `index.html` atual. Uma aba na versão anteriormente
+ativa pode carregar offline arquivos que ainda não pediu, como PDF e SDK. Com mais de uma
+versão de atraso, esses arquivos podem já ter sido removidos.
 
 **Conversa por aba.** Cada aba grava a conversa aberta em `sessionStorage`, inclusive quando
-está vazia. O app usa `localStorage` como reserva ao abrir sem registro da aba. A recarga mantém
-o endereço, o rascunho e a seleção da própria aba, mesmo que outra aba tenha aberto outra conversa.
+está vazia. A recarga mantém o endereço e, quando o registro está disponível, relê o rascunho da
+conversa escolhida nessa aba. Ao abrir sem registro, o app usa `localStorage` como reserva.
+Se o navegador bloquear `sessionStorage`, a reserva é compartilhada e a recarga pode reabrir a
+conversa escolhida em outra aba. Duas abas com o mesmo orçamento compartilham o rascunho. A última
+gravação pode sobrescrever a anterior.
 
 Quem ainda usa a versão publicada antes desta vê o aviso antigo uma última vez.
 

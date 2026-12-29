@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { enderecoDeEdicao } from './historico';
+import { enderecoDeEdicao } from './rotas';
 import {
   apagarRascunho,
   excluir,

@@ -204,7 +204,7 @@ export const servico = (page: Page, nome: string, superficie: 'paredes' | 'teto'
 const config = (diaria: number) => JSON.stringify({
   provedor: null,
   // Modelos de uma versão anterior, de propósito: o app tem de ignorá-los.
-  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.2-sol' },
+  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.3-astra' },
   prestador: { nome: '', documento: '', contato: '' },
   perfil: {
     diaria,

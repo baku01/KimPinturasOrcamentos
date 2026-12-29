@@ -399,20 +399,23 @@ deslocamento" só com posição da base e da obra, acima de 30 km em linha reta 
 
 ## 8. Proposta e lista de compras (`src/pdf.ts`, `src/compras.ts`)
 
-- **Proposta ao cliente é o PDF padrão, para todo orçamento:** serviços por ambiente em linguagem
-  simples, preparos e acabamentos, cor, materiais inclusos ou não, responsabilidade de cada
-  parte, prazo estimado, pagamento, validade e valor. Dois valores, "Mão de obra" e "Materiais",
-  cuja soma é o total: materiais = o que o profissional gasta com eles; mão de obra = o resto.
-  Se o resto não for positivo, ou não houver material do profissional, só o total. Atende ao CDC (art. 40) sem mostrar remuneração, margem ou reserva.
-- **PDF detalhado** (o de hoje, com quantidades e preços) só se a pessoa ligar "Mostrar detalhes
-  dos custos"; nunca com remuneração, dias × diária, horas × valor, reserva, despesas ou lucro
-  separados: uma linha "Mão de obra" = total − materiais − extras. Se não for positiva, o app
-  explica e gera só a proposta.
+- **PDF padrão para o cliente.** Explica o valor com serviços por ambiente, preparos,
+  acabamentos, cor, demãos e materiais incluídos ou comprados pelo cliente. Usa as cores do
+  logo e sai sem assinatura, campo de aprovação ou seção de responsabilidades. O resumo no topo
+  mostra total, prazo quando houver e validade, sem repetir prazo e validade no restante do PDF.
+  Na proposta simples, o resumo separa **Mão de obra** e **Materiais** se o custo dos materiais
+  for positivo e menor que o total.
+- **PDF detalhado.** Inclui medidas dos ambientes, quantidades, preços e o quadro **Valor** no fim.
+  Disponível ao ligar **Mostrar detalhes dos custos** se o valor de mão de obra, calculado como
+  total menos materiais e extras, for positivo. Se o detalhamento ficar indisponível, o app explica
+  e gera a proposta simples. Remuneração, reserva, despesas e lucro ficam fora.
+- **Informações** só aparece se houver pagamento, início, término ou observações. O texto de
+  pagamento e observações sai como digitado, inclusive “A combinar”. Chaves Pix, e-mails e links
+  saem sem espaços inseridos.
 - Em nenhum PDF aparece a origem do preço nem "Pesquisado por IA".
 - Com incerteza ou `nao-sei`: "Orçamento preliminar, sujeito à confirmação das medidas no local."
-- Quando o tipo de imóvel se aplica, o subtítulo pode ser “Pintura de casa”,
-  “Pintura de apartamento” ou “Pintura de comércio”. Pinturas avulsas usam a
-  descrição da superfície. Condições como umidade valem para a superfície
-  afetada, inclusive no teto.
+- Se houver nome do profissional, ele fica em destaque e **Orçamento de pintura** vira subtítulo.
+  O cabeçalho indica o tipo de imóvel quando ele se aplica: casa, apartamento ou comércio. As exclusões
+  por umidade valem em qualquer superfície pintada, teto inclusive.
 - **Lista de compras:** "O cliente compra", "Eu compro", "Confira se já tem", com quantidade e
   embalagem por cor nas tintas de parede e teto. Vai por texto no WhatsApp ou em PDF, sem preços.

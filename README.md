@@ -119,7 +119,7 @@ No resultado aparecem o **mínimo** (custo e despesas, sem reserva nem lucro), a
 
 ## Proposta e lista de compras
 
-O PDF para o cliente é a **proposta**, com o tipo de imóvel quando se aplica, serviços por ambiente ou peça em linguagem simples, cor, o que é material incluso, responsabilidades, prazo, condições, validade (10 dias, se você não mudar), valor e espaço para assinatura. O valor sai em **Mão de obra** e **Materiais**, ou só o total. Diária, reserva e lucro **não** vão para o cliente.
+O PDF explica o orçamento ao cliente com as cores do logo. Mostra os serviços por ambiente ou peça, a cor, os materiais, o valor e as informações da obra, como prazo, pagamento e validade. Os materiais indicam o que está incluído e o que o cliente compra. O PDF sai sem assinatura, campo de aprovação ou seção de responsabilidades. Diária, reserva e lucro ficam na tela do profissional.
 
 Ligando **Mostrar detalhes dos custos**, o PDF leva também quantidades e preços, com a mão de obra numa linha só.
 
@@ -157,7 +157,7 @@ O modelo é fixo em cada provedor:
 | Provedor | Modelo | Esforço |
 | --- | --- | --- |
 | Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
-| OpenAI | GPT-6.3-Astra (`gpt-6.3-astra`) | alto |
+| OpenAI | GPT-6.2 Sol (`gpt-6.2-sol`) | alto |
 
 - Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.
@@ -223,7 +223,7 @@ A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir 
 | **Rascunho não guardado** | O aparelho está sem espaço ou bloqueou o armazenamento. Salve ou gere o PDF antes de sair. |
 | Não foi possível carregar o gerador de PDF | Recarregue o aplicativo e tente de novo. |
 | O WhatsApp abre sem número | Deixe em **Contato do cliente** um só telefone, com DDD. |
-| O app recarregou sozinho | Entrou uma versão nova e a aba manteve a tela, o rascunho e a conversa que estava aberta, mesmo se vazia. A recarga espera um momento seguro se você tocou ou digitou na tela, mesmo enquanto a atualização entrava. A mesma tela pode recarregar ao voltar depois de pelo menos 30 minutos com o app oculto, se não houver pedido à IA, rascunho sem gravar, texto não enviado, chave digitada e não guardada ou cotação pronta ainda sem aplicar nem descartar. |
+| O app recarregou sozinho | Uma versão nova entrou automaticamente. Se você já interagiu com a tela, a atualização espera você trocar de tela ou reabrir o app. |
 | **Há uma versão nova** ainda aparece | Quem ainda usa a versão publicada antes desta vê esse aviso uma última vez. Toque em **Atualizar agora**. |
 
 ## Desenvolvimento

@@ -2,9 +2,10 @@
 // test-results/telas/, que o CI guarda como o artefato "telas".
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
+import type { Orcamento } from '../src/tipos';
 import {
   ORIGEM,
-  abrirMenu,
+  abrirHistorico,
   baixarPdf,
   barra,
   botao,
@@ -37,6 +38,7 @@ import {
   tocar,
 } from './conversa';
 import type { Roteiro } from './conversa';
+import { paginasDoPdf, textoDoPdf } from './pdf';
 
 const TEMAS = [
   ['claro', 'light'],
@@ -130,8 +132,10 @@ for (const width of LARGURAS) {
 
     // Os PDFs não mudam com a largura: saem uma vez só.
     const comPdf = width === LARGURAS[0];
+    const baseDasAmostras = comPdf ? await lerRascunhoDaConversa(page) : null;
     if (comPdf) {
-      await baixarPdf(page, arquivo(info, 'proposta.pdf'));
+      const proposta = await baixarPdf(page, arquivo(info, 'proposta.pdf'));
+      expect.soft(paginasDoPdf(proposta.bytes), 'páginas da proposta simples do exemplo').toHaveLength(1);
       await baixarPdf(page, arquivo(info, 'proposta-detalhada.pdf'), { detalhado: true });
     }
 
@@ -156,7 +160,111 @@ for (const width of LARGURAS) {
     await expect(titulo(page, 'Configurações')).toBeVisible();
     await secao(page, 'Quanto custa o seu dia').getByText('Mais ajustes').click();
     await fotografar(page, info, '06-configuracoes-do-dia', { inteira: true });
+    if (baseDasAmostras) await baixarAmostras(page, info, baseDasAmostras);
   });
+}
+
+async function lerRascunhoDaConversa(page: Page): Promise<Orcamento> {
+  return page.evaluate(() => {
+    const id = localStorage.getItem('orc:v1:conversa');
+    const rascunho = localStorage.getItem(`orc:v1:rascunho:${id}`);
+    if (!rascunho) throw new Error('Rascunho da conversa não encontrado');
+    return JSON.parse(rascunho) as Orcamento;
+  });
+}
+
+async function abrirAmostra(page: Page, orcamento: Orcamento): Promise<void> {
+  await page.evaluate((o) => {
+    localStorage.setItem(`orc:v1:orcamento:${o.id}`, JSON.stringify(o));
+  }, orcamento);
+  await page.goto(`./#/orcamento/${orcamento.id}`);
+  await expect(titulo(page, 'Orçamento')).toBeVisible();
+  await expect(campo(page, 'Nome do cliente')).toHaveValue(orcamento.cliente.nome);
+}
+
+async function baixarAmostras(page: Page, info: TestInfo, base: Orcamento): Promise<void> {
+  const pintura = base.servicos.find((s) => s.catalogoId === 'pintura-parede-interna');
+  const ambiente = base.ambientes.find((a) => a.id === pintura?.ambienteId);
+  const guia = base.guia;
+  const comodo = guia?.comodos.find((c) => c.id === ambiente?.id);
+  if (!ambiente || !guia || !comodo) throw new Error('A conversa precisa ter um cômodo pintado');
+
+  // Reaproveita os serviços e os preços da conversa, com novos ambientes para cada proposta.
+  const servicos = base.servicos.filter((s) => s.ambienteId === ambiente.id);
+  const amostra = (cliente: string, nomes: string[]): Orcamento => {
+    const ambientes = nomes.map((nome, i) => ({ ...ambiente, id: `ambiente-${i + 1}`, nome }));
+    return {
+      ...base,
+      id: crypto.randomUUID(),
+      cliente: { nome: cliente, contato: '', enderecoObra: 'Rua de Teste, 120' },
+      ambientes,
+      servicos: ambientes.flatMap(({ id }) =>
+        servicos.map((s) => ({ ...s, id: crypto.randomUUID(), ambienteId: id })),
+      ),
+      horasFixas: [],
+      extras: [],
+      guia: undefined,
+    };
+  };
+
+  const longa = amostra(
+    'Cliente da proposta longa',
+    Array.from({ length: 20 }, (_, i) => `Ambiente ${String(i + 1).padStart(2, '0')}`),
+  );
+  await abrirAmostra(page, longa);
+  const pdfLonga = await baixarPdf(page, arquivo(info, 'proposta-longa.pdf'), { detalhado: true });
+  const paginas = paginasDoPdf(pdfLonga.bytes);
+  expect(paginas.length).toBeGreaterThan(1);
+  const textoLonga = paginas.join('');
+  expect(textoLonga).toContain('Ambiente20');
+  expect(textoLonga).toContain('Custodosmateriais');
+
+  const nomesLongos = amostra(
+    'Associação Fictícia dos Moradores e Comerciantes do Conjunto Residencial Jardim das Acácias',
+    ['Sala', 'Quarto'],
+  );
+  nomesLongos.prestador.nome =
+    'Ateliê Fictício de Pintura, Conservação e Restauro de Imóveis Históricos e Comerciais';
+  nomesLongos.cliente.enderecoObra =
+    'Avenida Fictícia das Palmeiras e dos Ipês, 12345, bloco de atendimento, segundo pavimento, sala 402';
+  nomesLongos.valorFinal = 123_456_789;
+  await abrirAmostra(page, nomesLongos);
+  const pdfNomes = await baixarPdf(page, arquivo(info, 'proposta-nomes-longos.pdf'));
+  const textoNomes = textoDoPdf(pdfNomes.bytes);
+  expect(textoNomes.match(/R\$1\.234\.567,89/g)).toHaveLength(1);
+  for (const texto of [
+    nomesLongos.prestador.nome,
+    nomesLongos.cliente.nome,
+    nomesLongos.cliente.enderecoObra,
+  ]) {
+    expect(textoNomes).toContain(texto.replace(/\s/g, ''));
+  }
+
+  const colorida = amostra('Cliente da proposta com cores', ['Sala de entrada', 'Sala de leitura']);
+  colorida.prestador = {
+    nome: 'Oficina Fictícia de Pintura',
+    documento: '00.000.000/0000-00',
+    contato: '(00) 00000-0000',
+  };
+  const cores = ['Branco neve', 'Cinza grafite'];
+  colorida.guia = {
+    ...guia,
+    externas: [],
+    pecas: [],
+    comodos: colorida.ambientes.map(({ id, nome }, i) => ({
+      ...comodo,
+      id,
+      nome,
+      corNova: cores[i],
+    })),
+  };
+  await abrirAmostra(page, colorida);
+  const pdfCores = await baixarPdf(page, arquivo(info, 'proposta-profissional-e-cores.pdf'));
+  const textoCores = textoDoPdf(pdfCores.bytes);
+  for (const texto of [colorida.prestador.nome, colorida.prestador.documento, colorida.prestador.contato]) {
+    expect(textoCores).toContain(texto.replace(/\s/g, ''));
+  }
+  for (const cor of cores) expect(textoCores).toContain(`Cor:${cor.replace(/\s/g, '')}`);
 }
 
 test('fotos do menu lateral aberto e recolhido em 1280 px', async ({ page }, info) => {
@@ -232,7 +340,7 @@ for (const width of LARGURAS) {
     await expect(topo).toContainText(texto);
     await fotografar(page, info, '11-conversa-com-cabecalho');
 
-    await abrirMenu(page);
+    await abrirHistorico(page);
     await expect(historico(page).getByRole('link', { name: texto, exact: true }))
       .toHaveAttribute('aria-current', 'true');
     await expect(historico(page).getByRole('link', { name: 'Cliente Foto' })).toBeVisible();

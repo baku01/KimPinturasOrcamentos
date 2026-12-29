@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { novasRespostas } from '../guia/perguntas';
 import { novoOrcamento } from '../padroes';
 import type { Orcamento } from '../tipos';
-import { enderecoDoOrcamento, montarHistorico, nomeDoOrcamento } from './historico';
+import { contarOrcamentosGuardados, enderecoDoOrcamento, montarHistorico, nomeDoOrcamento } from './historico';
 
 const branco = novoOrcamento('2026-12-29');
 const orcamento = (id: string, nome = '', atualizadoEm = branco.atualizadoEm): Orcamento => ({
@@ -26,6 +26,27 @@ describe('histórico', () => {
       ['avulso', 'Outro cliente', '#/orcamento/avulso'],
       ['salvo', 'Rascunho', '#/conversa/salvo'],
     ]);
+  });
+
+  it('conta salvos legíveis e rascunhos novos com conteúdo, uma vez por orçamento', () => {
+    const dados = new Map([
+      ['orc:v1:orcamento:salvo', JSON.stringify(orcamento('salvo'))],
+      ['orc:v1:rascunho:salvo', JSON.stringify(orcamento('salvo', 'Edição'))],
+      ['orc:v1:rascunho:novo', JSON.stringify(orcamento('novo', 'Cliente'))],
+      ['orc:v1:rascunho:vazio', JSON.stringify({ ...orcamento('vazio'), versao: 2 })],
+      ['orc:v1:rascunho:ilegivel', '{'],
+      ['orc:v1:orcamento:ilegivel', '{'],
+    ]);
+    vi.stubGlobal('localStorage', {
+      length: dados.size,
+      key: (i: number) => [...dados.keys()][i] ?? null,
+      getItem: (chave: string) => dados.get(chave) ?? null,
+    });
+    try {
+      expect(contarOrcamentosGuardados()).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('ordena por atualização com empate estável e limita a vinte', () => {

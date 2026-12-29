@@ -283,6 +283,15 @@ export const botao = (escopo: Page | Locator, nome: string) =>
 export const barra = (page: Page) => secao(page, 'Total do orçamento');
 export const titulo = (page: Page, nome: string) =>
   page.getByRole('heading', { level: 1, name: nome, exact: true });
+export const ROTA_DE_CONVERSA = /^#\/conversa\/[^/]+$/;
+
+export async function rotaDaConversa(link: Locator): Promise<string> {
+  await expect(link).toHaveAttribute('href', ROTA_DE_CONVERSA);
+  const href = await link.getAttribute('href');
+  if (!href) throw new Error('link da conversa sem endereço');
+  return href;
+}
+
 export const lado = (page: Page) => page.locator('#menu-lateral');
 export const historico = (page: Page) =>
   lado(page).getByRole('navigation', { name: 'Histórico', exact: true });
@@ -302,15 +311,25 @@ export const doResumo = (page: Page, nome: string) =>
 
 /** Deixa os links do menu à vista, inclusive quando a gaveta já está aberta. */
 export async function abrirMenu(page: Page): Promise<void> {
-  const abrir = botao(page, 'Abrir menu');
-  const fechar = botao(lado(page), 'Fechar menu');
-  const orcamentos = linkDoMenu(page, 'Orçamentos');
-  await expect(abrir.or(fechar).or(orcamentos).filter({ visible: true }).first()).toBeVisible();
-  if (!(await fechar.isVisible()) && await abrir.isVisible()) {
-    await abrir.click();
-    await expect(fechar).toBeVisible();
+  if (!(await page.evaluate(() => matchMedia('(min-width: 64rem)').matches))) {
+    // Fechar pode continuar visível durante a animação de saída. O estado da gaveta
+    // vem de aria-expanded, mesmo quando o cabeçalho está inerte por ela estar aberta.
+    const abrir = page.locator('button[aria-label="Abrir menu"][aria-controls="menu-lateral"]');
+    await expect(abrir).toBeVisible();
+    if ((await abrir.getAttribute('aria-expanded')) === 'false') await abrir.click();
+    await expect(abrir).toHaveAttribute('aria-expanded', 'true');
   }
-  await expect(orcamentos).toBeVisible();
+  await expect(linkDoMenu(page, 'Orçamentos')).toBeVisible();
+}
+
+/** Abre a gaveta ou expande a faixa. O histórico ainda pode estar vazio. */
+export async function abrirHistorico(page: Page): Promise<void> {
+  await abrirMenu(page);
+  const expandir = botao(lado(page), 'Expandir menu');
+  if (await expandir.isVisible()) {
+    await expandir.click();
+    await expect(botao(lado(page), 'Recolher menu')).toBeVisible();
+  }
 }
 
 /** Vai a uma tela pelo menu, sem confundir os links dele com os do cabeçalho. */
@@ -526,7 +545,7 @@ export const ROTULO_CHAVE: Record<Provedor, string> = {
 /** O modelo travado de cada provedor. Cópia independente da do aplicativo. */
 export const MODELO: Record<Provedor, string> = {
   anthropic: 'claude-sonnet-5-6',
-  openai: 'gpt-6.3-astra',
+  openai: 'gpt-6.2-sol',
 };
 /** Tetos de saída, raciocínio incluído. */
 export const TETO = { conversa: 32_000, pesquisa: 64_000 } as const;

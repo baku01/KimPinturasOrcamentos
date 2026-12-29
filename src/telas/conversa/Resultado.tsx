@@ -41,6 +41,7 @@ import {
   resolvidos,
 } from '../orcamento/regras';
 import { comAjudantes, precoDaEquipe, quantosAjudantes } from '../perfil';
+import { enderecoDeEdicao } from '../rotas';
 import { Amostras, Contador, Formulario } from './Controles';
 import { NOMES_DAS_TINTAS, tintaDe } from './cores';
 import { Desenho } from './Desenho';
@@ -147,7 +148,7 @@ export function ResultadoDaConversa({
         <button type="button" className="solido" onClick={aoSalvar}>
           Salvar orçamento
         </button>
-        <a className="botao" href={`#/orcamento/${o.id}`}>
+        <a className="botao" href={`#${enderecoDeEdicao(o.id)}`}>
           Abrir na edição avançada
         </a>
       </div>
@@ -240,7 +241,7 @@ function Alertas({
       if (alvo === 'perfil-ajudante' && document.getElementById('campo-diaria-ajudante')) {
         focar('campo-diaria-ajudante');
       } else if (!abrirPergunta(alvo)) {
-        navegar(alvo.startsWith('perfil-') ? '/config' : `/orcamento/${o.id}`);
+        navegar(alvo.startsWith('perfil-') ? '/config' : enderecoDeEdicao(o.id));
       }
     } else if (alvo === 'valor') {
       focar('campo-valor');
@@ -249,7 +250,7 @@ function Alertas({
       anunciar('Prazo recalculado.');
       focar('titulo-resultado');
     } else {
-      navegar(`/orcamento/${o.id}`);
+      navegar(enderecoDeEdicao(o.id));
       // A edição avançada só existe depois da troca de endereço.
       setTimeout(() => irPara(`item-${alvo}`), 200);
     }

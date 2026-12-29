@@ -11,6 +11,7 @@ import {
   barra,
   botao,
   campo,
+  confirmacao,
   expect,
   grupo,
   guardarChave,
@@ -247,6 +248,63 @@ test('em 320 px, sem espaço e com o salvar falhando, o campo em foco continua �
   }
   await expect(mensagens).toHaveCount(1);
 });
+
+for (const width of [320, 1440]) {
+  for (const comAviso of [false, true]) {
+    test(`Salvar, Descartar e Excluir no fim da edição a ${width}px ${comAviso ? 'com' : 'sem'} aviso`, async ({
+      page,
+    }) => {
+      const encher = await aparelhoSemEspaco(page);
+      await page.setViewportSize({ width, height: 740 });
+      await salvarSimples(page, 'Cliente dos botões finais');
+      await page.reload();
+      await expect(titulo(page, 'Orçamento')).toBeVisible();
+
+      await encher(comAviso);
+      const nome = campo(page, 'Nome do cliente');
+      await nome.fill('Cliente com alterações');
+      const mensagens = barra(page).getByRole('status').filter({ hasText: /\S/ });
+      if (comAviso) {
+        await expect(mensagens).toHaveText(['Rascunho não guardado. Gere o PDF antes de sair.']);
+      } else {
+        await expect(mensagens).toHaveCount(0);
+      }
+
+      const salvar = botao(page, 'Salvar orçamento');
+      const descartar = botao(page, 'Descartar alterações');
+      const excluir = botao(page, 'Excluir orçamento');
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // O aviso pode aparecer antes de o ResizeObserver atualizar a folga do fim.
+      await expect.poll(() => barra(page).evaluate((fita) => {
+        const rolagem = document.scrollingElement;
+        if (!rolagem) return false;
+        const reserva = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--barra'));
+        if (reserva !== (fita as HTMLElement).offsetHeight) return false;
+        window.scrollTo({ top: rolagem.scrollHeight, behavior: 'instant' });
+        return rolagem.scrollHeight - rolagem.clientHeight - rolagem.scrollTop <= 1;
+      }), { message: 'fim da página com a altura atual da barra reservada' }).toBe(true);
+      for (const acao of [salvar, descartar, excluir]) {
+        await expect(acao).toBeInViewport({ ratio: 1 });
+        await naoEncoberto(page, acao);
+      }
+
+      const descarte = confirmacao(page, false);
+      await descartar.click();
+      expect(await descarte).toBe('confirm: Descartar as alterações e manter o orçamento salvo?');
+      const exclusao = confirmacao(page, false);
+      await excluir.click();
+      expect(await exclusao).toBe('confirm: Excluir este orçamento? Não dá para desfazer.');
+      await expect(nome).toHaveValue('Cliente com alterações');
+
+      await salvar.click();
+      await expect(mensagens).toHaveText([
+        comAviso
+          ? 'Não foi possível gravar neste aparelho (sem espaço ou bloqueado).'
+          : 'Orçamento salvo neste aparelho.',
+      ]);
+    });
+  }
+}
 
 test('dá para montar e salvar só com o teclado', async ({ page }, info) => {
   test.skip(info.project.name !== 'computador', 'teclado físico');

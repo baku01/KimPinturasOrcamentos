@@ -276,6 +276,11 @@ h3 {
   padding-right: max(1rem, env(safe-area-inset-right));
 }
 
+/* A barra fixa do editor sai do fluxo. A barra sticky da conversa ocupa a própria altura. */
+.coluna main:has(.barra) {
+  padding-bottom: calc(var(--barra) + 0.75rem);
+}
+
 .lado .fechar,
 .lado .recolher {
   display: none;
