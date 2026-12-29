@@ -4,13 +4,13 @@ import {
   PRECO_POR_LITRO,
   TINTA,
   abrirHistorico,
-  artefato,
   barra,
   botao,
   campo,
   confirmacao,
   dialogo,
   expect,
+  foto,
   grupo,
   historico,
   naoEncoberto,
@@ -51,7 +51,7 @@ test('cidade da obra: botões na linha dos campos e o que falta recebe o foco', 
   if (botaoUsar.y < campoUf.y + campoUf.height) expect(await base(usar)).toBe(await base(uf));
   else expect(botaoUsar.y - (campoUf.y + campoUf.height)).toBeGreaterThanOrEqual(8);
   await semRolagemLateral(page, 'cidade da obra', [page.viewportSize()?.width ?? 360]);
-  await turno.screenshot({ path: artefato(info, 'cidade-alinhada.png') });
+  await foto(page, info, 'cidade-alinhada');
 
   await botao(turno, 'Buscar CEP').click();
   await expect(cep).toBeFocused();
@@ -70,7 +70,7 @@ test('cidade da obra: botões na linha dos campos e o que falta recebe o foco', 
   await expect(uf).toBeFocused();
   await expect(turno).toContainText('Falta preencher: Estado (UF).');
   await naoEncoberto(page, uf);
-  await turno.screenshot({ path: artefato(info, 'cidade-falta-estado.png') });
+  await foto(page, info, 'cidade-falta-estado');
   await uf.selectOption('SP');
   await usar.click();
   await expect(resultado(page)).toBeVisible();
@@ -100,7 +100,7 @@ test('"Continuar" com a resposta incompleta leva ao que falta em cada tipo de pe
   await expect(campo(turno, 'Largura (m)')).toBeFocused();
   await expect(turno.getByRole('alert')).toHaveText('Falta preencher: Largura (m).');
   await naoEncoberto(page, campo(turno, 'Largura (m)'));
-  await page.screenshot({ path: artefato(info, 'falta-largura.png') });
+  await foto(page, info, 'falta-largura');
   await campo(turno, 'Largura (m)').fill('0');
   await expect(turno.getByRole('alert')).toHaveCount(0);
   await campo(turno, 'Largura (m)').press('Enter');
@@ -178,7 +178,7 @@ test('segurar uma conversa no menu pergunta e exclui; mexer ou tocar não', asyn
 
   await segurar(page, um);
   await expect(dialogo(page)).toBeVisible();
-  await page.screenshot({ path: artefato(info, 'segurar-para-excluir.png') });
+  await foto(page, info, 'segurar-para-excluir');
   expect(await confirmacao(page, false)).toBe(
     'Excluir “Cliente Um”? A conversa e o orçamento saem deste aparelho. Não dá para desfazer.',
   );
