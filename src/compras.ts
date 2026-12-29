@@ -107,14 +107,18 @@ function embalado(m: LinhaMaterial, latas: Latas[]): string {
 }
 
 export function quantidadeDe(o: Orcamento, m: LinhaMaterial): string {
-  // Embalagem de tamanho 1 é preço por unidade, não uma lata que se compra.
-  if (m.embalagens.some((e) => e.tamanho !== 1)) return embalado(m, m.embalagens);
-  // A embalagem cadastrada com preço vale mais que a sugerida. Do cliente, o cálculo não traz.
-  const cadastradas = (o.insumos.find((i) => i.id === m.insumoId)?.embalagens ?? [])
-    .filter((e) => e.tamanho !== 1 && e.preco.centavos !== null)
+  // Em litros, só a referência de tamanho 1 é tarifa em vez de lata.
+  const litros = m.unidade === 'L';
+  if (m.embalagens.some((e) => e.tamanho !== 1 || (litros && e.origem.tipo !== 'referencia'))) {
+    return embalado(m, m.embalagens);
+  }
+  // Do cliente, o cálculo não traz embalagens.
+  const tamanhos = (o.insumos.find((i) => i.id === m.insumoId)?.embalagens ?? [])
+    .filter((e) => e.preco.centavos !== null && e.preco.origem !== null)
+    .filter((e) => e.tamanho !== 1 || (litros && e.preco.origem?.tipo !== 'referencia'))
     .map((e) => e.tamanho);
-  const daTinta = m.unidade === 'L' && TINTAS.has(m.insumoId) ? LATAS_DE_TINTA : [];
-  const latas = escolherLatas(m.consumo, cadastradas.length > 0 ? cadastradas : daTinta);
+  const sugeridas = litros && TINTAS.has(m.insumoId) ? LATAS_DE_TINTA : [];
+  const latas = escolherLatas(m.consumo, tamanhos.length > 0 ? tamanhos : sugeridas);
   if (latas.length > 0) return embalado(m, latas);
 
   if (m.unidade === 'un') {

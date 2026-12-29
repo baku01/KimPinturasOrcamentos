@@ -13,6 +13,14 @@ const lata = (tamanho: number, centavos: number): Embalagem => ({
   tamanho,
   preco: digitado(centavos),
 });
+const porLitro = (centavos: number): Embalagem => ({
+  id: 'litro',
+  tamanho: 1,
+  preco: {
+    centavos,
+    origem: { tipo: 'referencia', fonte: 'Fictícia', url: null, data: '2000-01-02' },
+  },
+});
 const insumo = (
   id: string,
   nome: string,
@@ -117,8 +125,28 @@ describe('lista de compras', () => {
     [17, '1 lata de 18 L (precisa de 17 L)'],
     [0.4, '1 lata de 0,9 L (precisa de 0,4 L)'],
   ])('tinta com preço por litro: %f L viram latas à venda', (consumo, texto) => {
-    // Embalagem de tamanho 1 é preço por litro.
-    expect(so(consumo, tinta([lata(1, 3196)])).euCompro[0]?.quantidade).toBe(texto);
+    expect(so(consumo, tinta([porLitro(3196)])).euCompro[0]?.quantidade).toBe(texto);
+  });
+
+  it('8 m² consomem 1,828 L e a lista mantém as duas latas de 1 L da conta', () => {
+    const embalagem = lata(1, 3196);
+    const o = orcamento(
+      [pintura([['sinapi:7356', 0.11425]], { demaos: 2 })],
+      [tinta([embalagem, lata(3.6, 10_000)])],
+    );
+    o.ambientes = o.ambientes.map((a) => ({ ...a, medidas: { tipo: 'area', areaM2: 8 } }));
+    const r = calcular(o);
+    expect(r.materiais[0]).toMatchObject({
+      consumo: 1.828, subtotal: 6392, embalagens: [{ tamanho: 1, quantidade: 2 }],
+    });
+    const duas = '2 latas de 1 L (precisa de 1,9 L)';
+    expect(listaDeCompras(o, r).euCompro[0]?.quantidade).toBe(duas);
+    embalagem.preco.origem = { tipo: 'loja', nome: 'Loja fictícia', url: null, data: '2000-01-02' };
+    expect(lista(o).euCompro[0]?.quantidade).toBe(duas);
+    expect(so(1.828, tinta([embalagem], 'cliente')).clienteCompra[0]?.quantidade).toBe(duas);
+    const sugestao = '3 latas de 0,9 L (precisa de 1,9 L)';
+    expect(so(1.828, tinta([])).euCompro[0]?.quantidade).toBe(sugestao);
+    expect(so(1.828, tinta([], 'cliente')).clienteCompra[0]?.quantidade).toBe(sugestao);
   });
 
   it('a lata que a pessoa cadastrou com preço vale mais que a sugerida', () => {
@@ -129,7 +157,7 @@ describe('lista de compras', () => {
   });
 
   it('produto sem tamanho com fonte fica só com a quantidade', () => {
-    const fundo = insumo('sinapi:38122', 'Fundo', 'L', [lata(1, 2066)]);
+    const fundo = insumo('sinapi:38122', 'Fundo', 'L', [porLitro(2066)]);
     expect(so(1.1775, fundo).euCompro[0]?.quantidade).toBe('cerca de 1,2 L');
   });
 
@@ -165,7 +193,7 @@ describe('lista de compras', () => {
     return {
       ...orcamento(
         [pintar('a', 'a', 'paredes'), pintar('t', 'a', 'teto'), pintar('b', 'b', 'paredes')],
-        [insumo('sinapi:7356', 'Tinta premium branca fosca', 'L', [lata(1, 3196)])],
+        [insumo('sinapi:7356', 'Tinta premium branca fosca', 'L', [porLitro(3196)])],
       ),
       ambientes: [quarto('a', 100, 20), quarto('b', 50, 0)],
       guia: {

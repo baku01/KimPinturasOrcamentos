@@ -399,7 +399,7 @@ describe('proposta ao cliente', () => {
     descartados: [],
   };
 
-  it('o PDF detalhado atribui cada galão à sua cor e a proposta cobra os dois', () => {
+  const duasCores = (): Orcamento => {
     const o = doisComodos();
     o.guia = { ...respostas, comodos: [comodoDoGuia('c1', 'Areia'), comodoDoGuia('c2', 'Azul')] };
     o.ambientes = o.ambientes.map((a) => ({
@@ -412,12 +412,38 @@ describe('proposta ao cliente', () => {
       id: 'sinapi:7356', nome: 'Tinta branca', unidade: 'L', perdaPct: 0,
       embalagens: [{ id: 'galao', tamanho: 3.6, preco: digitado(9000) }],
     }];
+    return o;
+  };
+
+  it('o PDF detalhado atribui cada galão à sua cor e a proposta cobra os dois', () => {
+    const o = duasCores();
     const t = detalhado(o);
     for (const cor of ['Areia', 'Azul']) {
       expect(t).toContain(`parede: ${cor} – 1 galão de 3,6 L (precisa de 1,6 L)`);
     }
     expect(t.filter((x) => x === '1 × embalagem de 3,6 L a R$ 90,00')).toHaveLength(2);
     expect(documento(o)).toContain('R$ 180,00');
+  });
+
+  it('a lista e o detalhado mantêm as latas cotadas de 1 L em cada cor', () => {
+    const o = duasCores();
+    o.insumos = o.insumos.map((i) => ({
+      ...i,
+      embalagens: [{
+        id: 'lata', tamanho: 1,
+        preco: { centavos: 3196, origem: { tipo: 'ia', provedor: 'openai', data: HOJE, url: null } },
+      }],
+    }));
+    const r = calcular(o);
+    expect(r.subtotalMateriais).toBe(12_784);
+    const lista = textos(montarLista(o, r, HOJE).content);
+    const t = detalhado(o);
+    for (const cor of ['Areia', 'Azul']) {
+      expect(lista).toContain(`Tinta, parede: ${cor}: 2 latas de 1 L (precisa de 1,6 L)`);
+      expect(t).toContain(`parede: ${cor} – 2 latas de 1 L (precisa de 1,6 L)`);
+    }
+    expect(t.filter((x) => x === '2 × embalagem de 1 L a R$ 31,96')).toHaveLength(2);
+    expect(t.join(' ')).not.toContain('0,9 L');
   });
 
   it('só o teto pintado leva a cor do cômodo na proposta, na lista e no detalhado', () => {
