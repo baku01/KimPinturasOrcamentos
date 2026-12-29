@@ -1,13 +1,13 @@
 // A conversa como tela: recarregar e ficar sem internet, larguras, alvos de toque e teclado.
 import type { Locator, Page } from '@playwright/test';
 import {
+  TITULO_CONVERSA,
   aguardarControle,
   artefato,
   baixarPdf,
   botao,
   campo,
   expect,
-  grupo,
   menoresQue44,
   menu,
   naoEncoberto,
@@ -87,7 +87,10 @@ test.describe('com o service worker', () => {
 test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({ page, context }) => {
   const outra = await context.newPage();
   const pergunta = 'Qual o tipo de imóvel?';
-  const inicio = (aba: Page) => grupo(aba, pergunta);
+  const inicio = (aba: Page) => perguntaAtiva(aba).getByRole('heading', {
+    name: pergunta, exact: true,
+  });
+  const escolherImovel = (aba: Page, nome: string) => opcao(perguntaAtiva(aba), nome).click();
   const resposta = (aba: Page, nome: string) =>
     aba.getByRole('listitem')
       .filter({ has: botao(aba, `Mudar: ${pergunta}`) })
@@ -95,9 +98,11 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
 
   await comPerfil(page);
   await page.goto('./');
+  await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
   await expect(inicio(page)).toBeVisible();
   await outra.goto('./');
-  await botao(inicio(outra), 'Apartamento').click();
+  await expect(inicio(outra)).toBeVisible();
+  await escolherImovel(outra, 'Apartamento');
   await expect(resposta(outra, 'Apartamento')).toBeVisible();
 
   const novaAba = await context.newPage();
@@ -108,7 +113,7 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await page.reload();
   await expect(inicio(page)).toBeVisible();
   await expect(resposta(page, 'Apartamento')).toHaveCount(0);
-  await botao(inicio(page), 'Casa').click();
+  await escolherImovel(page, 'Casa');
   await expect(resposta(page, 'Casa')).toBeVisible();
 
   await outra.reload();
@@ -116,7 +121,13 @@ test('ao recarregar, cada aba mantém sua conversa, inclusive a vazia', async ({
   await expect(resposta(outra, 'Casa')).toHaveCount(0);
 
   await menu(outra, 'Nova conversa');
+  await expect(outra).toHaveURL(/#\/$/);
+  await expect(titulo(outra, TITULO_CONVERSA)).toBeVisible();
   await expect(inicio(outra)).toBeVisible();
+  await outra.reload();
+  await expect(outra).toHaveURL(/#\/$/);
+  await expect(inicio(outra)).toBeVisible();
+  await expect(resposta(outra, 'Apartamento').or(resposta(outra, 'Casa'))).toHaveCount(0);
   await page.reload();
   await expect(resposta(page, 'Casa')).toBeVisible();
 });
