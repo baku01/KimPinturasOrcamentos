@@ -80,6 +80,11 @@ describe('combinações', () => {
       diagnostico([], { brilho: true, liso: true }),
       ['massa-corrida 1', PINTURA],
     ],
+    [
+      'com brilho e massa numa parte: lixa só o resto',
+      diagnostico([['pequenas', 25]], { brilho: true }),
+      ['massa-corrida 0.25', 'lixamento-parede 0.75', PINTURA],
+    ],
   ])('%s', (_, d, esperado) => {
     expect(plano(d)).toEqual(esperado);
   });

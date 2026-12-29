@@ -152,8 +152,14 @@ export function servicosDaParede(d: Diagnostico, onde: Onde): ServicoPlanejado[]
   pedir(ids.massa, inteira('muitas'), 'Retocar só pedaços deixaria marcas.');
   pedir(ids.massa, d.liso ? 1 : undefined, 'A massa deixa a parede lisa.');
 
-  if (d.brilho && pedidos.get(ids.massa)?.parte !== 1) {
-    pedir('lixamento-parede', 1, 'Tira o brilho para a tinta grudar.');
+  // A massa já inclui o lixamento: o que tira o brilho fica só com o resto da área.
+  if (d.brilho) {
+    const resto = Math.round((1 - (pedidos.get(ids.massa)?.parte ?? 0)) * 100) / 100;
+    pedir(
+      'lixamento-parede',
+      resto > 0 ? resto : undefined,
+      'Tira o brilho para a tinta grudar.',
+    );
   }
 
   const correcoes = new Set([

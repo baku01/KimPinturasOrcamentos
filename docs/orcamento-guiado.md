@@ -342,7 +342,8 @@ insumo, inclusive para vernizes e esmaltes. Item removido não volta (fica em `d
 - Teto `bom`: só pintura, 2 demãos. `igual`: os preparos das paredes. `mofo`, `descascando` e
   `umidade`: como a mesma condição na parede, na parte informada do teto. A cor das paredes não
   muda as demãos do teto.
-- `conservada`: só pintura; `lixamento-parede` se tiver brilho e não houver massa na área toda.
+- `conservada`: só pintura. Com brilho, entra `lixamento-parede` só na parte da área que a massa
+  não cobre: a massa já inclui o lixamento, e a mesma parede não é lixada duas vezes no preço.
 - `manchas`: `limpeza-parede` na parte afetada, e sugestão de bloqueador de manchas se não sair.
   É a única condição que gera limpeza: `textura`, como `conservada`, não gera (encareceria sem
   haver sujeira).
