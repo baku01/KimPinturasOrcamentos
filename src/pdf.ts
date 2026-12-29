@@ -4,7 +4,6 @@ import {
   GRUPOS_DA_LISTA,
   enumerar,
   listaDeCompras,
-  nomesDasAreasPersonalizadas,
   nomeSemCor,
   quantidadeDe,
   quantoPrecisa,
@@ -262,8 +261,7 @@ const layoutAlternado = {
   fillColor: (i: number) => (i % 2 === 0 ? PAPEL : null),
 };
 
-function duasColunas(corpo: TableCell[][]): Content {
-  const larguraValor = 104;
+function duasColunas(corpo: TableCell[][], larguraValor = 104): Content {
   return {
     table: { widths: [larguraUtilTabela(2) - larguraValor, larguraValor], body: corpo, dontBreakRows: true },
     layout: layoutAlternado,
@@ -329,6 +327,20 @@ function linhasDetalhadas(r: Resultado, servicos: Servico[]): string[] {
     });
 }
 
+/** Material e acabamento das peças e áreas nomeadas que entram na proposta e nas compras. */
+function detalhesDasPecas(o: Orcamento): Map<string, string> {
+  const detalhes = new Map<string, string>();
+  const registrar = (id: string, material: string, acabamento?: string) => {
+    detalhes.set(id, juntar([`Material: ${material}`, acabamento ? `Acabamento: ${acabamento}` : '']));
+  };
+  for (const p of o.guia?.pecas ?? []) registrar(p.id, p.material, p.acabamento);
+  for (const a of o.guia?.externas ?? []) {
+    if (a.elemento !== 'outros' || !a.material) continue;
+    registrar(a.id, a.material, a.material === 'alvenaria' ? undefined : a.acabamento);
+  }
+  return detalhes;
+}
+
 /**
  * Ambientes com serviço. Na proposta, os de mesmo serviço e mesma cor saem numa entrada só;
  * no detalhado, cada um com as suas medidas.
@@ -339,7 +351,9 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
     nomes: string[];
     linhas: string[];
     cor: string;
+    detalhes: string;
   }
+  const pecas = detalhesDasPecas(o);
   const entradas = new Map<string, Entrada>();
   for (const a of o.ambientes) {
     const servicos = o.servicos.filter((s) => s.ambienteId === a.id);
@@ -350,21 +364,23 @@ function ambientes(o: Orcamento, r: Resultado, detalhado: boolean): Content[] {
       ? o.guia?.externas.find((x) => x.id === a.id)?.diagnostico?.corNova
       : null;
     const cor = externa ?? pintura.paredes ?? pintura.teto ?? '';
-    const chave = detalhado ? a.id : JSON.stringify([linhas, cor]);
+    const detalhes = pecas.get(a.id) ?? '';
+    const chave = detalhado ? a.id : JSON.stringify([linhas, cor, detalhes]);
     const entrada = entradas.get(chave);
     if (entrada) entrada.nomes.push(a.nome);
-    else entradas.set(chave, { ambiente: a, nomes: [a.nome], linhas, cor });
+    else entradas.set(chave, { ambiente: a, nomes: [a.nome], linhas, cor, detalhes });
   }
-  return [...entradas.values()].map(({ ambiente, nomes, linhas, cor }): Content => {
+  return [...entradas.values()].map(({ ambiente, nomes, linhas, cor, detalhes }): Content => {
     const nome = enumerar(nomes);
     const medida = detalhado ? medidas(o, ambiente) : '';
     // Blocos pequenos podem passar inteiros. Os maiores ocupam o espaço que sobra na página.
     const curto = linhas.length <= 5 &&
-      nome.length + medida.length + cor.length + linhas.join('').length <= 390;
+      nome.length + medida.length + cor.length + detalhes.length + linhas.join('').length <= 390;
     return {
       unbreakable: curto,
       stack: [
         titulo(nome),
+        ...(detalhes ? [{ text: detalhes, style: 'detalhe' }] : []),
         ...(medida ? [{ text: medida, style: 'detalhe' }] : []),
         ...(cor ? [amostra(cor)] : []),
         { ul: linhas },
@@ -433,6 +449,7 @@ function materiaisDaProposta(o: Orcamento, r: Resultado): Content[] {
 }
 
 function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | null): Content {
+  const larguraValor = 120; // Comporta valores na casa dos milhões no Total em corpo 15.
   const linha = ([rotulo, valor]: [string, Centavos | null]): TableCell[] => [
     { text: rotulo },
     { text: reais(valor), alignment: 'right', noWrap: true },
@@ -447,7 +464,7 @@ function quadroDeValores(linhas: [string, Centavos | null][], total: Centavos | 
           { text: 'Total', style: 'total' },
           { text: reais(total), style: 'total', alignment: 'right', noWrap: true },
         ],
-      ]),
+      ], larguraValor),
     ],
   };
 }
@@ -793,11 +810,18 @@ export function montarLista(o: Orcamento, r: Resultado, hoje: string): TDocument
     o.prestador.nome && `Prestador: ${o.prestador.nome}`,
     o.cliente.nome && `Cliente: ${o.cliente.nome}`,
   ]);
-  const areas = nomesDasAreasPersonalizadas(o);
+  const pecas = detalhesDasPecas(o);
+  const comServico = new Set(o.servicos.map((s) => s.ambienteId));
+  const areas = o.ambientes.flatMap((a): Content[] => {
+    const detalhes = pecas.get(a.id);
+    return detalhes && comServico.has(a.id)
+      ? [{ text: a.nome }, { text: detalhes, style: 'detalhe' }]
+      : [];
+  });
   return pagina('Lista de compras', o.id.slice(0, 8), [
     pincelada(),
     { text: 'Lista de compras', style: 'titulo' },
-    ...(areas.length ? [enumerar(areas)] : []),
+    ...areas,
     { text: data(hoje), style: 'detalhe' },
     ...(metadados ? [{ text: metadados }] : []),
     ...(grupos.length ? grupos : ['Não há materiais para comprar.']),
