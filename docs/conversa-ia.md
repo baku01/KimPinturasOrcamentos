@@ -91,7 +91,7 @@ lojas da região. É a ação principal depois que há material calculado.
 - Aviso curto na primeira vez, junto do campo: "O que você escrever aqui vai para <provedor>, com a
   sua chave. Não escreva dados do cliente." Telefone, CPF e e-mail digitados são trocados por
   "[removido]" antes do envio, e a tela avisa.
-- A conversa fica no rascunho do orçamento, só neste aparelho; apaga junto com ele. A cópia de
+- A conversa fica com o orçamento (rascunho e salvo), só neste aparelho; apaga junto com ele. A cópia de
   segurança **não** leva a conversa. A chave segue a regra R8.
 
 ## 6. Tela
