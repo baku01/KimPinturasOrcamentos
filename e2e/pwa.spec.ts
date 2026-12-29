@@ -48,6 +48,36 @@ const SEM_SIMULACAO =
 // --- versão nova ------------------------------------------------------------------------
 
 const CACHE_NOVO = 'orc-pintura:/subcaminho/:versao-de-teste';
+const CONTEXTO_TROCADO = Symbol('contexto trocado durante a recarga');
+
+async function tentarDuranteRecarga<T>(
+  consultar: () => Promise<T>,
+): Promise<T | typeof CONTEXTO_TROCADO> {
+  try {
+    return await consultar();
+  } catch (erro) {
+    if (
+      erro instanceof Error &&
+      erro.message.split('\n', 1)[0] ===
+        'page.evaluate: Execution context was destroyed, most likely because of a navigation'
+    ) {
+      return CONTEXTO_TROCADO;
+    }
+    throw erro;
+  }
+}
+
+/** Repete só a consulta interrompida pela recarga. Uma leitura válida já é conclusiva. */
+async function verificarAposRecarga<T>(consultar: () => Promise<T>, verificar?: (valor: T) => void) {
+  await expect
+    .poll(async () => {
+      const valor = await tentarDuranteRecarga(consultar);
+      if (valor === CONTEXTO_TROCADO) return false;
+      verificar?.(valor);
+      return true;
+    })
+    .toBe(true);
+}
 
 /**
  * Antes de qualquer script do app: conta as cargas da página e anota se a faixa antiga
@@ -68,8 +98,18 @@ async function vigiarAtualizacao(page: Page) {
   });
   return {
     cargas: () => page.evaluate(() => Number(sessionStorage.getItem('cargas'))),
-    async semAvisoNemPergunta() {
-      expect(await page.evaluate(() => sessionStorage.getItem('faixa')), 'faixa de versão').toBeNull();
+    async semAvisoNemPergunta(totalDeCargas?: number, mensagem?: string) {
+      await verificarAposRecarga(
+        () =>
+          page.evaluate(() => ({
+            faixa: sessionStorage.getItem('faixa'),
+            cargas: Number(sessionStorage.getItem('cargas')),
+          })),
+        ({ faixa, cargas }) => {
+          expect(faixa, 'faixa de versão').toBeNull();
+          if (totalDeCargas !== undefined) expect(cargas, mensagem).toBe(totalDeCargas);
+        },
+      );
       expect(dialogos).toEqual([]);
     },
   };
@@ -278,11 +318,13 @@ test.describe('com servidor próprio', () => {
     await expect(
       page.getByRole('heading', { level: 3, name: 'Cliente do Rascunho', exact: true }),
     ).toBeVisible();
-    await expect.poll(() => nomesDosCaches(page)).toEqual([CACHE_NOVO]);
-    expect(await marcada(page)).toBe(false);
-    await procurarDeNovo(page);
-    expect(await visto.cargas(), 'um recarregamento só').toBe(2);
-    await visto.semAvisoNemPergunta();
+    await expect.poll(() => tentarDuranteRecarga(() => nomesDosCaches(page))).toEqual([CACHE_NOVO]);
+    await verificarAposRecarga(
+      () => marcada(page),
+      (marca) => expect(marca).toBe(false),
+    );
+    await verificarAposRecarga(() => procurarDeNovo(page));
+    await visto.semAvisoNemPergunta(2, 'um recarregamento só');
   });
 
   test('versão nova que já esperava entra sozinha ao abrir, sem toque', async ({ page }) => {
@@ -295,13 +337,15 @@ test.describe('com servidor próprio', () => {
 
     // Segunda carga, a pedida aqui; a terceira é o app sozinho, e pode vir antes do `load`.
     await page.reload({ waitUntil: 'commit' });
-    await expect.poll(() => visto.cargas()).toBe(3);
-    await expect.poll(() => nomesDosCaches(page)).toEqual([CACHE_NOVO]);
+    await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(3);
+    await expect.poll(() => tentarDuranteRecarga(() => nomesDosCaches(page))).toEqual([CACHE_NOVO]);
     await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
-    expect(await haVersaoEsperando(page)).toBe(false);
-    await procurarDeNovo(page);
-    expect(await visto.cargas(), 'sem laço').toBe(3);
-    await visto.semAvisoNemPergunta();
+    await verificarAposRecarga(
+      () => haVersaoEsperando(page),
+      (esperando) => expect(esperando).toBe(false),
+    );
+    await verificarAposRecarga(() => procurarDeNovo(page));
+    await visto.semAvisoNemPergunta(3, 'sem laço');
   });
 
   test('com pedido à IA em andamento a versão nova não recarrega nem pergunta', async ({
@@ -333,7 +377,7 @@ test.describe('com servidor próprio', () => {
     // Parado o pedido, a próxima troca de tela aplica a versão.
     await botao(page, 'Parar').click();
     await Promise.all([page.waitForEvent('load'), menu(page, 'Orçamentos')]);
-    await expect.poll(() => nomesDosCaches(page)).toEqual([CACHE_NOVO]);
+    await expect.poll(() => tentarDuranteRecarga(() => nomesDosCaches(page))).toEqual([CACHE_NOVO]);
     await visto.semAvisoNemPergunta();
   });
 });
