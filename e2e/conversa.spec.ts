@@ -72,8 +72,10 @@ test('do zero à proposta, e o segundo orçamento não pergunta o perfil', async
   for (const trecho of ['Total', 'R$290,17', 'Prazoestimado', '1diadeobra', 'Validade', '10dias']) {
     expect(resumo).toContain(trecho);
   }
-  expect(texto.match(/R\$290,17/g)).toHaveLength(2);
-  expect(texto.match(/1diadeobra/g)).toHaveLength(2);
+  expect(texto.match(/R\$290,17/g)).toHaveLength(1);
+  expect(texto.match(/1diadeobra/g)).toHaveLength(1);
+  expect(texto.match(/Validade/g)).toHaveLength(1);
+  expect(texto).not.toMatch(/Informações|válidopor/);
   for (const trecho of [
     'PintordeTeste',
     '(11)90000-0000',

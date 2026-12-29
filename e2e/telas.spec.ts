@@ -109,7 +109,8 @@ for (const width of LARGURAS) {
     const comPdf = width === LARGURAS[0];
     const baseDasAmostras = comPdf ? await lerRascunhoDaConversa(page) : null;
     if (comPdf) {
-      await baixarPdf(page, arquivo(info, 'proposta.pdf'));
+      const proposta = await baixarPdf(page, arquivo(info, 'proposta.pdf'));
+      expect.soft(paginasDoPdf(proposta.bytes), 'páginas da proposta simples do exemplo').toHaveLength(1);
       await baixarPdf(page, arquivo(info, 'proposta-detalhada.pdf'), { detalhado: true });
     }
 
@@ -205,7 +206,7 @@ async function baixarAmostras(page: Page, info: TestInfo, base: Orcamento): Prom
   await abrirAmostra(page, nomesLongos);
   const pdfNomes = await baixarPdf(page, arquivo(info, 'proposta-nomes-longos.pdf'));
   const textoNomes = textoDoPdf(pdfNomes.bytes);
-  expect(textoNomes.match(/R\$1\.234\.567,89/g)).toHaveLength(2);
+  expect(textoNomes.match(/R\$1\.234\.567,89/g)).toHaveLength(1);
   for (const texto of [
     nomesLongos.prestador.nome,
     nomesLongos.cliente.nome,
