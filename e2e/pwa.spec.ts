@@ -79,6 +79,12 @@ async function verificarAposRecarga<T>(consultar: () => Promise<T>, verificar?: 
     .toBe(true);
 }
 
+async function conferirCachesDaAtualizacao(page: Page, anteriores: string[]) {
+  await expect
+    .poll(() => tentarDuranteRecarga(async () => (await nomesDosCaches(page)).sort()))
+    .toEqual([...anteriores, CACHE_NOVO].sort());
+}
+
 /**
  * Antes de qualquer script do app: conta as cargas da página e anota se a faixa antiga
  * apareceu em algum momento, mesmo que por um instante. As caixas de diálogo também.
@@ -124,6 +130,59 @@ const marcar = (page: Page) =>
   });
 const marcada = (page: Page) =>
   page.evaluate(() => (window as Marcada).__mesmaPagina === true);
+
+/** Observa a entrega do controllerchange à página, inclusive quando ela fica aberta. */
+async function vigiarTrocaDeControlador(page: Page) {
+  await page.evaluate(() => {
+    const anterior = navigator.serviceWorker.controller;
+    sessionStorage.removeItem('controlador-trocou');
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (navigator.serviceWorker.controller !== anterior) {
+        sessionStorage.setItem('controlador-trocou', 'sim');
+      }
+    });
+  });
+  return () => page.evaluate(() => sessionStorage.getItem('controlador-trocou') === 'sim');
+}
+
+/** Conta as mensagens reais do app e, se pedido, adia sua entrega ao worker. */
+async function vigiarPedidosDeAtivacao(page: Page, segurar = false) {
+  await page.addInitScript((adiar) => {
+    const enviar = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (this: ServiceWorker, ...argumentos: unknown[]) {
+      const despachar = () => Reflect.apply(enviar, this, argumentos);
+      if ((argumentos[0] as { tipo?: string } | null)?.tipo !== 'ATIVAR') {
+        despachar();
+        return;
+      }
+      const total = Number(sessionStorage.getItem('pedidos-de-ativacao')) + 1;
+      sessionStorage.setItem('pedidos-de-ativacao', String(total));
+      if (adiar) window.addEventListener('teste:ativar', despachar, { once: true });
+      else despachar();
+    };
+  }, segurar);
+  return () => page.evaluate(() => Number(sessionStorage.getItem('pedidos-de-ativacao')));
+}
+
+const MINUTO = 60_000;
+
+async function controlarVisibilidade(page: Page) {
+  await page.addInitScript(() => {
+    let estado: DocumentVisibilityState = 'visible';
+    Object.defineProperties(document, {
+      visibilityState: { get: () => estado },
+      hidden: { get: () => estado === 'hidden' },
+    });
+    document.addEventListener('teste:visibilidade', (evento) => {
+      estado = (evento as CustomEvent<DocumentVisibilityState>).detail;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  });
+  return (estado: DocumentVisibilityState) =>
+    page.evaluate((detail) => {
+      document.dispatchEvent(new CustomEvent('teste:visibilidade', { detail }));
+    }, estado);
+}
 
 /** Vai ao servidor atrás do sw.js, como o app faz ao voltar do segundo plano. */
 const procurarDeNovo = (page: Page) =>
@@ -298,6 +357,7 @@ test.describe('com servidor próprio', () => {
     const visto = await vigiarAtualizacao(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
+    const cachesAnteriores = await nomesDosCaches(page);
     await novoOrcamento(page, servidor.url);
     await campo(page, 'Nome do cliente').click();
     await page.keyboard.type('Cliente do Rascunho');
@@ -318,7 +378,7 @@ test.describe('com servidor próprio', () => {
     await expect(
       page.getByRole('heading', { level: 3, name: 'Cliente do Rascunho', exact: true }),
     ).toBeVisible();
-    await expect.poll(() => tentarDuranteRecarga(() => nomesDosCaches(page))).toEqual([CACHE_NOVO]);
+    await conferirCachesDaAtualizacao(page, cachesAnteriores);
     await verificarAposRecarga(
       () => marcada(page),
       (marca) => expect(marca).toBe(false),
@@ -331,6 +391,7 @@ test.describe('com servidor próprio', () => {
     const visto = await vigiarAtualizacao(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
+    const cachesAnteriores = await nomesDosCaches(page);
     await page.keyboard.press('Shift'); // com a tela tocada, a versão publicada fica esperando
     await publicarEEsperar(page, servidor);
     expect(await visto.cargas()).toBe(1);
@@ -338,7 +399,7 @@ test.describe('com servidor próprio', () => {
     // Segunda carga, a pedida aqui; a terceira é o app sozinho, e pode vir antes do `load`.
     await page.reload({ waitUntil: 'commit' });
     await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(3);
-    await expect.poll(() => tentarDuranteRecarga(() => nomesDosCaches(page))).toEqual([CACHE_NOVO]);
+    await conferirCachesDaAtualizacao(page, cachesAnteriores);
     await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
     await verificarAposRecarga(
       () => haVersaoEsperando(page),
@@ -359,6 +420,7 @@ test.describe('com servidor próprio', () => {
     const visto = await vigiarAtualizacao(page);
     await page.goto(servidor.url);
     await aguardarControle(page);
+    const cachesAnteriores = await nomesDosCaches(page);
     await guardarChave(page, 'anthropic', false, servidor.url);
     await page.goto(`${servidor.url}#/`);
     // Aqui o pedido e o toque seguram a troca juntos; o pedido sozinho fica no teste unitário.
@@ -377,7 +439,152 @@ test.describe('com servidor próprio', () => {
     // Parado o pedido, a próxima troca de tela aplica a versão.
     await botao(page, 'Parar').click();
     await Promise.all([page.waitForEvent('load'), menu(page, 'Orçamentos')]);
-    await expect.poll(() => tentarDuranteRecarga(() => nomesDosCaches(page))).toEqual([CACHE_NOVO]);
+    await conferirCachesDaAtualizacao(page, cachesAnteriores);
     await visto.semAvisoNemPergunta();
+  });
+
+  test('digitar depois de ATIVAR segura a recarga até a próxima troca de tela', async ({ page }) => {
+    const visto = await vigiarAtualizacao(page);
+    const pedidosDeAtivacao = await vigiarPedidosDeAtivacao(page, true);
+    await guardarChave(page, 'anthropic', false, servidor.url);
+    await page.goto(`${servidor.url}#/`);
+    await aguardarControle(page);
+    const texto = campo(page, 'Conte a obra do seu jeito');
+    await expect(texto).toBeVisible();
+    await visto.semAvisoNemPergunta(1, 'primeira instalação');
+    const trocou = await vigiarTrocaDeControlador(page);
+
+    servidor.publicarVersao('versao-de-teste');
+    await procurarDeNovo(page);
+    await expect.poll(pedidosDeAtivacao).toBe(1);
+    expect(await haVersaoEsperando(page)).toBe(true);
+    expect(await trocou()).toBe(false);
+
+    await texto.pressSequentially('Pintar a sala');
+    await expect(texto).toHaveValue('Pintar a sala');
+    // Com o campo vazio de novo, é a interação durante a ativação que segura a recarga.
+    await texto.clear();
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('teste:ativar'));
+    });
+    await expect.poll(() => tentarDuranteRecarga(trocou)).toBe(true);
+    await visto.semAvisoNemPergunta(1, 'toque entre ATIVAR e controllerchange');
+
+    await menu(page, 'Orçamentos');
+    await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
+    await expect(titulo(page, 'Orçamentos')).toBeVisible();
+    await verificarAposRecarga(() => procurarDeNovo(page));
+    await visto.semAvisoNemPergunta(2, 'um recarregamento só');
+  });
+
+  for (const comTexto of [false, true]) {
+    const caso = comTexto ? 'com texto por enviar' : 'com campo vazio';
+    test(`voltar à mesma tela após 30 minutos, ${caso}`, async ({ page }) => {
+      const visto = await vigiarAtualizacao(page);
+      const pedidosDeAtivacao = await vigiarPedidosDeAtivacao(page);
+      const visibilidade = await controlarVisibilidade(page);
+      let agora = Date.UTC(2026, 0, 1);
+      await page.clock.setFixedTime(agora);
+      await guardarChave(page, 'anthropic', false, servidor.url);
+      await page.goto(`${servidor.url}#/`);
+      await aguardarControle(page);
+      const campoDaConversa = campo(page, 'Conte a obra do seu jeito');
+      await expect(campoDaConversa).toHaveValue('');
+      const texto = 'Pintar a sala';
+      if (comTexto) await campoDaConversa.fill(texto);
+      else await page.keyboard.press('Shift');
+      await publicarEEsperar(page, servidor);
+      await visto.semAvisoNemPergunta(1);
+
+      const voltarDepoisDe = async (tempo: number) => {
+        await visibilidade('hidden');
+        agora += tempo;
+        await page.clock.setFixedTime(agora);
+        await verificarAposRecarga(() => visibilidade('visible'));
+      };
+      const aindaEspera = async () => {
+        await verificarAposRecarga(() => procurarDeNovo(page));
+        await verificarAposRecarga(pedidosDeAtivacao, (pedidos) => expect(pedidos).toBe(0));
+        await visto.semAvisoNemPergunta(1);
+      };
+
+      await voltarDepoisDe(30 * MINUTO - 1_000);
+      await aindaEspera();
+
+      await voltarDepoisDe(30 * MINUTO);
+      if (comTexto) {
+        await aindaEspera();
+        await expect(campoDaConversa).toHaveValue(texto);
+        const podeFechar = await page.evaluate(() =>
+          window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+        );
+        expect(podeFechar, 'texto por enviar não impede fechar a aba').toBe(true);
+        await campoDaConversa.clear();
+        await voltarDepoisDe(30 * MINUTO);
+      }
+
+      await expect.poll(() => tentarDuranteRecarga(visto.cargas)).toBe(2);
+      await expect(titulo(page, TITULO_CONVERSA)).toBeVisible();
+      await expect(page).toHaveURL(`${servidor.url}#/`);
+      await expect(campoDaConversa).toHaveValue('');
+      await verificarAposRecarga(() => procurarDeNovo(page));
+      await visto.semAvisoNemPergunta(2, 'um recarregamento só');
+    });
+  }
+
+  test('aba antiga gera PDF offline depois que outra aba ativa a versão nova', async ({
+    page,
+    context,
+  }, info) => {
+    const visto = await vigiarAtualizacao(page);
+    await page.goto(servidor.url);
+    await aguardarControle(page);
+    const cachesAnteriores = await nomesDosCaches(page);
+    await novoOrcamento(page, servidor.url);
+    await usarCidade(page);
+    await adicionarComodo(page);
+    await adicionarServico(page);
+    await expect(botao(page, 'Gerar PDF')).toBeEnabled();
+    const trocou = await vigiarTrocaDeControlador(page);
+
+    const outra = await context.newPage();
+    const vistoNaOutra = await vigiarAtualizacao(outra);
+    await outra.goto(servidor.url);
+    await aguardarControle(outra);
+    await expect(titulo(outra, TITULO_CONVERSA)).toBeVisible();
+
+    const caminhos = await servidor.publicarComOutroPdf('versao-de-teste');
+    const arquivoAntigo = new URL(caminhos.anterior, servidor.url).href;
+    const arquivoNovo = new URL(caminhos.atual, servidor.url).href;
+    expect((await page.request.get(arquivoAntigo)).status()).toBe(404);
+    expect((await page.request.get(arquivoNovo)).ok()).toBe(true);
+    await verificarAposRecarga(() => procurarDeNovo(outra));
+    await expect.poll(() => tentarDuranteRecarga(vistoNaOutra.cargas)).toBe(2);
+    await conferirCachesDaAtualizacao(outra, cachesAnteriores);
+    await verificarAposRecarga(
+      () =>
+        outra.evaluate(async (nome) => {
+          const cache = await caches.open(nome);
+          return (await cache.keys()).map((pedido) => pedido.url);
+        }, CACHE_NOVO),
+      (arquivos) => {
+        expect(arquivos).toContain(arquivoNovo);
+        expect(arquivos).not.toContain(arquivoAntigo);
+      },
+    );
+    await expect.poll(() => tentarDuranteRecarga(trocou)).toBe(true);
+    await visto.semAvisoNemPergunta(1, 'a aba antiga continua na mesma página');
+    const pedidosAnteriores = await page.evaluate(
+      (url) => performance.getEntriesByName(url).length,
+      arquivoAntigo,
+    );
+    expect(pedidosAnteriores, 'o PDF ainda não foi carregado pela aba antiga').toBe(0);
+
+    await servidor.fechar();
+    await context.setOffline(true);
+    const pdf = await baixarPdf(page, artefato(info, 'pdf-da-aba-antiga-sem-internet.pdf'));
+    expect(textoDoPdf(pdf.bytes)).toContain('R$584,48');
+    await visto.semAvisoNemPergunta(1);
+    await vistoNaOutra.semAvisoNemPergunta(2);
   });
 });

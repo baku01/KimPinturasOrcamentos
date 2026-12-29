@@ -401,6 +401,20 @@ test.describe('menu no computador', () => {
     }
   });
 
+  test('em janela baixa, dá para rolar o menu recolhido até o último item', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 200 });
+    await page.goto('./#/orcamentos');
+    await recolherMenu(page);
+
+    const ultimo = linkDoMenu(page, 'Configurações');
+    await expect(ultimo).not.toBeInViewport();
+    await linkDoMenu(page, 'Nova conversa').hover();
+    await page.mouse.wheel(0, 300);
+    await expect(ultimo).toBeInViewport({ ratio: 1 });
+    await ultimo.click();
+    await expect(titulo(page, 'Configurações')).toBeVisible();
+  });
+
   test('recolhido, o nome aparece ao focar e ao passar o mouse, nos dois temas', async ({
     page,
   }) => {
@@ -508,4 +522,17 @@ test('no celular não existe o botão de recolher o menu', async ({ page, isMobi
   }
   await expect(botao(page, 'Recolher menu')).toHaveCount(0);
   await expect(botao(page, 'Expandir menu')).toHaveCount(0);
+});
+
+test('com cores forçadas, o seletor usa a seta do sistema', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'a emulação de cores forçadas é testada no Chromium');
+  await page.goto('./#/config');
+  const seletor = campo(page, 'Provedor de IA');
+  await expect(seletor).toHaveCSS('appearance', 'none');
+  await expect(seletor).toHaveCSS('background-image', /^url\(/);
+
+  await page.emulateMedia({ forcedColors: 'active' });
+  expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+  await expect(seletor).toHaveCSS('appearance', 'auto');
+  await expect(seletor).toHaveCSS('background-image', 'none');
 });
