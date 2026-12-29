@@ -370,6 +370,33 @@ describe.each(PROVEDORES)('cotação com %s', (provedor) => {
       .toMatchObject([{ produto: 'Tinta acrílica premium para piso 18 L' }]);
   });
 
+  it('B6: distingue selador de tinta e deixa produto sem finalidade para conferência', async () => {
+    const base = adicionarServico(o, 'selador-interno', 'a', 'area');
+    const selador = { ...item(3.6), produto: 'Selador acrílico premium fosco, interno e externo 3,6 L' };
+    const r = await cotar([
+      selador, { ...selador, insumoId: 'sinapi:6085' },
+      { ...item(3.6, 0.9), produto: 'Acrílica premium 3,6 L' }, item(3.6),
+    ], base);
+    expect(r.materiais.find((m) => m.insumoId === tinta.id)?.opcoes).toMatchObject([
+      { produto: 'Acrílica premium 3,6 L', marcado: false, motivoDesmarcado: 'Confira o produto na página.' },
+      { produto: 'Tinta acrílica 3.6 L', marcado: true },
+    ]);
+    expect(r.materiais.find((m) => m.insumoId === 'sinapi:6085')?.opcoes)
+      .toMatchObject([{ produto: selador.produto }]);
+  });
+
+  it.each([
+    ['massa-corrida', 'sinapi:3767', 'Lixa nº 120 1 un'],
+    ['pintura-piso', 'sinapi:12815', 'Fita crepe 1 un'],
+  ])('B6: marca o acessório de %s sem exigir finalidade de tinta', async (servico, insumoId, produto) => {
+    const base = adicionarServico(o, servico, 'a', 'area');
+    const insumo = base.insumos.find((i) => i.id === insumoId)!;
+    const precoReais = insumo.embalagens[0]!.preco.centavos! / 100;
+    const r = await cotar([{ ...item(1), insumoId, produto, unidade: 'un', precoReais }], base);
+    expect(r.materiais.find((m) => m.insumoId === insumoId)?.opcoes)
+      .toMatchObject([{ produto, marcado: true, motivoDesmarcado: null }]);
+  });
+
   it('B6: sem tamanho no título, deixa a escolha para a pessoa e marca a próxima elegível', async () => {
     const r = await cotar([{ ...item(18, 0.9), produto: 'Tinta acrílica para parede' }, item(18)]);
     expect(r.materiais[0]?.opcoes).toMatchObject([

@@ -164,6 +164,7 @@ function referencias(o: Orcamento, regiao: Regiao) {
 function tipoDoProduto(nome: string) {
   const s = nome.toLowerCase();
   // "Tinta esmalte" é mais específica que "tinta".
+  if (/\bselador(?:es)?\b/.test(s)) return 'selador';
   const tipo = /\b(massa|fundo|verniz|esmalte)(?:s|es)?\b/.exec(s)?.[1];
   if (tipo) return tipo;
   if (/\bpisos?\b/.test(s)) return 'piso';
@@ -212,7 +213,11 @@ function ordenarEMarcar(opcoes: Opcao[], embalagens: Embalagem[], referencia?: n
       preco.centavos !== null && preco.centavos <= (item.preco.centavos ?? Infinity),
     );
     let motivoDesmarcado = null;
-    if (!item.produto.match(CONTEUDO)) {
+    // "Lixa para parede" não exige a finalidade de uma tinta de parede.
+    const acessorio = /^(lixas?|fitas?|rolos?)\b/i.test(item.nome);
+    if (!acessorio && tipoDoProduto(item.nome) && !tipoDoProduto(item.produto)) {
+      motivoDesmarcado = 'Confira o produto na página.';
+    } else if (!item.produto.match(CONTEUDO)) {
       motivoDesmarcado = 'Confira o tamanho na página.';
     } else if (digitado) {
       motivoDesmarcado = 'Você já informou o preço deste material.';

@@ -48,11 +48,17 @@ const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const CONTATO_OU_DOCUMENTO = /((?<!\p{L})(?:zap|whats(?:app)?|telefone|celular|fone|contato|cpf|cnpj|rg)(?!\p{L})(?:\s+é)?[\p{P}\p{S}\s]*?)(?:[+(]\s*)?\d(?:[\p{P}\p{S}\s]*\d)*/giu;
 const UNIDADE_MEDIDA = /(?:cm|cent[ií]metros?|m[²2]?|metros?(?: quadrados?)?|litros?|l|kg|quilos?)(?!\p{L})/iu;
 const UNIDADE_OBRA = UNIDADE_MEDIDA.source + '|reais|real|di[áa]rias?|R\\$';
-const UNIDADE_ANTES = new RegExp('(?<!\\p{L})(?:' + UNIDADE_OBRA + ')\\s*:?\\s*$', 'iu');
-const UNIDADE_DEPOIS = new RegExp('^\\s*(?:' + UNIDADE_OBRA + ')(?!\\p{L})', 'iu');
+const UNIDADE_ANTES = new RegExp('(?<!\\p{L})(?:' + UNIDADE_OBRA + ')[ \\t]*:?[ \\t]*$', 'iu');
+const UNIDADE_DEPOIS = new RegExp('^[ \\t]*(?:' + UNIDADE_OBRA + ')(?!\\p{L})', 'iu');
+const DDD_OU_DOCUMENTO = /^(?:(?:55)?[1-9]\d{9,10}|\d{11}|\d{14})$/;
 // CPF, CNPJ, telefone e CEP têm pelo menos oito dígitos. Aceita separadores irregulares.
 // A faixa em reais tem a mesma forma de um telefone sem DDD.
-const DADO_NUMERICO = /R\$\s*\d[\d.,]*(?:\s*[-–]\s*\d[\d.,]*)?|(?:[+(]\s*)?\d(?:[\p{P}\s+]*\d){7,}/gu;
+const DADO_NUMERICO = /R\$[ \t]*\d[\d.,]*(?:[ \t]*[-–][ \t]*\d[\d.,]*)?|(?:[+(][ \t]*)?\d(?:[\p{P} \t+]*\d){7,}/gu;
+
+function medidaSeguinte(trecho: string, depois: string) {
+  if (!UNIDADE_DEPOIS.test(depois)) return '';
+  return /[,;\r\n]\s*\d+(?:[.,]\d+)*$/.exec(trecho)?.[0] ?? '';
+}
 
 function listaDeMedidas(trecho: string): boolean {
   const numeros = trecho.match(/\d+(?:[.,]\d+)?/g) ?? [];
@@ -72,11 +78,18 @@ export function limparTextoDaPessoa(
   const semEmail = texto.replace(EMAIL, trocar);
   const livre = cliente ? semDadosDoCliente(semEmail, cliente, trocar) : semEmail;
   // Um telefone reagrupado pode parecer uma lista de medidas.
-  const semContatos = livre.replace(CONTATO_OU_DOCUMENTO, (_trecho, rotulo: string) => rotulo + trocar());
+  const semContatos = livre.replace(CONTATO_OU_DOCUMENTO, (trecho, rotulo: string, i: number) => {
+    const medida = medidaSeguinte(trecho.slice(rotulo.length), livre.slice(i + trecho.length));
+    return rotulo + trocar() + medida;
+  });
   const limpo = semContatos.replace(DADO_NUMERICO, (trecho, i: number) => {
+    const depois = semContatos.slice(i + trecho.length);
+    const medida = medidaSeguinte(trecho, depois);
+    const numero = trecho.slice(0, trecho.length - medida.length).replace(/^\+|[()./\s–-]/g, '');
+    if (DDD_OU_DOCUMENTO.test(numero)) return trocar() + medida;
     if (trecho.startsWith('R$') || listaDeMedidas(trecho)) return trecho;
     if (UNIDADE_ANTES.test(semContatos.slice(0, i))) return trecho;
-    if (UNIDADE_DEPOIS.test(semContatos.slice(i + trecho.length))) return trecho;
+    if (UNIDADE_DEPOIS.test(depois)) return trecho;
     return trocar();
   });
   return { texto: limpo, removidos };
@@ -259,18 +272,32 @@ const COM_MEDIDA = new RegExp(
   `(?<!\\p{L})${UNIDADE_MEDIDA.source}\\s*:?\\s*${GRUPO}|${GRUPO}\\s*${UNIDADE_MEDIDA.source}`, 'giu',
 );
 
-function valoresDaMensagem(ultima: string, anterior?: PedidoConversa['historico'][number]) {
-  const confirma = /^(sim|isso|pode|ok|confirmo)[.!]*$/i.test(ultima.trim());
-  const fala = confirma && anterior?.de === 'ia' ? anterior.texto : ultima;
-  const livre = emDigitos(fala).replace(DIMENSOES, ' ').replace(COM_MEDIDA, ' ');
-  return new Set((livre.match(EM_ALGARISMOS) ?? []).map(emNumero));
+function campoDaPergunta(pergunta: string) {
+  const s = pergunta.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const campos: string[] = [];
+  if (/\bdiarias?\b/.test(s)) {
+    campos.push(/\bajudantes?\b/.test(s) ? 'diariaAjudanteReais' : 'diariaReais');
+  }
+  if (/\btransporte\b/.test(s)) campos.push('transporteReais');
+  if (/\balimentacao\b/.test(s)) campos.push('alimentacaoReais');
+  if (/\b(valor final|fechado|fechar|total)\b/.test(s)) campos.push('valor-final');
+  return campos.length === 1 ? campos[0] : null;
 }
 
-function dinheiroDito(m: Mudanca, numeros: Set<number>, ultima: string) {
-  if (m.tipo === 'valor-final') return m.reais === null ? pedeParaTirarValor(ultima) : numeros.has(m.reais);
+function valoresDaMensagem(ultima: string, anterior?: PedidoConversa['historico'][number]) {
+  const confirma = /^(sim|isso|pode|ok|confirmo)[.!]*$/i.test(ultima.trim());
+  const fala = confirma && anterior?.de === 'ia' ? frases(anterior.texto).at(-1) ?? '' : ultima;
+  const livre = emDigitos(fala).replace(DIMENSOES, ' ').replace(COM_MEDIDA, ' ');
+  const numeros = new Set((livre.match(EM_ALGARISMOS) ?? []).map(emNumero));
+  const campo = confirma ? campoDaPergunta(fala) : null;
+  return (nome: string, valor: number) => numeros.has(valor) && (!confirma || campo === nome);
+}
+
+function dinheiroDito(m: Mudanca, vale: ReturnType<typeof valoresDaMensagem>, ultima: string) {
+  if (m.tipo === 'valor-final') return m.reais === null ? pedeParaTirarValor(ultima) : vale(m.tipo, m.reais);
   if (m.tipo !== 'equipe') return true;
-  return [m.diariaReais, m.diariaAjudanteReais, m.transporteReais, m.alimentacaoReais]
-    .every((n) => n === null || numeros.has(n));
+  const campos = ['diariaReais', 'diariaAjudanteReais', 'transporteReais', 'alimentacaoReais'] as const;
+  return campos.every((campo) => m[campo] === null || vale(campo, m[campo]));
 }
 
 const inventa = (frase: string, conhecidos: Set<string>): boolean =>
@@ -417,8 +444,8 @@ function lerResposta(
   );
   const lidas = lerMudancas(itens);
   const ultima = daPessoa.at(-1) ?? '';
-  const numeros = valoresDaMensagem(ultima, anterior);
-  const mudancas = lidas.mudancas.filter((m) => dinheiroDito(m, numeros, ultima));
+  const vale = valoresDaMensagem(ultima, anterior);
+  const mudancas = lidas.mudancas.filter((m) => dinheiroDito(m, vale, ultima));
   const faltouValor = itens.length < lida.data.mudancas.length || mudancas.length < lidas.mudancas.length;
   const medidas = medidasDitas(daPessoa.map(emDigitos));
   const supostas = mudancas.flatMap((m) => medidasSupostas(m, medidas));

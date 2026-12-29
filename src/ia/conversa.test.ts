@@ -189,6 +189,21 @@ describe('pedido enviado', () => {
     expect(JSON.parse(falas[2].content).mensagem).toBe(`${valores}, RG: [removido]`);
   });
 
+  it.each(PROVEDORES)('%s: B7 oculta o DDD sem rótulo e N10 preserva a área após o telefone', async (provedor) => {
+    const historico: PedidoConversa['historico'] = [
+      { de: 'pessoa', texto: 'sala 30 m²\n(11) 98765-4321' },
+      { de: 'ia', texto: 'E a parede?' },
+      { de: 'pessoa', texto: 'zap 1198765-4321, 30 m² de parede' },
+    ];
+    fetchFalso.mockResolvedValueOnce(responde(provedor, daIA()));
+    const r = await falar(provedor, { ...pedido, historico });
+    expect(r.removidos).toBe(2);
+    const corpo = JSON.parse(corpoEnviado());
+    const falas = corpo.messages ?? corpo.input.slice(1);
+    expect(falas[0].content).toBe('sala 30 m²\n[removido]');
+    expect(JSON.parse(falas[2].content).mensagem).toBe('zap [removido], 30 m² de parede');
+  });
+
   it.each(PROVEDORES)('%s: C13 remove e conta os dados conhecidos em todas as falas', async (provedor) => {
     const historico: PedidoConversa['historico'] = [
       { de: 'pessoa', texto: 'Obra de Zuleica Souza, Rua Fictícia, 85' },
@@ -391,6 +406,31 @@ describe('resposta', () => {
     ] });
     expect(r.mudancas).toEqual([valor]);
     expect((await mudar([valor], '2500', texto)).mudancas).toEqual([]);
+  });
+
+  it.each([
+    ['Sua diária é R$ 300?', 'diariaReais'],
+    ['A diária do ajudante é 300?', 'diariaAjudanteReais'],
+    ['Transporte de 300 reais?', 'transporteReais'],
+    ['Alimentação de 300 reais?', 'alimentacaoReais'],
+    ['O valor final é 300?', 'valor-final'],
+    ['Valor fechado em 300?', 'valor-final'],
+    ['Total de 300 reais?', 'valor-final'],
+    ['Confirma R$ 300?', ''],
+    ['Diária ou transporte de 300?', ''],
+  ])('N16: “sim” só autoriza o campo de “%s”', async (pergunta, campo) => {
+    const final = { tipo: 'valor-final', reais: 300 };
+    const equipe = ['diariaReais', 'diariaAjudanteReais', 'transporteReais', 'alimentacaoReais']
+      .map((nome) => ({ tipo: 'equipe', [nome]: 300 }));
+    fetchFalso.mockResolvedValueOnce(responde('openai', daIA({ mudancas: [final, ...equipe] })));
+    const r = await falar('openai', { ...pedido, historico: [
+      { de: 'pessoa', texto: 'minha diária é 300' },
+      { de: 'ia', texto: pergunta },
+      { de: 'pessoa', texto: 'sim' },
+    ] });
+    const esperada = campo === 'valor-final' ? final : { tipo: 'equipe', [campo]: 300 };
+    expect(r.mudancas).toMatchObject(campo ? [esperada] : []);
+    expect(r.ignoradas).toBe(campo ? 4 : 5);
   });
 
   it.each(['5 por 4', '5x4', '5 m por 4 m', '5m² e 4 m2', '5 cm e 4 metros', 'em cm 5 4'])(
@@ -701,6 +741,24 @@ describe('modo simples', () => {
 });
 
 describe('limparTextoDaPessoa', () => {
+  it.each([
+    ['30 m² (11) 3456-7890', '30 m² [removido]'],
+    ['11 9 87.65.43.21 m', '[removido] m'],
+    ['em cm 123.456.789-09', 'em cm [removido]'],
+    ['12.345.678/0001-90 reais', '[removido] reais'],
+    ['em cm\n01310-100', 'em cm\n[removido]'],
+    ['01310-100\nreais', '[removido]\nreais'],
+  ])('B7: unidade não libera dado pessoal em %s', (texto, limpo) => {
+    expect(limparTextoDaPessoa(texto)).toEqual({ texto: limpo, removidos: 1 });
+  });
+
+  it.each([', 30 m²', '; 2,60 m', '\n300 reais', ', R$ 300', ', 100.000,00 reais'])(
+    'N10: o documento termina antes de %s', (medida) => {
+      expect(limparTextoDaPessoa(`CPF 123.456.789-09${medida}`))
+        .toEqual({ texto: `CPF [removido]${medida}`, removidos: 1 });
+    },
+  );
+
   it.each(['zap', 'whats', 'telefone', 'celular', 'fone', 'contato', 'CPF', 'CNPJ', 'RG'])(
     'B7: oculta os dígitos após %s mesmo se parecem medidas', (rotulo) => {
       expect(limparTextoDaPessoa(`${rotulo}: 11 9 87.65.43.21 m`))
