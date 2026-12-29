@@ -152,7 +152,7 @@ const esperado = {
     }],
   },
   openai: {
-    model: 'gpt-6.3-astra',
+    model: 'gpt-6.2-sol',
     max_output_tokens: 64000,
     reasoning: { effort: 'high' },
     stream: true,

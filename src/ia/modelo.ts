@@ -4,5 +4,5 @@ import type { Provedor } from '../tipos';
 
 export const MODELO: Record<Provedor, { id: string; nome: string }> = {
   anthropic: { id: 'claude-sonnet-5-6', nome: 'Sonnet 5.6' },
-  openai: { id: 'gpt-6.3-astra', nome: 'GPT-6.3-Astra' },
+  openai: { id: 'gpt-6.2-sol', nome: 'GPT-6.2 Sol' },
 };
