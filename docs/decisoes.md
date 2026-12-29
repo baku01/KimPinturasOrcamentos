@@ -76,6 +76,9 @@ O resto daqueles documentos continua valendo.
     documento. Substitui a decisão 4 ("sem diária") quando o orçamento tem equipe, e a decisão 7:
     o PDF padrão vira proposta, sem custos internos e sem origem dos preços.
 
+22. **Conversa livre com IA:** contrato em `conversa-ia.md`. A IA preenche as respostas do guia; o
+    app calcula. A busca de preços da decisão 8 continua, agora também a partir da conversa.
+
 ## Tipos (`src/tipos.ts`)
 
 `Centavos`, `Provedor`, `Origem`, `Preco`, `Extra`, `Percentuais`, `Coordenadas`, `Regiao`
