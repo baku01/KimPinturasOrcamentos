@@ -1,4 +1,3 @@
-import { dispensarPesquisa, pesquisar, usePesquisa } from './pesquisas';
 // A ligação da conversa com o provedor: manda, cota, espera, para e desfaz. As contas de cada
 // passo são de turno.ts.
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -27,6 +26,8 @@ import {
   mensagemDeErro,
   textoDoTotal,
 } from '../comum';
+import { notificarFim } from '../AvisoPesquisa';
+import { dispensarPesquisa, pesquisar, usePesquisa } from './pesquisas';
 import {
   FECHAR,
   alternarOpcao,
@@ -115,10 +116,17 @@ export function useIA({
     : null);
   const [avisoPendente, setAvisoPendente] = useState(() => !lerConfig().avisoIaVisto);
 
+  // A mensagem enviada continua guardada na aba até ser aplicada: recarregar ou sair da tela
+  // com o pedido no meio a devolve ao campo.
+  const emVoo = useRef('');
+  const guardarTexto = () => {
+    guardarTextoDaConversa(o.id, [emVoo.current, rascunho.ler()].filter(Boolean).join('\n'));
+  };
+
   const setTexto = (valor: string) => {
     rascunho.definir(valor);
     marcarPendenciaDeAtualizacao('texto', valor !== '');
-    guardarTextoDaConversa(o.id, valor);
+    guardarTexto();
     if (valor !== '') identificarConversa();
   };
 
@@ -251,16 +259,20 @@ export function useIA({
     // O texto volta se nada for aplicado, sem apagar o que se escreveu enquanto isso.
     const devolver = () => {
       if (pedido.current !== controle) return;
+      emVoo.current = '';
       const restante = rascunho.ler();
       setTexto(restante ? `${digitado}\n${restante}` : digitado);
     };
-    if (!pronta) setTexto('');
+    emVoo.current = digitado;
+    if (pronta) guardarTexto();
+    else setTexto('');
     setRemovidos(limpo.removidos);
     setPensamento('');
     setEtapa('Analisando o que você escreveu…');
     setEsperando({ tipo: 'conversa', texto: limpo.texto });
     marcarAvisoVisto();
     aoEnviar();
+    let fim = 'A IA respondeu. Confira a conversa.';
     try {
       const resposta = await conversar({
         ...acesso,
@@ -282,6 +294,7 @@ export function useIA({
         setAviso('Parado. Nada mudou.');
       } else if (mudouAObra(antes, agora.o)) {
         devolver();
+        fim = 'A resposta da IA não foi aplicada.';
         setAviso('O orçamento mudou enquanto a IA respondia, então nada foi aplicado. Envie de novo.');
       } else {
         const idResposta = crypto.randomUUID();
@@ -297,9 +310,12 @@ export function useIA({
           aguardandoCidade,
           ids: [crypto.randomUUID(), idResposta],
         });
+        emVoo.current = '';
+        guardarTexto();
       }
     } catch (erro) {
       devolver();
+      fim = 'Não foi possível concluir a resposta da IA.';
       setAviso(
         controle.signal.aborted
           ? 'Parado. Nada mudou.'
@@ -309,6 +325,9 @@ export function useIA({
       terminar(controle);
     }
     if (turno) concluir(turno);
+    // Quem parou ou saiu já sabe. Com a cotação em seguida, o aviso é o dela.
+    const vaiCotar = turno?.cotar && turno.orcamento.regiao?.cidade.trim();
+    if (!controle.signal.aborted && !vaiCotar) void notificarFim(fim);
   };
 
   const alternarPreco = (insumoId: string, n: number) => {

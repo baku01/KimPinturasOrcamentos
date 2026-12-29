@@ -1,9 +1,9 @@
-import { AvisoPesquisa, notificarPesquisa } from '../AvisoPesquisa';
+import { AvisoPesquisa, notificarFim } from '../AvisoPesquisa';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { lerChave, lerConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
-import { MODELO, aplicarSugestao, montarPedido, pedirSugestao } from '../../ia';
+import { ErroIA, MODELO, aplicarSugestao, montarPedido, pedirSugestao } from '../../ia';
 import type { RespostaIA, Sugestao } from '../../ia';
 import type { Loja, Orcamento, Preco, Provedor } from '../../tipos';
 import { CampoArea, CampoEscolha } from '../campos';
@@ -51,6 +51,7 @@ export function Ia({
   useEffect(
     () => () => {
       pedido.current?.abort();
+      pedido.current = null;
       marcarPedidoIa(false);
     },
     [],
@@ -67,6 +68,7 @@ export function Ia({
   };
 
   const enviar = async () => {
+    if (pedido.current) return; // dois toques valem um pedido
     const chave = provedor ? lerChave(provedor) : null;
     if (!provedor || !chave) return;
     if (!o.regiao || o.ambientes.length === 0 || !descricao.trim()) {
@@ -96,19 +98,23 @@ export function Ia({
           if (pedido.current === controle) setEtapa(novaEtapa);
         },
       });
-      if (controle.signal.aborted) return;
-      void notificarPesquisa('Sugestão pronta. Confira antes de aplicar.');
+      if (pedido.current !== controle) return; // a tela fechou
+      if (controle.signal.aborted) throw new ErroIA('cancelado');
+      void notificarFim('Sugestão pronta. Confira antes de aplicar.');
       setResposta({ ...volta, provedor, cidade, uf });
       avisar('Sugestão pronta. Confira antes de aplicar.');
     } catch (erro) {
-      if (!controle.signal.aborted) void notificarPesquisa('Não foi possível concluir a sugestão.');
+      if (pedido.current !== controle) return;
+      if (!controle.signal.aborted) void notificarFim('Não foi possível concluir a sugestão.');
       avisar(mensagemDeErro(erro, 'Não foi possível consultar a IA.'));
     } finally {
-      setOcupado(false);
-      marcarPedidoIa(false);
+      if (pedido.current === controle) {
+        pedido.current = null;
+        setOcupado(false);
+        marcarPedidoIa(false);
+      }
     }
   };
-
 
   return (
     <section className="bloco" aria-labelledby="titulo-ia">

@@ -139,6 +139,14 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   const [aviso, avisar] = useAviso();
   const pdf = usePdf();
 
+  // Depois de uma confirmação ou espera, vale o orçamento de agora: a IA pode ter respondido.
+  const atual = useRef(o);
+  useLayoutEffect(() => {
+    atual.current = o;
+  }, [o]);
+  const aberturaPendente = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(aberturaPendente.current), []);
+
   const g = o.guia ?? novasRespostas();
   const contexto = { perfil, temRegiao: o.regiao !== null };
   const lista = perguntas(g, contexto);
@@ -188,12 +196,13 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
   };
 
   const aoAbrir = (destino: NonNullable<Turno['abrir']>, novo: Orcamento) => {
+    clearTimeout(aberturaPendente.current);
     if (destino === 'avisos' || destino === 'conta') {
-      setTimeout(() => destino === 'conta' ? irAte('conta') : revisarPendencias(), 100);
+      aberturaPendente.current = setTimeout(() => destino === 'conta' ? irAte('conta') : revisarPendencias(), 100);
       return;
     }
     if (destino === 'pdf') void pdf.gerar(novo, false);
-    setTimeout(() => {
+    aberturaPendente.current = setTimeout(() => {
       const id = destino === 'lista' ? 'lista-de-compras' : 'titulo-proposta';
       const alvo = document.getElementById(id);
       if (!alvo) return;
@@ -402,7 +411,7 @@ export function TelaConversa({ endereco, nova, id, mostrarOrcamento }: {
     ) {
       return;
     }
-    const versao = { ...o, atualizadoEm: new Date().toISOString() };
+    const versao = { ...atual.current, atualizadoEm: new Date().toISOString() };
     try {
       salvar(versao);
       apagarRascunho(o.id);

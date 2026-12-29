@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { enderecoDeEdicao } from './rotas';
 import {
   apagarRascunho,
@@ -17,6 +17,7 @@ import {
   AVISO_IOS,
   anunciar,
   irAte,
+  marcarPedidoIa,
   marcarSemRascunho,
   medirBarra,
   mensagemDeErro,
@@ -27,6 +28,7 @@ import {
   useAviso,
 } from './comum';
 import { confirmar } from './Dialogo';
+import { encerrarPesquisa } from './conversa/pesquisas';
 import { ValorAnimado } from './ValorAnimado';
 import type { OrigemDaPosicao } from './Localizar';
 import { Ambientes } from './orcamento/Ambientes';
@@ -100,6 +102,11 @@ function Editor({ inicial }: { inicial: Inicial }) {
   const [achadas, setAchadas] = useState<{ de: Coordenadas | null; lojas: Loja[] } | null>(null);
   const [posicao, setPosicao] = useState<{ de: Coordenadas | null; origem: OrigemDaPosicao } | null>(null);
   const r = useMemo(() => calcular(o), [o]);
+  // Depois de uma confirmação, vale o orçamento de agora: a IA ou o GPS podem ter respondido.
+  const atual = useRef(o);
+  useLayoutEffect(() => {
+    atual.current = o;
+  }, [o]);
 
   useEffect(() => {
     if (!alterado) return;
@@ -153,7 +160,7 @@ function Editor({ inicial }: { inicial: Inicial }) {
     ) {
       return;
     }
-    const versao = { ...o, atualizadoEm: new Date().toISOString() };
+    const versao = { ...atual.current, atualizadoEm: new Date().toISOString() };
     try {
       salvar(versao);
       apagarRascunho(o.id);
@@ -174,7 +181,10 @@ function Editor({ inicial }: { inicial: Inicial }) {
 
   const sair = (oQueHouve: string) => {
     apagarRascunho(o.id);
-    marcarSemRascunho(false); // a saída já foi confirmada
+    if (!obter(o.id)) encerrarPesquisa(o.id);
+    // A saída já foi confirmada.
+    marcarPedidoIa(false);
+    marcarSemRascunho(false);
     anunciar(oQueHouve);
     navegar('/orcamentos');
   };

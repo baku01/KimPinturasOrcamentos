@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent, RefObject } from 'react';
 import { usePesquisas } from './telas/conversa/pesquisas';
 import { faltasDoPerfil } from './telas/perfil';
@@ -51,7 +51,10 @@ function useRota(recolher: (voltarAoBotao: boolean) => void): Rota {
 
 type MostrarOrcamento = (id: string, nome?: string, editar?: () => void) => void;
 
-function Tela({ endereco, vez, mostrarOrcamento }: Rota & { mostrarOrcamento: MostrarOrcamento }) {
+// Abrir o menu ou perder a rede não refaz as contas da tela aberta.
+const Tela = memo(function Tela({ endereco, vez, mostrarOrcamento }: Rota & {
+  mostrarOrcamento: MostrarOrcamento;
+}) {
   const { pagina, parametro } = paginaDe(endereco);
   if (pagina === 'config') return <TelaConfig key={vez} voltar={parametro} />;
   if (pagina === 'edicao') {
@@ -79,7 +82,7 @@ function Tela({ endereco, vez, mostrarOrcamento }: Rota & { mostrarOrcamento: Mo
       mostrarOrcamento={mostrarOrcamento}
     />
   );
-}
+});
 
 const PRINCIPAL = [
   { href: '#/nova', nome: 'Nova conversa', icone: 'compose', pagina: null },

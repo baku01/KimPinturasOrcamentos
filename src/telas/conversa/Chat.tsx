@@ -182,8 +182,8 @@ export function Falas({ o, ia, fila, editando }: {
           Anotei
         </p>
         <ul>
-          {frases.map((f) => (
-            <li key={f}>{f}</li>
+          {frases.map((f, i) => (
+            <li key={`${i}:${f}`}>{f}</li>
           ))}
         </ul>
         {desenho ? (
@@ -211,8 +211,8 @@ export function Falas({ o, ia, fila, editando }: {
             <PensamentoModelo pensamento={ia.pensamentoDe?.(m.id)} />
             {m.anotado?.length ? anotei(m, m.anotado) : null}
             {m.supostos?.length ? <p className="suposto">{linhaDoSuposto(m.supostos)}</p> : null}
-            {m.recusados?.map((r) => (
-              <p key={r} className="aviso">
+            {m.recusados?.map((r, i) => (
+              <p key={`${i}:${r}`} className="aviso">
                 {r}
               </p>
             ))}
@@ -535,8 +535,8 @@ export function Achados({
       {cotacao.lojasNoMapa > 0 ? (
         <a className="credito-mapa" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
       ) : null}
-      {cotacao.avisos.map((a) => (
-        <p key={a} className="nota">
+      {cotacao.avisos.map((a, i) => (
+        <p key={`${i}:${a}`} className="nota">
           {a}
         </p>
       ))}

@@ -5,12 +5,14 @@ import {
   excluir,
   itensIgnorados,
   listar,
+  obter,
   rascunhosIlegiveis,
 } from '../armazenamento';
 import { calcular } from '../calculo';
 import { ehIosNaoInstalado } from '../pwa';
 import type { Orcamento } from '../tipos';
 import { AVISO_IOS, anunciar, dataDe, focar, navegar, textoDoTotal } from './comum';
+import { encerrarPesquisa } from './conversa/pesquisas';
 import { confirmar } from './Dialogo';
 import { enderecoDoOrcamento, rascunhosEmAberto } from './historico';
 import { animarSaida } from './movimento';
@@ -47,6 +49,7 @@ export function Lista() {
     const el = document.getElementById(`orc-${o.id}`);
     excluir(o.id);
     apagarRascunho(o.id);
+    encerrarPesquisa(o.id);
     if (el) await animarSaida(el);
     recarregar(`Orçamento de ${nomeDe(o)} excluído.`);
   };
@@ -62,6 +65,7 @@ export function Lista() {
     if (!aceitou) return;
     const el = document.getElementById(`rasc-${o.id}`);
     apagarRascunho(o.id);
+    if (!obter(o.id)) encerrarPesquisa(o.id);
     if (el) await animarSaida(el);
     recarregar(`Rascunho de ${rotulo} descartado.`);
   };
