@@ -28,7 +28,13 @@
 //   materiais         'profissional' | 'cliente'
 //   regiao            qualquer: quem grava a cidade é a tela
 import type { PerfilProfissional } from '../tipos';
-import { CONDICOES_COM_PARTE, corDoComodo, tetoDoComodo } from './diagnostico';
+import {
+  CONDICOES_COM_PARTE,
+  TETO_GERAL,
+  corDoComodo,
+  diagnosticoDoTeto,
+  tetoDoComodo,
+} from './diagnostico';
 import {
   AZULEJO_ATE_O_TETO,
   PECAS_PADRAO,
@@ -149,7 +155,16 @@ export const GERADO = 'gerado:';
  */
 export const EQUIPE_DITA = 'equipe-dita';
 export const TINTA_CLIENTE = 'tinta-cliente';
+export const TINTA_PROFISSIONAL = 'tinta-profissional';
 export const LADO_MEDIDO = 'lado-medido:';
+// Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
+export const MEDIDA_DITA = 'medida-dita:';
+
+export function quemCompraTinta(r: RespostasGuia): 'cliente' | 'profissional' {
+  if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'profissional';
+  if (r.respondidas.includes(TINTA_CLIENTE)) return 'cliente';
+  return r.materiais ?? 'profissional';
+}
 
 const SIM_NAO = [opcao('sim', 'Sim', 'sim'), opcao('nao', 'Não', 'nao')];
 
@@ -515,7 +530,9 @@ export function perguntas(r: RespostasGuia, c: Contexto): Pergunta[] {
     ],
   });
   // O andaime tem preço por estado mesmo quando o cliente compra o material.
-  const usaPreco = r.materiais === 'profissional' || (r.andaime !== null && r.andaime !== 'nao');
+  const usaPreco =
+    r.materiais === 'profissional' || r.respondidas.includes(TINTA_PROFISSIONAL) ||
+    (r.andaime !== null && r.andaime !== 'nao');
   if (usaPreco && (!c.temRegiao || r.respondidas.includes('regiao'))) {
     perguntar('regiao', 'final', 'regiao', 'Em que cidade é a obra?', {
       ajuda: 'Para usar o preço da região.',
@@ -716,8 +733,11 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       const medidas = valor as Pick<AreaExterna, 'larguraM' | 'alturaM' | 'areaM2'>;
       const externas = r.externas.map((x) => (x.id === alvo ? { ...x, ...medidas } : x));
       // A segunda área só se junta à primeira quando conhecemos as duas medidas.
-      const outra = externas.find((x) => x.id === alvo && x.id !== x.elemento);
-      if (!outra || !(areaExterna(outra) > 0)) return { ...r, externas };
+      const elemento = externas.find((x) => x.id === alvo)?.elemento;
+      const [primeira, outra] = externas.filter((x) => x.elemento === elemento);
+      if (!primeira || !outra || !(areaExterna(primeira) > 0 && areaExterna(outra) > 0)) {
+        return { ...r, externas };
+      }
       return {
         ...r,
         externas: externas.filter((x) => x !== outra).map((x) => {
@@ -756,7 +776,7 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       return {
         ...r,
         materiais: valor as RespostasGuia['materiais'],
-        respondidas: r.respondidas.filter((id) => id !== TINTA_CLIENTE),
+        respondidas: r.respondidas.filter((id) => id !== TINTA_CLIENTE && id !== TINTA_PROFISSIONAL),
       };
     case 'conserto-umidade':
       return { ...r, consertoAntes: valor === 'sim' };
@@ -770,10 +790,13 @@ const DO_DIAGNOSTICO = ['estado', 'parte', 'teto', 'parte-teto', 'cor', 'cor-nov
 /** Sobrou um cômodo só, e ele era diferente: o que se disse dele passa a ser o geral. */
 function unirComodoUnico(r: RespostasGuia): RespostasGuia {
   const [c, outro] = r.comodos;
-  if (!c?.diagnostico || outro) return r;
+  if (!c?.diagnostico || outro || r.respondidas.includes(TETO_GERAL + c.id)) return r;
   const dele = DO_DIAGNOSTICO.filter((nome) => r.respondidas.includes(`${nome}:${c.id}`));
   // Marcado como diferente mas ainda não descrito: vale o geral.
-  if (!dele.includes('estado') && !dele.includes('teto') && !umida(c.diagnostico)) return r;
+  if (
+    !dele.includes('estado') && !dele.includes('teto') &&
+    !umida(c.diagnostico) && c.teto !== 'umidade'
+  ) return r;
   const { diagnostico, teto, tetoParte, ...comodo } = c;
   const trocadas = new Set(dele.flatMap((nome) => [nome, `${nome}:${c.id}`]));
   return {
@@ -789,30 +812,55 @@ function unirComodoUnico(r: RespostasGuia): RespostasGuia {
 const umida = (d: Diagnostico | undefined | null): boolean =>
   d?.condicoes.some((x) => x.condicao === 'umidade') ?? false;
 
-/** Ao juntar ou separar as perguntas, a umidade acompanha o diagnóstico que passa a valer. */
-function preservarUmidade(antes: RespostasGuia, r: RespostasGuia): RespostasGuia {
-  if (!temInterno(r) || temParedesETetos(antes) === temParedesETetos(r)) return r;
-  if (temParedesETetos(antes)) {
-    const juntar = (d: Diagnostico | null): Diagnostico => {
-      const base = d ?? vazio();
-      if (umida(base)) return base;
-      return { ...base, condicoes: [...base.condicoes, { condicao: 'umidade', parte: 100 }] };
-    };
-    return {
-      ...r,
-      paredes: antes.teto === 'umidade' ? juntar(r.paredes) : r.paredes,
-      comodos: r.comodos.map((c) =>
-        c.diagnostico && umida(tetoDoComodo(antes, c))
-          ? { ...c, diagnostico: juntar(c.diagnostico) }
-          : c,
-      ),
-    };
+/** Com só o teto, ele ocupa a pergunta de estado. A outra superfície fica na resposta curta. */
+function trocarSuperficie(antes: RespostasGuia, r: RespostasGuia): RespostasGuia {
+  if (!temInterno(antes) || !temInterno(r)) return r;
+  if (antes.elementos.includes('paredes-internas') === r.elementos.includes('paredes-internas')) {
+    return r;
   }
-  if (!antes.elementos.includes('tetos')) return r;
+  const resumir = (
+    d: Diagnostico | null,
+    outra: Teto | null,
+  ): { teto: Teto | null; tetoParte?: Parte } => {
+    if (!d) return { teto: null };
+    if (umida(d)) return { teto: 'umidade' };
+    if (d.condicoes.every((x) => x.condicao === 'conservada')) return { teto: 'bom' };
+    for (const { condicao, parte } of d.condicoes) {
+      if (condicao === 'mofo' || condicao === 'descascando') {
+        return { teto: condicao, tetoParte: parte };
+      }
+    }
+    // O estado não cabe na resposta curta. Na dúvida, aguardar a confirmação pelos botões.
+    return { teto: outra === 'umidade' ? 'umidade' : null };
+  };
+  const geral = resumir(antes.paredes, antes.teto);
+  const voltamParedes = r.elementos.includes('paredes-internas');
+  const restaurar = (d: Diagnostico, teto: Teto | null): Diagnostico =>
+    voltamParedes && teto === 'bom'
+      ? { ...d, condicoes: [{ condicao: 'conservada', parte: 100 }] }
+      : d;
   return {
     ...r,
-    teto: umida(antes.paredes) ? 'umidade' : r.teto,
-    comodos: r.comodos.map((c) => (umida(c.diagnostico) ? { ...c, teto: 'umidade' } : c)),
+    paredes: antes.teto
+      ? restaurar(diagnosticoDoTeto(antes.teto, antes.tetoParte, antes.paredes ?? vazio()), antes.teto)
+      : null,
+    teto: geral.teto,
+    tetoParte: geral.tetoParte,
+    comodos: r.comodos.map((c) => {
+      if (!c.diagnostico) return c;
+      const local = resumir(c.diagnostico, c.teto ?? antes.teto);
+      return {
+        ...c,
+        diagnostico: restaurar(tetoDoComodo(antes, c), c.teto ?? antes.teto),
+        teto: local.teto ?? undefined,
+        tetoParte: local.tetoParte,
+      };
+    }),
+    respondidas: r.respondidas.filter((id) => {
+      if (id.startsWith(TETO_GERAL)) return false;
+      const [nome = '', alvo] = id.split(':');
+      return !DO_DIAGNOSTICO.includes(nome) || r.externas.some((a) => a.id === alvo);
+    }),
   };
 }
 
@@ -823,7 +871,7 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   const antes =
     r === depois ? anterior : { ...anterior, paredes: r.paredes, teto: r.teto };
   r = { ...r, elementos: r.elementos.filter((e) => cabeNoImovel(r.imovel, e)) };
-  r = preservarUmidade(antes, r);
+  r = trocarSuperficie(antes, r);
   const interno = temInterno(r);
   const externas = EXTERNOS.filter((e) => r.elementos.includes(e)).flatMap(
     (elemento): AreaExterna[] => {
@@ -844,12 +892,14 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   );
   const comodos = (interno ? r.comodos : []).map((x): Comodo => {
     const { diagnostico, teto, tetoParte, ...comodo } = x;
-    const diferente = diagnostico && (r.comodos.length > 1 || anterior.comodos.length === 1);
+    const diferente =
+      diagnostico && (r.comodos.length > 1 || anterior.comodos.length === 1 ||
+        r.respondidas.includes(TETO_GERAL + x.id));
     return {
       ...comodo,
       azulejoAteM: r.elementos.includes('paredes-internas') ? x.azulejoAteM : null,
       ...(diferente ? { diagnostico } : {}),
-      ...(diferente && teto && temParedesETetos(r) ? { teto, tetoParte } : {}),
+      ...(diferente && teto ? { teto, tetoParte } : {}),
     };
   });
   r = {
@@ -866,7 +916,7 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   // Fachada usa outro andaime: a resposta anterior não serve.
   const mudouFachada =
     antes.elementos.includes('fachada') !== r.elementos.includes('fachada');
-  const teto = interno && temParedesETetos(r) ? r.teto : null;
+  const teto = interno ? r.teto : null;
   r = {
     ...r,
     horasMoveis: r.moveis === 'poucos' || r.moveis === 'muitos' ? r.horasMoveis : null,
@@ -874,14 +924,21 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     teto,
     tetoParte: teto === 'mofo' || teto === 'descascando' ? r.tetoParte : undefined,
   };
+  const entrouUmidade = INTERNOS.some((e) =>
+    r.elementos.includes(e) && !antes.elementos.includes(e) && r.comodos.some((c) =>
+      umida(e === 'tetos' && temParedesETetos(r) ? tetoDoComodo(r, c) : c.diagnostico ?? r.paredes),
+    ),
+  );
   r = {
     ...r,
     horasBuracos: tem(r, 'buracos') ? r.horasBuracos : null,
-    consertoAntes: tem(r, 'umidade') && r.consertoAntes,
+    consertoAntes:
+      tem(r, 'umidade') && r.consertoAntes && (!temInterno(antes) || interno) && !entrouUmidade,
   };
 
   // Respostas que precisam ser dadas de novo.
   const refazer = new Set<string>(mudouFachada ? ['andaime'] : []);
+  if (antes.consertoAntes && !r.consertoAntes) refazer.add('conserto-umidade');
   for (const a of r.externas) {
     if (!(areaExterna(a) > 0)) refazer.add(`area:${a.id}`);
   }
@@ -925,8 +982,12 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
     respondidas: r.respondidas.filter(
       (id) =>
         id.startsWith(GERADO) ||
+        (id.startsWith(TETO_GERAL) && r.comodos.some((c) => c.teto && id === TETO_GERAL + c.id)) ||
+        (id.startsWith(MEDIDA_DITA) &&
+          [...r.comodos, ...r.externas].some((x) => id.startsWith(`${MEDIDA_DITA}${x.id}:`))) ||
         id.startsWith(EQUIPE_DITA) ||
         id === TINTA_CLIENTE ||
+        id === TINTA_PROFISSIONAL ||
         (id.startsWith(LADO_MEDIDO) &&
           r.comodos.some((c) => c.tamanho?.modo === 'olho' && id.startsWith(`${LADO_MEDIDO}${c.id}:`))) ||
         (validas.has(id) && !refazer.has(id)),
@@ -934,10 +995,19 @@ function limpar(anterior: RespostasGuia, depois: RespostasGuia): RespostasGuia {
   };
 }
 
-export function responder(r: RespostasGuia, id: string, valor: unknown): RespostasGuia {
+export function responder(
+  r: RespostasGuia,
+  id: string,
+  valor: unknown,
+  camposMedidos: string[] = ['todos'],
+): RespostasGuia {
   const p = perguntas(r, { perfil: null, temRegiao: false }).find((x) => x.id === id);
   if (!p) return r;
   const gravado = gravar(r, p, valor);
+  const medidas =
+    p.tipo === 'tamanho' || p.tipo === 'area'
+      ? camposMedidos.map((campo) => `${MEDIDA_DITA}${p.alvo}:${campo}`)
+      : [];
   // O conserto confirmado antes de aparecer outro foco não cobre o novo.
   const novaUmidade =
     r.consertoAntes &&
@@ -950,10 +1020,12 @@ export function responder(r: RespostasGuia, id: string, valor: unknown): Respost
       ...gravado.respondidas.filter(
         (x) =>
           x !== id &&
+          !(p.id.startsWith('teto:') && x === TETO_GERAL + p.alvo) &&
           !(novaUmidade && x === 'conserto-umidade') &&
           !(p.tipo === 'tamanho' && x.startsWith(`${LADO_MEDIDO}${p.alvo}:`)),
       ),
       id,
+      ...medidas,
     ],
   });
 }
@@ -1072,6 +1144,7 @@ export function respostaEmTexto(r: RespostasGuia, p: Pergunta): string {
       return r.andaime === 'nao' ? 'Não' : `Sim, ${decimal(r.andaime.meses)} mês(es)`;
     case 'materiais':
       if (r.respondidas.includes(TINTA_CLIENTE)) return 'O cliente compra tintas, vernizes e esmaltes';
+      if (r.respondidas.includes(TINTA_PROFISSIONAL)) return 'Eu compro tintas, vernizes e esmaltes';
       return escolha(r.materiais);
     case 'conserto-umidade':
       return r.consertoAntes ? 'Sim' : 'Não';

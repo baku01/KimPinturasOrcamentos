@@ -38,7 +38,7 @@ import {
   rolosDeFita,
   tudoAzulejado,
 } from './medidas';
-import { EQUIPE_DITA, GERADO, TINTA_CLIENTE } from './perguntas';
+import { EQUIPE_DITA, GERADO, MEDIDA_DITA, quemCompraTinta } from './perguntas';
 import type { Diagnostico, Peca, RespostasGuia } from './tipos';
 
 const FITA = 'sinapi:12815';
@@ -407,11 +407,13 @@ const idsDoGuia = (r: RespostasGuia): string[] => [
   'piso',
 ];
 
-/** Só os campos que mudaram no guia substituem os da edição avançada. */
-function mesclarAmbiente(atual: Ambiente, antes: Ambiente, novo: Ambiente): Ambiente {
+/** A medida repetida de propósito também prevalece sobre a edição avançada. */
+function mesclarAmbiente(atual: Ambiente, antes: Ambiente, novo: Ambiente, r: RespostasGuia): Ambiente {
   const a = antes.medidas;
   const m = atual.medidas;
   const n = novo.medidas;
+  const prefixo = MEDIDA_DITA + atual.id + ':';
+  const dita = (campo: string) => r.respondidas.includes(prefixo + campo);
   const pronto = { ...novo, nome: antes.nome === novo.nome ? atual.nome : novo.nome };
   if (a.tipo === n.tipo && m.tipo === n.tipo) {
     pronto.vaos = atual.vaos.flatMap((v) => {
@@ -430,18 +432,20 @@ function mesclarAmbiente(atual: Ambiente, antes: Ambiente, novo: Ambiente): Ambi
     });
     pronto.vaos.push(...novo.vaos.filter((v) => !antes.vaos.some((x) => x.id === v.id)));
   }
+  if (dita('todos')) return pronto;
   if (a.tipo === 'comodo' && m.tipo === 'comodo' && n.tipo === 'comodo') {
     pronto.medidas = {
       tipo: 'comodo',
-      comprimentoM: a.comprimentoM === n.comprimentoM ? m.comprimentoM : n.comprimentoM,
-      larguraM: a.larguraM === n.larguraM ? m.larguraM : n.larguraM,
-      peDireitoM: a.peDireitoM === n.peDireitoM ? m.peDireitoM : n.peDireitoM,
+      comprimentoM:
+        !dita('comprimentoM') && a.comprimentoM === n.comprimentoM ? m.comprimentoM : n.comprimentoM,
+      larguraM: !dita('larguraM') && a.larguraM === n.larguraM ? m.larguraM : n.larguraM,
+      peDireitoM: !dita('alturaM') && a.peDireitoM === n.peDireitoM ? m.peDireitoM : n.peDireitoM,
     };
   } else if (a.tipo === 'direto' && m.tipo === 'direto' && n.tipo === 'direto') {
     pronto.medidas = {
       tipo: 'direto',
-      paredesM2: a.paredesM2 === n.paredesM2 ? m.paredesM2 : n.paredesM2,
-      tetoM2: a.tetoM2 === n.tetoM2 ? m.tetoM2 : n.tetoM2,
+      paredesM2: !dita('paredesM2') && a.paredesM2 === n.paredesM2 ? m.paredesM2 : n.paredesM2,
+      tetoM2: !dita('tetoM2') && a.tetoM2 === n.tetoM2 ? m.tetoM2 : n.tetoM2,
     };
   } else if (JSON.stringify(a) === JSON.stringify(n)) pronto.medidas = m;
   return pronto;
@@ -482,7 +486,7 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
     novos.delete(a.id);
     if (!novo) return doGuia.has(a.id) ? [] : [a];
     const antigo = antes?.ambientes.find((x) => x.id === a.id);
-    return [antigo ? mesclarAmbiente(a, antigo, novo) : novo];
+    return [antigo ? mesclarAmbiente(a, antigo, novo, r) : novo];
   });
   let atual: Orcamento = { ...o, ambientes: [...mantidos, ...novos.values()] };
   // Antes de incluir serviços: os insumos novos já nascem com o fornecedor certo.
@@ -558,11 +562,9 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
   const insumos = atual.insumos.map((i) => {
     const tinta =
       tintaDeParedeOuTeto(i.id) || ['sinapi:7348', 'sinapi:7311', 'sinapi:10481'].includes(i.id);
-    const eraDoCliente = tinta && o.guia?.respondidas.includes(TINTA_CLIENTE);
-    const doCliente = tinta && r.respondidas.includes(TINTA_CLIENTE);
-    const antes = eraDoCliente ? 'cliente' : anterior;
+    const antes = tinta && o.guia ? quemCompraTinta(o.guia) : anterior;
     if (antigos.has(i.id) && (i.fornecedor ?? 'profissional') !== antes) return i;
-    return fornecedorDe(i, doCliente ? 'cliente' : escolha);
+    return fornecedorDe(i, tinta ? quemCompraTinta(r) : escolha);
   });
 
   // O perfil vale para o orçamento que começa; depois, quem manda é o que está nele.
@@ -589,7 +591,7 @@ export function montar(o: Orcamento, r: RespostasGuia, perfil: PerfilProfissiona
   pronto.guia = {
     ...r,
     respondidas: [
-      ...r.respondidas.filter((x) => !x.startsWith(GERADO)),
+      ...r.respondidas.filter((x) => !x.startsWith(GERADO) && !x.startsWith(MEDIDA_DITA)),
       ...chaves(pronto).map((k) => `${GERADO}${k}`),
     ],
     descartados: [...descartados],

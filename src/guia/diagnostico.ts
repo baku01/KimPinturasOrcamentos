@@ -31,14 +31,17 @@ export function diagnosticoDoTeto(
   return { ...SEM_DIAGNOSTICO, condicoes: [{ condicao: teto, parte: parte ?? 100 }] };
 }
 
-/** O teto que vale no cômodo: o dele, se é diferente e já respondeu; senão o geral. */
+export const TETO_GERAL = 'teto-geral:';
+
+/** Um problema dito para todos os tetos se soma ao que já era próprio do cômodo. */
 export function tetoDoComodo(r: RespostasGuia, c: Comodo): Diagnostico {
-  const proprio = c.diagnostico !== undefined && c.teto !== undefined;
-  return diagnosticoDoTeto(
-    proprio ? (c.teto ?? null) : r.teto,
-    proprio ? c.tetoParte : r.tetoParte,
-    c.diagnostico ?? r.paredes ?? SEM_DIAGNOSTICO,
-  );
+  const paredes = c.diagnostico ?? r.paredes ?? SEM_DIAGNOSTICO;
+  const geral = diagnosticoDoTeto(r.teto, r.tetoParte, paredes);
+  if (!c.diagnostico || !c.teto) return geral;
+  const local = diagnosticoDoTeto(c.teto, c.tetoParte, paredes);
+  if (!r.respondidas.includes(TETO_GERAL + c.id)) return local;
+  const outras = local.condicoes.filter((x) => !geral.condicoes.some((y) => y.condicao === x.condicao));
+  return { ...local, condicoes: [...outras, ...geral.condicoes] };
 }
 
 /** A cor escolhida só para o cômodo passa na frente da do diagnóstico; '' = definir depois. */
