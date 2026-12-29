@@ -7,7 +7,7 @@
 **Responda sobre a obra, veja quanto cobrar e mande a proposta do próprio celular.**
 
 Um aplicativo no navegador para quem pinta: serviços, materiais, prazo, preço e PDF para o cliente.
-Não tem cadastro nem servidor próprio, e os orçamentos ficam salvos no seu aparelho.
+Não tem cadastro nem servidor próprio: **tudo o que você salva fica só no seu aparelho.**
 
 [Como usar](#como-usar) · [Fazer um orçamento](#fazer-um-orçamento) · [Preço](#preço-equipe-e-prazo) · [Proposta](#proposta-e-lista-de-compras) · [Edição avançada](#edição-avançada) · [IA](#inteligência-artificial-opcional) · [Oficial ou estimativa](#o-que-é-oficial-e-o-que-é-estimativa) · [Privacidade](#privacidade) · [Problemas comuns](#problemas-comuns) · [Desenvolvimento](#desenvolvimento)
 
@@ -156,6 +156,22 @@ Antes de abrir a conversa, selecione a modalidade (empreita ou diária), informe
 
 O app escolhe o modelo pela etapa, sem chamada extra de IA. A cotação pode continuar enquanto você navega em outras telas do app ou troca de aba. Mantenha a aba aberta. A pesquisa compara a estimativa de prazo e consumo com o cálculo local, sem substituir quantidades automaticamente. O botão de notificação depende do suporte e da permissão do navegador.
 
+#### Enquanto a IA trabalha
+
+| Se você | O que acontece |
+| --- | --- |
+| Toca em **Parar** ou **Cancelar pedido** | O app fecha a conexão com o provedor e nada muda no orçamento. Na conversa, sua mensagem volta ao campo. |
+| Sai da conversa ou recarrega a página no meio de uma resposta | O pedido é encerrado e a mensagem volta ao campo, para enviar de novo. |
+| Muda de tela ou de aba durante a cotação | Ela continua. No fim, o título da aba avisa e, com permissão, chega uma notificação. |
+| Recarrega a página durante a cotação | O pedido se perde e o app avisa. Ele não repete sozinho: toque em **Cotar materiais**. |
+| Recarrega a página com a cotação pronta | Ela continua ali até você usar ou descartar os preços, ou fechar a aba. |
+| Fica sem internet | Depois de 15 segundos sem voltar, o app encerra o pedido. |
+| Exclui o orçamento | A cotação em andamento para na hora. |
+
+Nenhum pedido fica aberto para sempre: ele acaba com 5 minutos sem receber nada do provedor ou 20 minutos no total. O app nunca repete sozinho um pedido que falhou, com uma exceção: se o provedor recusar o formato da resposta, tenta mais uma vez em formato simples. Onde o navegador permite, a tela do celular não apaga enquanto a IA trabalha.
+
+O que o provedor já tinha gerado até a parada pode ser cobrado.
+
 | Provedor | Modelo | Esforço |
 | --- | --- | --- |
 | Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
@@ -185,6 +201,14 @@ Reserva, lucro, rendimento da equipe, dias e horas de trabalho se ajustam em **C
 Detalhes e fontes: [contrato do orçamento guiado](docs/orcamento-guiado.md) e [pesquisa](docs/pesquisa/).
 
 ## Privacidade
+
+**Os dados são salvos só no navegador do seu aparelho.** Não há conta, nuvem nem cópia em servidor.
+
+| O que | Até quando fica no aparelho |
+| --- | --- |
+| Orçamentos, rascunhos, conversas, perfil, local de saída e veículo | Até você excluir ou limpar os dados do navegador |
+| Chave de IA | Até fechar a aba; com **Lembrar neste aparelho**, até você apagar |
+| Mensagem ainda não enviada ou sem resposta, e cotação que você ainda não usou | Até fechar a aba |
 
 No app, abra **Privacidade e fontes** no menu para ver onde os dados são
 enviados, as fontes dos preços e as licenças. Nas buscas por localização,
@@ -223,6 +247,7 @@ A conversa fica neste navegador com o rascunho e o orçamento salvo. Ao excluir 
 | A localização foi negada ou não respondeu | Use o CEP, ou digite cidade e estado e toque em **Usar cidade**. |
 | **Total parcial** ou **Gerar PDF** desativado | Complete a medida da superfície indicada. Se faltar preço, veja **Antes da proposta**. Informe o preço ou toque em **O cliente compra** ou **Já tenho**. Na edição avançada, use **Resolver** no **Resumo**. |
 | Nenhuma loja encontrada | Aumente o **Raio da busca**. O resultado depende do que está no OpenStreetMap. |
+| **A IA demorou demais para responder** | O provedor parou de mandar dados e o app encerrou o pedido. Sua mensagem voltou ao campo: envie de novo. |
 | **Rascunho não guardado** | O aparelho está sem espaço ou bloqueou o armazenamento. Salve ou gere o PDF antes de sair. |
 | Não foi possível carregar o gerador de PDF | Recarregue o aplicativo e tente de novo. |
 | O WhatsApp abre sem número | Deixe em **Contato do cliente** um só telefone, com DDD. |
