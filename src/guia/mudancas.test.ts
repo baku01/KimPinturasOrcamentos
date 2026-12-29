@@ -8,7 +8,13 @@ import { aplicarRegiao, novoOrcamento } from '../padroes';
 import { gerarPdf, gerarPdfLista, montarDocumento } from '../pdf';
 import type { Orcamento, PerfilProfissional, Servico } from '../tipos';
 import { pinturaDoComodo } from './diagnostico';
-import { filaDaEntrevista, marcarPesquisa, pesquisaFeita, pular } from './entrevista';
+import {
+  filaDaEntrevista,
+  marcarPesquisa,
+  pesquisaFeita,
+  pular,
+  supostasDoPulo,
+} from './entrevista';
 import { montar } from './montar';
 import { aplicarMudancas, lerMudancas, mudanca, obraParaIA, type Mudanca } from './mudancas';
 import { PULADA, novasRespostas, perguntas, proxima, responder, respostaEmTexto } from './perguntas';
@@ -238,7 +244,8 @@ describe('entrevista', () => {
     const o = casa(estado(['umidade', 'buracos']), cor({ transicao: 'viva' }));
     const ids = filaDaEntrevista(o, perfil).map((p) => p.id);
     expect(ids).toEqual([
-      'imovel', 'vaos:quarto-1', 'vaos:sala-1', 'parte', 'moveis', 'proteger', 'execucao', 'materiais',
+      'imovel', 'elementos', 'vaos:quarto-1', 'vaos:sala-1', 'parte', 'moveis', 'proteger',
+      'execucao', 'materiais',
     ]);
   });
 
@@ -339,11 +346,132 @@ describe('entrevista', () => {
     expect(fila({ ...casa(), guia: undefined })).toEqual([]);
   });
 
-  it('marcar a pesquisa nunca cria um guia', () => {
+  it('marcar a pesquisa só cria um guia se não há serviços', () => {
     const avancado = { ...casa(), guia: undefined };
     expect(marcarPesquisa(avancado)).toBe(avancado);
-    const vazio = novo();
-    expect(marcarPesquisa(vazio)).toBe(vazio);
+    // "Desfazer" a primeira mensagem volta a um orçamento sem guia: a marca não pode sumir.
+    expect(pesquisaFeita(marcarPesquisa(novo()))).toBe(true);
+  });
+
+  const comPulo = (o: Orcamento, ids: string[]): Orcamento =>
+    montar(o, pular(o.guia ?? novasRespostas(), ids), perfil);
+  const idsDa = (o: Orcamento) => filaDaEntrevista(o, perfil).map((p) => p.id);
+
+  it('com ajudante sem diária, a fila pergunta a diária dele até responder ou pular', () => {
+    const o = casa(equipe({ ajudantes: 1 }));
+    expect(filaDaEntrevista(o, perfil).find((p) => p.id === 'perfil-ajudante')).toMatchObject({
+      texto: 'Qual a diária do ajudante?', opcoes: [],
+    });
+    const dita = aplicar([equipe({ diariaAjudanteReais: 90 })], o).orcamento;
+    expect(idsDa(dita)).not.toContain('perfil-ajudante');
+    const fora = comPulo(o, ['perfil-ajudante']);
+    expect(idsDa(fora)).not.toContain('perfil-ajudante');
+    expect(calcular(fora).pendencias.map((p) => p.itemId)).toContain('ajudante');
+    expect(supostasDoPulo(o.guia ?? novasRespostas(), ['perfil-ajudante'])).toEqual([]);
+  });
+
+  it('pergunta um gasto por vez, aceita zero e pula os dois que faltarem', () => {
+    const gastos = (o: Orcamento) =>
+      filaDaEntrevista(o, null).filter((p) => p.id === 'perfil-gastos').map((p) => p.texto);
+    const transporte = 'Quanto gasta por dia com transporte?';
+    const alimentacao = 'E com alimentação, quanto por dia?';
+    expect(gastos(novo())).toEqual([transporte]);
+    const um = aplicarMudancas(novo(), [equipe({ transporteReais: 0 })], semPerfil).orcamento;
+    expect(gastos(um)).toEqual([alimentacao]);
+    const dois = aplicarMudancas(um, [equipe({ alimentacaoReais: 30 })], semPerfil).orcamento;
+    expect(gastos(dois)).toEqual([]);
+
+    const guia = um.guia ?? novasRespostas();
+    expect(supostasDoPulo(guia, ['perfil-gastos'])).toEqual(['sem gasto com alimentação']);
+    expect(gastos({ ...um, guia: pular(guia, ['perfil-gastos']) })).toEqual([]);
+    expect(gastos({ ...novo(), guia: pular(novasRespostas(), ['perfil-gastos']) })).toEqual([]);
+    // O formulário dos botões responde os dois de uma vez.
+    expect(gastos({ ...um, guia: responder(guia, 'perfil-gastos', null) })).toEqual([]);
+  });
+
+  it('a cor pulada continua pulada quando o cômodo ganha um estado só dele', () => {
+    const o = comPulo(aplicar([medido('quarto', 3, 3)]).orcamento, ['cor']);
+    const descascando = estado(['descascando'], { comodo: 'quarto', parte: '25' });
+    const depois = aplicar([descascando], o).orcamento;
+    expect(idsDa(depois).filter((id) => id.startsWith('cor'))).toEqual([]);
+  });
+
+  it('o pulado no cômodo continua pulado quando ele vira o único, pelos botões', () => {
+    const o = casa(estado(['conservada'], { comodo: 'sala' }));
+    const guia = pular(o.guia ?? novasRespostas(), ['cor:sala-1']);
+    const so = responder(guia, 'comodos', { sala: 1 });
+    expect(so.respondidas).toContain(PULADA + 'cor');
+  });
+
+  it('pular antes de tirar outro cômodo acerta o cômodo certo', () => {
+    const tres = aplicar([comodo('quarto', { quantidade: 3 })]).orcamento;
+    const o = comPulo(tres, ['tamanho:quarto-2']);
+    const dois = aplicar([comodo('quarto', { acao: 'tirar', nome: 'Quarto 1' })], o).orcamento;
+    expect(idsDa(dois)).not.toContain('tamanho:quarto-1');
+    expect(idsDa(dois)).toContain('tamanho:quarto-2');
+  });
+
+  it('o pulo diz tudo o que assumiu e mexe no preço, junto por assunto', () => {
+    const entram = [comodo('quarto'), comodo('cozinha')];
+    const o = aplicarMudancas(novo(), entram, semPerfil).orcamento;
+    const guia = o.guia ?? novasRespostas();
+    const ids = fila(o);
+    const supostas = supostasDoPulo(guia, ids);
+    const esperadas = [
+      'vai pintar só paredes de dentro',
+      'Quarto: tamanho no olho (quarto médio)',
+      'Cozinha: tamanho no olho (cozinha média)',
+      '1 porta e 1 janela em cada cômodo',
+      'Cozinha: sem azulejo',
+      'paredes em bom estado',
+      'cor parecida com a de hoje (2 demãos)',
+      'lugar sem móveis',
+      'sem proteção de piso',
+      'acesso normal',
+      'sem ajudante',
+      'sem gasto com transporte e alimentação',
+      'você compra o material',
+    ];
+    expect(supostas).toEqual(expect.arrayContaining(esperadas));
+    expect(supostas).toHaveLength(esperadas.length);
+    expect(supostasDoPulo(pular(guia, ids), ids)).toEqual([]);
+
+    const dentro = responder(novasRespostas(), 'elementos', ambos.incluir);
+    const teto = responder(dentro, 'comodos', { sala: 1 });
+    const fachada = responder(teto, 'elementos', [...ambos.incluir, 'fachada']);
+    expect(supostasDoPulo(fachada, ['teto', 'andaime'])).toEqual([
+      'teto em bom estado',
+      'sem andaime',
+    ]);
+  });
+
+  it('só o pé-direito não responde o tamanho, nem desfaz o pulo', () => {
+    const altura = aplicar([comodo('quarto', { alturaM: 2.6 })]).orcamento;
+    expect(idsDa(altura)).toContain('tamanho:quarto-1');
+    const porte = aplicar([comodo('quarto', { porte: 'grande', alturaM: 2.6 })]).orcamento;
+    expect(idsDa(porte)).not.toContain('tamanho:quarto-1');
+    const mudarAltura = comodo('quarto', { acao: 'mudar', alturaM: 2.8 });
+    expect(idsDa(aplicar([mudarAltura], porte).orcamento)).not.toContain('tamanho:quarto-1');
+    const pulado = comPulo(aplicar([comodo('quarto')]).orcamento, ['tamanho:quarto-1']);
+    expect(idsDa(aplicar([mudarAltura], pulado).orcamento)).not.toContain('tamanho:quarto-1');
+  });
+
+  it('citar cômodos não responde o que pintar; dizer ou pular responde', () => {
+    const o = aplicar([comodo('quarto'), comodo('sala')], novo()).orcamento;
+    expect(o.guia?.elementos).toEqual(['paredes-internas']);
+    expect(fila(o)).toContain('elementos');
+    const paredes = { ...ambos, incluir: ['paredes-internas' as const] };
+    expect(fila(aplicar([paredes], o).orcamento)).not.toContain('elementos');
+    expect(fila(aplicar([portas], o).orcamento)).not.toContain('elementos');
+    const pulado = { ...o, guia: pular(o.guia ?? novasRespostas(), ['elementos']) };
+    expect(fila(pulado)).not.toContain('elementos');
+  });
+
+  it('a equipe dita num orçamento avançado não abre a entrevista', () => {
+    const avancado = { ...casa(), guia: undefined };
+    const dito = aplicar([equipe({ diariaReais: 300 })], avancado).orcamento;
+    expect(dito.guia).toBeDefined();
+    expect(filaDaEntrevista(dito, perfil)).toEqual([]);
   });
 
   it('a marca preserva a conta e a lista de compras com ou sem guia', () => {

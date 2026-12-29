@@ -19,12 +19,14 @@ import {
   CONDICOES,
   EQUIPE_DITA,
   ESTADO_PERDIDO,
+  GASTO_EM_ABERTO,
   LADO_MEDIDO,
   PULADA,
   TINTA_CLIENTE,
   TINTA_PROFISSIONAL,
   marcadasDoEstado,
   novasRespostas,
+  perguntas,
   quemCompraTinta,
   responder,
   tamanhoEmTexto,
@@ -708,10 +710,15 @@ function medirComodo(p: Passo, id: string, m: De<'comodo'>): void {
   if (tamanho) {
     const campos = ['comprimentoM', 'larguraM', 'alturaM', 'paredesM2', 'tetoM2'] as const;
     const ditos = campos.filter((campo) => m[campo] !== null);
+    const eraAssim = p.r.respondidas.filter(
+      (x) => x === `tamanho:${id}` || x === `${PULADA}tamanho:${id}`,
+    );
     p.r = responder(p.r, `tamanho:${id}`, tamanho, ditos);
-    // A referência média já permite calcular, mas a pessoa ainda não disse o tamanho.
-    if (!ditos.length && m.porte === null) {
-      p.r = { ...p.r, respondidas: p.r.respondidas.filter((x) => x !== `tamanho:${id}`) };
+    // A referência média já permite calcular, mas a pessoa ainda não disse o tamanho,
+    // nem quando disse só o pé-direito.
+    if (m.porte === null && ditos.every((campo) => campo === 'alturaM')) {
+      const resto = p.r.respondidas.filter((x) => x !== `tamanho:${id}`);
+      p.r = { ...p.r, respondidas: [...resto, ...eraAssim] };
     }
     const marca = lado ? prefixo + lado : m.porte === null ? medido : undefined;
     if (tamanho.modo === 'olho' && marca) {
@@ -769,7 +776,12 @@ function completar(p: Passo, tipo: TipoComodo, total: number): boolean {
     return false;
   }
   if (!p.r.elementos.some((e) => e === 'paredes-internas' || e === 'tetos')) {
+    const dito = p.r.respondidas.includes('elementos');
     garantir(p, 'paredes-internas');
+    // Paredes presumidas não respondem "O que vai pintar?".
+    if (!dito) {
+      p.r = { ...p.r, respondidas: p.r.respondidas.filter((x) => x !== 'elementos') };
+    }
   }
   if (total > doTipo(p, tipo).length) {
     gravar(p, 'comodos', { ...contar(p.r.comodos), [tipo]: total });
@@ -1036,10 +1048,14 @@ function separar(p: Passo, id: string): void {
   const proprias = ['estado', 'parte', 'cor', 'cor-nova']
     .filter((nome) => p.r.respondidas.includes(nome))
     .map((nome) => `${nome}:${id}`);
+  // O que foi pulado no geral continua pulado no cômodo, inclusive o teto.
+  const puladas = ['estado', 'parte', 'teto', 'parte-teto', 'cor']
+    .filter((nome) => p.r.respondidas.includes(PULADA + nome))
+    .map((nome) => `${PULADA}${nome}:${id}`);
   p.r = {
     ...p.r,
     comodos: p.r.comodos.map((c) => (c.id === id ? { ...c, diagnostico } : c)),
-    respondidas: [...p.r.respondidas, ...proprias],
+    respondidas: [...p.r.respondidas, ...proprias, ...puladas],
   };
   if (p.r.comodos.length > 1) {
     gravar(p, 'diferente', p.r.comodos.filter((c) => c.diagnostico).map((c) => c.id));
@@ -1396,13 +1412,38 @@ function mudarEquipe(p: Passo, m: De<'equipe'>, perfil: PerfilProfissional): voi
     ...(comAjudante ? ['perfil-ajudante'] : []),
     ...(comGastos ? ['perfil-gastos'] : []),
   ].filter((id) => !guia.respondidas.includes(id));
+  // A conversa pergunta um gasto por vez: anota qual dos dois a pessoa ainda não disse.
+  const antes = guia.respondidas;
+  const nuncaDito =
+    !antes.includes('perfil-gastos') &&
+    perguntas(guia, { perfil: temPerfil ? perfil : null, temRegiao: false }).some(
+      (q) => q.id === 'perfil-gastos',
+    );
+  const emAberto = (
+    [
+      ['transporte', m.transporteReais],
+      ['alimentacao', m.alimentacaoReais],
+    ] as const
+  )
+    .filter(
+      ([gasto, dito]) =>
+        dito === null &&
+        !antes.includes(PULADA + 'perfil-gastos') &&
+        (nuncaDito || antes.includes(GASTO_EM_ABERTO + gasto)),
+    )
+    .map(([gasto]) => GASTO_EM_ABERTO + gasto);
   const marcas = [
     EQUIPE_DITA,
     ...cobertas.flatMap((id) => (temPerfil ? [id, `${EQUIPE_DITA}:${id}`] : [id])),
   ].filter((id) => !guia.respondidas.includes(id));
   const respondidas = [
-    ...guia.respondidas.filter((x) => !cobertas.some((id) => x === PULADA + id)),
+    ...antes.filter(
+      (x) =>
+        !cobertas.some((id) => x === PULADA + id) &&
+        !(comGastos && x.startsWith(GASTO_EM_ABERTO)),
+    ),
     ...marcas,
+    ...(comGastos ? emAberto : []),
   ];
   p.o = { ...p.o, versao: 2, equipe, guia: { ...guia, respondidas } };
 
