@@ -1,10 +1,12 @@
-// Só fotos e PDFs, para conferência visual: nada aqui julga a aparência. Saem em
+// Fotos, PDFs e verificações de layout. Os artefatos saem em
 // test-results/telas/, que o CI guarda como o artefato "telas".
 import { join } from 'node:path';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import type { Orcamento } from '../src/tipos';
 import {
+  ELEMENTOS_DA_OBRA,
   ORIGEM,
+  PRIMEIRA_PERGUNTA_DA_OBRA,
   abrirHistorico,
   baixarPdf,
   barra,
@@ -16,6 +18,7 @@ import {
   historico,
   linkDoMenu,
   menu,
+  naoEncoberto,
   salvarSimples,
   secao,
   tabAte,
@@ -370,4 +373,118 @@ test('fotos do roteiro de um portão por botões em 390 px', async ({ page }, in
   });
   await expect(resultado(page)).toBeVisible();
   await fotografar(page, info, 'portao-resultado', { inteira: true });
+});
+
+test.describe('primeira pergunta no celular em pé', () => {
+  test.use({ hasTouch: true });
+
+  test('opções inteiras, alcançáveis por toque e com letra ampliada', async ({ page }, info) => {
+    test.skip(info.project.name !== 'computador', 'um navegador basta para conferir e fotografar');
+    await comPerfil(page);
+    const turno = perguntaAtiva(page);
+    const continuar = botao(turno, 'Continuar');
+    const ultima = botao(turno, 'Outra coisa');
+    const acoes = turno.locator('form > .acoes');
+
+    const esperarLayout = async () => {
+      await page.evaluate(async () => { await document.fonts.ready; });
+      await expect.poll(() => turno.evaluate(async (el) => {
+        const medir = () => {
+          const rodape = document.querySelector<HTMLElement>('.conversa .rodape');
+          const raiz = document.documentElement;
+          if (!rodape || raiz.style.getPropertyValue('--barra') !== `${rodape.offsetHeight}px`) {
+            return null;
+          }
+          const caixas = [el, rodape, ...el.querySelectorAll('button')].map((alvo) => {
+            const { x, y, width, height } = alvo.getBoundingClientRect();
+            return [x, y, width, height];
+          });
+          return JSON.stringify([window.scrollY, raiz.scrollHeight, caixas]);
+        };
+        const quadro = () => new Promise<ReturnType<typeof medir>>((pronto) => {
+          requestAnimationFrame(() => pronto(medir()));
+        });
+        const antes = await quadro();
+        return antes !== null && antes === (await quadro());
+      }), { message: 'geometria da primeira pergunta estável entre dois quadros' }).toBe(true);
+    };
+
+    const abrir = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      await page.goto('./');
+      await expect(turno.getByRole('heading', { name: PRIMEIRA_PERGUNTA_DA_OBRA, exact: true }))
+        .toHaveAttribute('id', 'pergunta-elementos');
+      await expect(turno.getByRole('button', { pressed: false })).toHaveCount(11);
+      await expect(barra(page)).toContainText('0 respondidas');
+      await esperarLayout();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    };
+
+    const inteiroELivre = async (alvo: Locator) => {
+      await expect(alvo).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => alvo.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const pontos = [[0.5, 0.5], [0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75]] as const;
+        return pontos.every(([dx, dy]) =>
+          el.contains(document.elementFromPoint(x + dx * width, y + dy * height)),
+        );
+      }), { message: `${alvo.toString()} descoberto` }).toBe(true);
+    };
+
+    await abrir(390, 844);
+    await fotografar(page, info, 'primeira-pergunta-390');
+    for (const nome of ELEMENTOS_DA_OBRA) {
+      const opcao = botao(turno, nome);
+      await naoEncoberto(page, opcao);
+      await inteiroELivre(opcao);
+      const [cartao, faixa, topo] = await Promise.all([
+        opcao.boundingBox(), acoes.boundingBox(), page.locator('header.topo').boundingBox(),
+      ]);
+      if (!cartao || !faixa || !topo) throw new Error(`Não foi possível medir ${nome}`);
+      expect(cartao.height, nome).toBeGreaterThanOrEqual(44);
+      expect(cartao.y, nome).toBeGreaterThanOrEqual(topo.y + topo.height);
+      expect(cartao.y + cartao.height, nome).toBeLessThanOrEqual(faixa.y);
+    }
+    await naoEncoberto(page, continuar);
+    await inteiroELivre(continuar);
+    await inteiroELivre(barra(page));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+    await abrir(360, 640);
+    await fotografar(page, info, 'primeira-pergunta-360');
+    await expect.poll(() => acoes.evaluate((faixa) => {
+      const { top, bottom } = faixa.getBoundingClientRect();
+      return Array.from(faixa.parentElement?.querySelectorAll('.escolha') ?? []).some((opcao) => {
+        const caixa = opcao.getBoundingClientRect();
+        const inicio = Math.max(top, caixa.top);
+        const fim = Math.min(bottom, caixa.bottom);
+        return inicio < fim && faixa.contains(
+          document.elementFromPoint(caixa.x + caixa.width / 2, (inicio + fim) / 2),
+        );
+      });
+    }), { message: 'parte da lista passa atrás da faixa de Continuar em 360 × 640' }).toBe(true);
+    await ultima.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await naoEncoberto(page, ultima);
+    await inteiroELivre(ultima);
+    await ultima.tap();
+    await expect(ultima).toHaveAttribute('aria-pressed', 'true');
+    await expect(continuar).toBeEnabled();
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    const fonte = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)))
+      .toBe(2 * fonte);
+    await esperarLayout();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(320);
+    for (const nome of ELEMENTOS_DA_OBRA) {
+      const opcao = botao(turno, nome);
+      const { scrollWidth, clientWidth } = await opcao.evaluate((el) => ({
+        scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+      }));
+      expect(scrollWidth, nome).toBeLessThanOrEqual(clientWidth);
+    }
+  });
 });
