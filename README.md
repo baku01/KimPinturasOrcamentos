@@ -128,7 +128,7 @@ Toque em **Abrir na edição avançada**, no resultado, ou em **Orçamentos → 
 
 ## Inteligência artificial (opcional)
 
-Em **Configurações → IA (opcional)**, escolha o provedor e o modelo, cole sua chave de API e toque em **Guardar chave**.
+Em **Configurações → IA (opcional)**, escolha o provedor, cole sua chave de API e toque em **Guardar chave**.
 
 1. A conversa abre perguntando o tipo de imóvel. A IA pergunta uma coisa por vez: toque numa resposta pronta ou em **Não sei**, ou escreva do seu jeito. Quem quiser conta tudo de uma vez. **O app decide o que falta perguntar e faz a conta.**
 2. Confira o que entrou no orçamento em **Anotei** e o que foi assumido em **Supus**. Para corrigir, escreva de novo ou toque em **Desfazer**. **Fechar com o que já tem** pula o resto; o que não tem valor comum, como a sua diária, fica pendente. Você pode **Responder por botões** e **Voltar à conversa** no mesmo orçamento.
@@ -137,10 +137,12 @@ Em **Configurações → IA (opcional)**, escolha o provedor e o modelo, cole su
 
 Na edição avançada, informe a região e um ambiente. Preencha **Descrição do serviço para a IA** e toque em **Pedir sugestão à IA**. Confira serviços, extras e preços na **Prévia da sugestão** antes de tocar em **Aplicar sugestão**.
 
-| Provedor | Modelos (o primeiro é o padrão) |
-| --- | --- |
-| Anthropic | `claude-sonnet-5-6`, `claude-opus-5-6` |
-| OpenAI | `gpt-6.2-sol`, `gpt-6-luna` |
+O modelo é fixo em cada provedor:
+
+| Provedor | Modelo | Esforço |
+| --- | --- | --- |
+| Anthropic | Sonnet 5.6 (`claude-sonnet-5-6`) | alto |
+| OpenAI | GPT-6.3-Astra (`gpt-6.3-astra`) | alto |
 
 - Cada mensagem, cotação (inclusive a que começa sozinha) ou sugestão usa sua chave e pode gerar cobrança na sua conta do provedor.
 - **Chave:** por padrão dura até fechar a aba; com **Lembrar neste aparelho**, fica no navegador.

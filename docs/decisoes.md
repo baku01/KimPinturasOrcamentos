@@ -23,9 +23,16 @@ O resto daqueles documentos continua valendo.
    lucro" = total − custo direto. A tela mostra os três separados.
 8. **Sugestão da IA na edição avançada:** a partir da descrição e dos ambientes, escolhe serviços do
    catálogo e procura preços. Nada é aplicado sem o usuário aceitar.
-9. **Modelos:** Anthropic `claude-sonnet-5-6` (padrão) e `claude-opus-5-6`; OpenAI
-   `gpt-6.2-sol` (padrão) e `gpt-6-luna`. Sem `fallbacks`, para não cobrar outro modelo.
-   Rótulo: "OpenAI (mesma chave de API do Codex)".
+9. **Modelos:** fixos, um por provedor, a pedido do usuário (29/12/2026): Anthropic Sonnet 5.6
+   (`claude-sonnet-5-6`) e OpenAI GPT-6.3-Astra (`gpt-6.3-astra`), os dois com esforço alto em
+   toda chamada (conversa, cotação e sugestão). Um modelo gravado antes na configuração é
+   ignorado. O gravado mantém o campo `modelos`, com os dois ids fixos, para uma aba ainda na
+   versão anterior conseguir ler. Sem `fallbacks`, para não cobrar outro modelo. Rótulo: "OpenAI".
+   Limite de saída: 32.000 tokens na conversa e 64.000 na cotação e na sugestão, porque o
+   raciocínio no esforço alto gasta mais e uma resposta cortada é paga e perdida.
+   Custo por milhão de tokens (entrada/saída): `gpt-6.3-astra` US$ 8/40, contra US$ 2/10 do
+   `gpt-6.2-sol` usado antes; Sonnet 5.6 segue US$ 2/10. O esforço alto gasta mais tokens de
+   saída e demora mais (não medido).
 10. **Cópia de segurança:** exportar e importar orçamentos em JSON, sem chaves nem conversas.
 11. **CI:** `ci.yml` em `push` de qualquer branch e `workflow_dispatch`; publicação só na
     `main`. `lockfile.yml` em `push` que altere `package.json` e em `workflow_dispatch`.
@@ -46,7 +53,6 @@ O resto daqueles documentos continua valendo.
     `loja` são mantidos.
 16. **Item inválido da IA** é descartado sozinho e contado nos avisos; o resto da resposta,
     já cobrada, é aproveitado.
-    Limite de saída: 32.000 tokens nos dois provedores (substitui 16.000 da arquitetura).
     A IA não altera preço de extra com unidade própria nem do deslocamento.
 17. **Extras:** `Extra` tem `catalogoId?` e `unidade?`, opcionais.
 18. **Deslocamento (R13):** km de ida e volta = distância em linha reta × 1,3 × 2,

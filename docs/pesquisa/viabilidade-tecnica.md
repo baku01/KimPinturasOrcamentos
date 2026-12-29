@@ -104,6 +104,8 @@ testada (sem chave).
 a API pelo backend [9][10]; este projeto não tem backend, então o risco é assumido e
 mitigado (ver `arquitetura.md`).
 
+**29/12/2026:** a pedido do usuário, a escolha de modelos (dos dois provedores) mudou; vale `docs/decisoes.md`, item 9.
+
 **Modelos** (preço por milhão de tokens, entrada/saída) [11]:
 
 | Modelo | Preço | Uso no app |

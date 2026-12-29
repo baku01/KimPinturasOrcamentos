@@ -18,7 +18,7 @@ entre completo e simples, escolher o simples.
 | R4 | Orçamento por região | Localização por GPS (com permissão) ou por CEP/cidade digitados; negar o GPS não bloqueia o uso |
 | R5 | Lojas da região | Lista lojas de tinta e material de construção próximas, com distância e site quando a fonte informar; ausência de site é mostrada como tal, nunca inventada |
 | R6 | Preços com procedência | Na tela, todo preço exibe origem (loja/URL, tabela de referência, IA ou digitado) e data; no PDF, não; nenhum preço de exemplo é apresentado como real; o usuário pode editar qualquer preço |
-| R7 | IA opcional, Anthropic e OpenAI (Codex) | O usuário escolhe o provedor e informa a própria chave; a IA monta o orçamento a partir da região, das lojas e dos preços achados; a resposta é validada por esquema e os totais são recalculados pela aplicação; sem chave, o app continua útil |
+| R7 | IA opcional, Anthropic e OpenAI | O usuário escolhe o provedor e informa a própria chave; a IA monta o orçamento a partir da região, das lojas e dos preços achados; a resposta é validada por esquema e os totais são recalculados pela aplicação; sem chave, o app continua útil |
 | R8 | Segurança da chave | A chave só é enviada ao provedor escolhido; não vai para PDF, exportação, URL ou logs; por padrão dura só a sessão, guardar no aparelho é opção explícita; há botão de apagar e aviso de risco |
 | R9 | Salvar ou excluir | Depois de gerado, o orçamento pode ser salvo ou descartado; os salvos podem ser reabertos, editados e excluídos com confirmação |
 | R10 | PDF com detalhamento | PDF gerado no navegador com cliente, ambientes, serviços, total, e quantidades e preços se a pessoa ligar o detalhamento (R20), validade e condições; totais idênticos aos da tela; acentos corretos |

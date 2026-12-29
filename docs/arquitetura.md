@@ -156,7 +156,7 @@ export function excluir(id: string): void;
 export function lerRascunho(): Orcamento | null;     // sessionStorage
 export function gravarRascunho(o: Orcamento | null): void;
 
-export interface Config { provedor: Provedor | null; modelos: Record<Provedor, string> }
+export interface Config { provedor: Provedor | null }   // modelo fixo, fora do tipo
 export function lerConfig(): Config;
 export function salvarConfig(c: Config): void;
 
@@ -169,6 +169,8 @@ export function chaveLembrada(p: Provedor): boolean;
 Chaves com prefixo `orc:v1:`. Leitura validada com zod; item corrompido é ignorado e
 avisado, não apagado. Chave em `sessionStorage`; `localStorage` só com "lembrar neste
 aparelho". A chave nunca faz parte de `Orcamento` nem de `Config`.
+A configuração gravada mantém o campo `modelos`, com os dois ids fixos, para uma aba ainda na
+versão anterior conseguir ler.
 
 ### 4.3 Região e lojas
 
@@ -218,7 +220,7 @@ export function pedirSugestao(a: { provedor: Provedor; chave: string; modelo: st
 export function aplicarSugestao(o: Orcamento, s: Sugestao, p: Provedor, hoje: string): Orcamento; // pura
 export class ErroIA extends Error { codigo: 'chave' | 'permissao' | 'saldo' | 'limite' |
   'indisponivel' | 'rede' | 'recusa' | 'resposta_invalida' | 'cancelado' }
-export const MODELOS: Record<Provedor, string[]>;       // primeiro = padrão
+export const MODELO: Record<Provedor, { id: string; nome: string }>; // fixo por provedor
 ```
 
 - `montarPedido` **não** inclui nome ou contato do cliente nem nomes de ambientes.
@@ -238,9 +240,9 @@ export const MODELOS: Record<Provedor, string[]>;       // primeiro = padrão
 ```ts
 new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 0 })
 client.beta.messages.stream({
-  model, max_tokens: 16000,
+  model, max_tokens: 64000,
   betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-  output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+  output_config: { effort: 'high', format: { type: 'json_schema', schema } },
   tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: 6,
     allowed_callers: ['direct'],
     user_location: { type: 'approximate', city, region, country: 'BR' } }],
@@ -251,23 +253,24 @@ client.beta.messages.stream({
 Passar o esquema cru (não `zodOutputFormat`/`parse()`). Depois de `finalMessage()`:
 `pause_turn` → reenviar (no máximo 2 vezes); `refusal`, `max_tokens`,
 `schema_enforcement_failed` → erro, sem usar o conteúdo; `end_turn` → último bloco
-`text`. URLs vêm de `web_search_tool_result`. Modelos: `claude-opus-5-6`,
-`claude-sonnet-5-6`. O `fallbacks` pode cobrar o preço de outro modelo; retirar se o
+`text`. URLs vêm de `web_search_tool_result`. Modelo fixo: `claude-sonnet-5-6`, esforço
+alto. O `fallbacks` pode cobrar o preço de outro modelo; retirar se o
 usuário não quiser.
 
 **OpenAI** (`openai.ts`): `POST https://api.openai.com/v1/responses` com
-`Authorization: Bearer`, limite de 5 min:
+`Authorization: Bearer`, limite de 20 min:
 
 ```json
-{ "model": "gpt-6.2-sol", "store": false, "max_output_tokens": 16000, "max_tool_calls": 6,
+{ "model": "gpt-6.3-astra", "store": false, "max_output_tokens": 64000, "max_tool_calls": 6,
+  "reasoning": { "effort": "high" },
   "tools": [{ "type": "web_search", "user_location": { "type": "approximate", "country": "BR", "city": "…", "region": "…" } }],
   "include": ["web_search_call.action.sources"],
   "text": { "format": { "type": "json_schema", "name": "orcamento", "strict": true, "schema": {} } },
   "instructions": "…", "input": "…" }
 ```
 
-`status: "incomplete"` ou parte `refusal` → erro. Modelos: `gpt-6.2-sol`, `gpt-6-luna`.
-Nenhum modelo Codex.
+`status: "incomplete"` ou parte `refusal` → erro. Modelo fixo: `gpt-6.3-astra`, esforço
+alto. Nenhum modelo Codex.
 
 Sem repetição automática em nenhum provedor: o botão "Tentar de novo" evita cobrança dupla.
 
@@ -291,7 +294,7 @@ Três telas, rotas por fragmento (um `hashchange` em `App.tsx`):
 |---|---|---|
 | `#/` | Lista | orçamentos salvos; novo; abrir; excluir com confirmação |
 | `#/orcamento/novo`, `#/orcamento/:id` | Orçamento | uma página em 4 blocos |
-| `#/config` | Configurações | provedor, modelo, chave, lembrar, apagar, aviso de risco, privacidade, créditos |
+| `#/config` | Configurações | provedor, modelo (fixo, seletor desabilitado), chave, lembrar, apagar, aviso de risco, privacidade, créditos |
 
 Blocos do orçamento:
 
