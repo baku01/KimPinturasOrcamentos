@@ -2497,6 +2497,77 @@ test('histórico abre a conversa certa, conserva a atual e protege pedido em and
   expect(pedidos()).toHaveLength(3);
 });
 
+test('cada conversa guarda seu texto não enviado nesta aba e só o próprio envio o limpa', async ({
+  page,
+  rede,
+}) => {
+  const nomeA = 'Cliente da sala';
+  const nomeB = 'Cliente da varanda';
+  const textoA = 'Pintar as paredes internas da casa com tinta lavável.';
+  const textoB = 'Preparar a varanda.\nConfirmar a cor antes da pintura.';
+  const resposta = 'Anotei as paredes da casa.';
+  const pedidos = simularIA(rede, 'openai', {
+    texto: resposta,
+    mudancas: [PAREDES_DE_DENTRO, CASA],
+  });
+
+  await comPerfil(page);
+  await salvarSimples(page, nomeA);
+  await salvarSimples(page, nomeB);
+  await guardarChave(page, 'openai');
+
+  const abrirPeloHistorico = async (nome: string, texto: string) => {
+    await abrirHistorico(page);
+    const item = historico(page).getByRole('link', { name: nome, exact: true });
+    const endereco = new URL(await rotaDaConversa(item), page.url()).href;
+    await item.click();
+    await expect(page).toHaveURL(endereco);
+    await expect(topo(page)).toContainText(nome);
+    await expect(titulo(page, TITULO_CONVERSA)).toBeFocused();
+    await expect(escrever(page)).toHaveValue(texto);
+    return endereco;
+  };
+
+  const enderecoA = await abrirPeloHistorico(nomeA, '');
+  await escrever(page).fill(textoA);
+  await expect(escrever(page)).toHaveValue(textoA);
+
+  const enderecoB = await abrirPeloHistorico(nomeB, '');
+  expect(enderecoB).not.toBe(enderecoA);
+  await escrever(page).fill(textoB);
+  await expect(escrever(page)).toHaveValue(textoB);
+  await abrirPeloHistorico(nomeA, textoA);
+  await abrirPeloHistorico(nomeB, textoB);
+
+  await irParaTela(page, './#/config', 'Configurações');
+  await abrirPeloHistorico(nomeB, textoB);
+  await page.reload();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(escrever(page)).toHaveValue(textoB);
+
+  await novaNoTopo(page).click();
+  await expect(topo(page)).toContainText('Kim Pinturas');
+  await expect(escrever(page)).toHaveValue('');
+
+  await abrirPeloHistorico(nomeA, textoA);
+  expect(rede.pedidos).toEqual([]);
+  await enviar(page).click();
+  await expect(lista(page)).toContainText(resposta);
+  await expect(escrever(page)).toHaveValue('');
+  expect(pedidos().map((pedido) => mensagemOpenAI(pedido).mensagem)).toEqual([textoA]);
+  expect(rede.pedidos).toHaveLength(1);
+
+  await page.reload();
+  await expect(page).toHaveURL(enderecoA);
+  await expect(lista(page)).toContainText(textoA);
+  await expect(escrever(page)).toHaveValue('');
+  await abrirPeloHistorico(nomeB, textoB);
+  await page.reload();
+  await expect(page).toHaveURL(enderecoB);
+  await expect(escrever(page)).toHaveValue(textoB);
+  expect(rede.pedidos).toHaveLength(1);
+});
+
 /** O tamanho do Playwright pode mudar antes de o visualViewport e a ancoragem de rolagem assentarem. */
 async function redimensionarConversa(
   page: Page, tamanho: { width: number; height: number },
