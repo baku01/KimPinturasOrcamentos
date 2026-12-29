@@ -176,7 +176,8 @@ export const servico = (page: Page, nome: string, superficie: 'paredes' | 'teto'
 /** Perfil já respondido (diária 200, condução 12, comida 25, sem ajudante), como o app grava. */
 const config = (diaria: number) => JSON.stringify({
   provedor: null,
-  modelos: { anthropic: 'claude-sonnet-5-6', openai: 'gpt-6.2-sol' },
+  // Modelos de uma versão anterior, de propósito: o app tem de ignorá-los.
+  modelos: { anthropic: 'claude-opus-5-6', openai: 'gpt-6.2-sol' },
   prestador: { nome: '', documento: '', contato: '' },
   perfil: {
     diaria,

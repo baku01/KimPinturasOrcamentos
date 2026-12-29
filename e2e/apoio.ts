@@ -495,6 +495,27 @@ export const ROTULO_CHAVE: Record<Provedor, string> = {
   anthropic: 'Chave de API da Anthropic',
   openai: 'Chave de API da OpenAI',
 };
+/** O modelo travado de cada provedor. Cópia independente da do aplicativo. */
+export const MODELO: Record<Provedor, string> = {
+  anthropic: 'claude-sonnet-5-6',
+  openai: 'gpt-6.3-astra',
+};
+/** Tetos de saída, raciocínio incluído. */
+export const TETO = { conversa: 32_000, pesquisa: 64_000 } as const;
+
+/** Modelo, esforço e teto como foram no corpo, nos campos que cada provedor lê. */
+export function comoFoiPedido(p: Pedido) {
+  const corpo = JSON.parse(p.corpo) as {
+    model?: string;
+    output_config?: { effort?: string };
+    reasoning?: { effort?: string };
+    max_tokens?: number;
+    max_output_tokens?: number;
+  };
+  return p.origem === ORIGEM.anthropic
+    ? { modelo: corpo.model, esforco: corpo.output_config?.effort, teto: corpo.max_tokens }
+    : { modelo: corpo.model, esforco: corpo.reasoning?.effort, teto: corpo.max_output_tokens };
+}
 
 export async function guardarChave(
   page: Page,
