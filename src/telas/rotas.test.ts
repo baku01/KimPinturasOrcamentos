@@ -40,13 +40,15 @@ describe('rotas dos orçamentos', () => {
   it('abre a conversa da entrada visitada ao voltar e avançar', () => {
     const { navegar, replaceState } = navegador(1, '#/conversa/a', '#/conversa/b');
     const abrir = vi.fn();
-    const parar = observarRota(() => true, abrir);
+    const recusar = vi.fn();
+    const parar = observarRota(() => true, abrir, recusar);
 
     navegar(-1);
     navegar(1);
 
     expect(abrir.mock.calls).toEqual([['#/conversa/a'], ['#/conversa/b']]);
     expect(replaceState).not.toHaveBeenCalled();
+    expect(recusar).not.toHaveBeenCalled();
     parar();
   });
 
@@ -58,7 +60,8 @@ describe('rotas dos orçamentos', () => {
     const { navegar, replaceState } = navegador(inicial, '#/conversa/a', '#/conversa/b', '#/conversa/c');
     const abrir = vi.fn();
     const podeSair = vi.fn(() => false);
-    const parar = observarRota(podeSair, abrir);
+    const aoRecusar = vi.fn(() => window.location.hash);
+    const parar = observarRota(podeSair, abrir, aoRecusar);
 
     navegar(deslocamento);
 
@@ -66,13 +69,15 @@ describe('rotas dos orçamentos', () => {
     expect(abrir).not.toHaveBeenCalled();
     expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', `${BASE}${atual}`);
     expect(window.location.hash).toBe(atual);
+    expect(aoRecusar).toHaveBeenCalledTimes(1);
+    expect(aoRecusar).toHaveReturnedWith(atual);
     parar();
   });
 
   it('restaura o endereço adotado depois da primeira resposta se a saída for recusada', () => {
     const { navegar, replaceState } = navegador(1, '#/conversa/a', '#/nova');
     const abrir = vi.fn();
-    const parar = observarRota(() => false, abrir);
+    const parar = observarRota(() => false, abrir, vi.fn());
 
     adotarEnderecoDaConversa('#/nova', 'b');
     expect(window.location.hash).toBe('#/conversa/b');

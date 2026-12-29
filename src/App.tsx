@@ -26,15 +26,15 @@ interface Rota {
   vez: number; // muda a cada troca de tela, para remontar
 }
 
-function useRota(aoNavegar: () => void): Rota {
+function useRota(recolher: (voltarAoBotao: boolean) => void): Rota {
   // Lido só no `hashchange`: trocar o endereço ao salvar não remonta a tela.
   const [rota, setRota] = useState(() => ({ endereco: window.location.hash, vez: 0 }));
   useEffect(() => observarRota(podeSair, (endereco) => {
-    aoNavegar();
+    recolher(false);
     abrirTela();
     setRota(({ vez }) => ({ endereco, vez: vez + 1 }));
     window.scrollTo(0, 0);
-  }), [aoNavegar]);
+  }, () => recolher(true)), [recolher]);
 
   // Ao trocar de tela, o foco vai para o título. Os efeitos da tela nova já rodaram, então o que
   // ela marcou como não gravado segura a atualização.
@@ -118,11 +118,7 @@ function useGaveta(
     devolver.current = voltarAoBotao && aberta;
     setAberta(false);
   }, [aberta]);
-  const fecharAoNavegar = useCallback(() => {
-    devolver.current = false;
-    setAberta(false);
-  }, []);
-  return { aberta, mostrar: () => setAberta(true), recolher, fecharAoNavegar };
+  return { aberta, mostrar: () => setAberta(true), recolher };
 }
 
 /** Revela o campo ao focar e quando o teclado muda a altura útil. */
@@ -173,7 +169,7 @@ export function App() {
   const botaoAbrir = useRef<HTMLButtonElement>(null);
   const botaoFechar = useRef<HTMLButtonElement>(null);
   const gaveta = useGaveta(botaoAbrir, botaoFechar);
-  const rota = useRota(gaveta.fecharAoNavegar);
+  const rota = useRota(gaveta.recolher);
   const { vez } = rota;
   const larga = useSyncExternalStore(observarLargura, telaLarga, () => true);
   const [aberto, setAberto] = useState<{ vez: number; id: string; nome?: string }>();

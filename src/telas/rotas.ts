@@ -26,11 +26,16 @@ export const enderecoDeEdicao = (id: string): string =>
 export const enderecoDaConversa = (id: string): string => `/conversa/${encodeURIComponent(id)}`;
 
 /** Ao recusar, a entrada visitada passa a apontar para a tela que ficou aberta. */
-export function observarRota(podeSair: () => boolean, abrir: (endereco: string) => void): () => void {
+export function observarRota(
+  podeSair: () => boolean,
+  abrir: (endereco: string) => void,
+  recusar: () => void,
+): () => void {
   const ler = (evento: HashChangeEvent) => {
     if (!podeSair()) {
       // O endereço antes da navegação já inclui qualquer id adotado na tela aberta.
       window.history.replaceState(null, '', evento.oldURL);
+      recusar();
       return;
     }
     abrir(window.location.hash);
