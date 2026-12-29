@@ -168,6 +168,8 @@ export const GASTO_EM_ABERTO = 'gasto-em-aberto:';
 export const PESQUISA_FEITA = 'entrevista:pesquisa-feita';
 // Só até montar: uma medida repetida também corrige um ajuste da edição avançada.
 export const MEDIDA_DITA = 'medida-dita:';
+export const medidaDaAreaFoiDita = (respondidas: readonly string[], id: string): boolean =>
+  respondidas.includes(`${MEDIDA_DITA}${id}:todos`);
 export const somaDaArea = (id: string): string => `${MEDIDA_DITA}${id}:soma:`;
 
 export function quemCompraTinta(r: RespostasGuia): 'cliente' | 'profissional' {
@@ -789,12 +791,16 @@ function gravar(r: RespostasGuia, p: Pergunta, valor: unknown): RespostasGuia {
       const medidaDaOutra = areaExterna(outra);
       if (!(medida > 0 && medidaDaOutra > 0)) return atualizado;
       const areaM2 = somarMedidasDeArea(medida, medidaDaOutra);
+      // Só consulte a edição avançada ao remontar se a outra parcela não foi dita neste turno.
+      const baseDaSoma = medidaDaAreaFoiDita(respondidas, outra.id)
+        ? []
+        : [`${somaDaArea(primeira.id)}${outra.id}:${medidaDaOutra}:${medida}`];
       return {
         ...atualizado,
         respondidas: [
           ...respondidas.filter((x) => !x.startsWith(somaDaArea(primeira.id))),
           `${MEDIDA_DITA}${primeira.id}:todos`,
-          `${somaDaArea(primeira.id)}${outra.id}:${medidaDaOutra}:${medida}`,
+          ...baseDaSoma,
         ],
         externas: externas.filter((x) => x !== segunda).map((x) =>
           x === primeira ? { ...x, areaM2, larguraM: null, alturaM: null } : x,

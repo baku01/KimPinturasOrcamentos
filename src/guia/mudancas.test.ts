@@ -17,7 +17,7 @@ import {
 } from './entrevista';
 import { montar } from './montar';
 import { aplicarMudancas, lerMudancas, mudanca, obraParaIA, type Mudanca } from './mudancas';
-import { PULADA, novasRespostas, perguntas, proxima, responder, respostaEmTexto } from './perguntas';
+import { MEDIDA_DITA, PULADA, novasRespostas, perguntas, proxima, responder, respostaEmTexto } from './perguntas';
 import type { Condicao, RespostasGuia, TipoComodo } from './tipos';
 
 const perfil: PerfilProfissional = {
@@ -1623,6 +1623,74 @@ describe('outra coisa por área', () => {
     ]);
     // Na versão publicada, 5 m² de preparo e 20 m² de pintura dão 15,869 horas.
     expect(calcular(pronto)).toMatchObject({ prazo: { dias: 2, horasPintor: 15.87 }, total: 40_000 });
+  });
+
+  describe.each([
+    ['Outra área', 'outros', false],
+    ['Outra área com pergolado', 'outros', true],
+    ['Muro', 'muro', false],
+    ['Fachada', 'fachada', false],
+  ] as const)('medida vigente em %s', (rotulo, elemento, misto) => {
+    const nome = elemento === 'outros' ? 'Outra área' : rotulo;
+    function comMedidaAvancada(primeiraM2: number | null): Orcamento {
+      const legado = guiaLegado();
+      const o = montar(vazio(), {
+        ...legado,
+        elementos: [elemento],
+        externas: legado.externas.map((a, i) => ({
+          ...a,
+          id: i === 0 ? elemento : `${elemento}-2`,
+          elemento,
+          nome: i === 0 ? nome : `${nome} 2`,
+          areaM2: i === 0 ? primeiraM2 : null,
+        })),
+      }, perfil);
+      const avancado: Orcamento = {
+        ...o,
+        ambientes: o.ambientes.map((a) => a.id === elemento
+          ? { ...a, medidas: { tipo: 'area', areaM2: 16 } }
+          : a),
+      };
+      return misto ? aplicar([area({ nome: 'Pergolado', material: 'madeira', areaM2: 10 })], avancado).orcamento
+        : avancado;
+    }
+
+    it('A: seleciona a segunda quando os 16 m² da primeira só estão na edição avançada', () => {
+      const o = comMedidaAvancada(null);
+      const volta = aplicar([area({ area: elemento, acao: 'mudar', areaM2: 6 })], o);
+      expect(volta.recusadas).toEqual([]);
+      expect(volta.orcamento.ambientes.find((a) => a.id === elemento)?.medidas).toEqual({
+        tipo: 'area', areaM2: 22,
+      });
+      expect(volta.orcamento.ambientes.some((a) => a.id === `${elemento}-2`)).toBe(false);
+      if (misto) expect(volta.orcamento.guia?.externas.find((a) => a.nome === 'Pergolado')?.areaM2).toBe(10);
+
+      const antes = volta.orcamento;
+      if (!antes.guia) throw new Error('Faltou o guia somado');
+      const umaVez = montar(antes, antes.guia, perfil);
+      if (!umaVez.guia) throw new Error('Faltou o guia após remontar');
+      const duasVezes = montar(umaVez, umaVez.guia, perfil);
+      for (const r of [antes, umaVez, duasVezes]) {
+        expect(r.guia?.externas.find((a) => a.id === elemento)?.areaM2).toBe(22);
+        expect(r.guia?.respondidas.some((id) => id.startsWith(MEDIDA_DITA))).toBe(false);
+      }
+    });
+
+    it.each([false, true])('B: 12 m² repetidos na mesma fala valem sobre os 16 ajustados (segunda primeiro: %s)', (inverter) => {
+      const o = comMedidaAvancada(12);
+      const primeira = area({ area: elemento, acao: 'mudar', nome, areaM2: 12 });
+      const segunda = area({
+        area: elemento, acao: 'mudar', nome: elemento === 'outros' ? `${nome} 2` : null, areaM2: 6,
+      });
+      const volta = aplicar(inverter ? [segunda, primeira] : [primeira, segunda], o);
+      expect(volta.recusadas).toEqual([]);
+      expect(volta.orcamento.guia?.externas.find((a) => a.id === elemento)?.areaM2).toBe(18);
+      expect(volta.orcamento.ambientes.find((a) => a.id === elemento)?.medidas).toEqual({
+        tipo: 'area', areaM2: 18,
+      });
+      expect(volta.orcamento.ambientes.some((a) => a.id === `${elemento}-2`)).toBe(false);
+      if (misto) expect(volta.orcamento.guia?.externas.find((a) => a.nome === 'Pergolado')?.areaM2).toBe(10);
+    });
   });
 
   describe.each([false, true])('duas áreas legadas com pergolado (%s)', (misto) => {

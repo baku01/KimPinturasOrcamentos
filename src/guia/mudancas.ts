@@ -27,6 +27,7 @@ import {
   TINTA_CLIENTE,
   TINTA_PROFISSIONAL,
   marcadasDoEstado,
+  medidaDaAreaFoiDita,
   novasRespostas,
   perguntas,
   perguntarImovel,
@@ -175,7 +176,7 @@ export const mudanca = z.union([
     alturaM: metros,
     areaM2: area,
     nome: texto.nullable().describe(
-      'Em "outros": nome curto na inclusão, ou nome atual do alvo ao mudar ou tirar. Se a pessoa não disser, envie null para o app pedir qual área quando houver mais de uma.',
+      'Ao mudar a medida de um trecho, use o nome atual do alvo em obra, inclusive para muro e fachada (por exemplo, "Muro" ou "Muro 2"). Em "outros", nome é o nome curto na inclusão e identifica o alvo na retirada. Se não houver nome, envie null.',
     ),
     novoNome: texto.nullable().describe('Só para renomear "outros": preserve o nome atual em nome e informe aqui o novo.'),
     material: z.enum(['alvenaria', 'madeira', 'ferro']).nullable(),
@@ -968,6 +969,10 @@ function mudarOutraArea(p: Passo, m: De<'area-externa'>): void {
   }
 }
 
+function medidaVigente(p: Passo, a: AreaExterna): AreaExterna {
+  return medidaDaAreaFoiDita(p.r.respondidas, a.id) ? a : areaComMedidaAvancada(p.o, a);
+}
+
 function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): void {
   if (m.acao === 'tirar') {
     if (!p.r.elementos.includes(m.area)) {
@@ -989,7 +994,11 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
   garantir(p, m.area);
   const [atual, outra] = areasSomaveis(p.r.externas, m.area);
   if (!atual) return;
-  let alvo = outra && areaExterna(atual) > 0 ? outra : atual;
+  const nome = normalizarNomeDaArea(m.nome ?? '');
+  const indicada = m.acao === 'mudar' && nome
+    ? [atual, outra].find((a) => a && normalizarNomeDaArea(a.nome) === nome)
+    : undefined;
+  let alvo = indicada ?? (outra && areaExterna(medidaVigente(p, atual)) > 0 ? outra : atual);
   if (m.acao === 'incluir' && existe) {
     if (outra) {
       p.recusadas.push(`${alvo.nome}: complete a medida antes de incluir outra área.`);
@@ -1014,7 +1023,7 @@ function aproveitarMedidaDaOutraArea(p: Passo, alvo: AreaExterna): void {
   if (!areas.includes(alvo)) return;
   const outra = areas.find((a) => a !== alvo);
   if (!outra) return;
-  const ajustada = areaComMedidaAvancada(p.o, outra);
+  const ajustada = medidaVigente(p, outra);
   if (ajustada === outra) return;
   p.r = { ...p.r, externas: p.r.externas.map((a) => a === outra ? ajustada : a) };
 }
@@ -1035,7 +1044,7 @@ function ajustarArea(p: Passo, m: De<'area-externa'>, alvo: AreaExterna, nome?: 
     const atual = p.r.externas.find((a) => a.id === alvo.id) ?? alvo;
     // Corrigir uma área já medida pelo nome não completa outra área do legado.
     const somar = m.area !== 'outros' || !m.nome?.trim() ||
-      !(areaExterna(areaComMedidaAvancada(p.o, alvo)) > 0);
+      !(areaExterna(medidaVigente(p, alvo)) > 0);
     if (somar) aproveitarMedidaDaOutraArea(p, atual);
     p.r = responder(p.r, id, {
       larguraM: m.areaM2 === null ? m.larguraM ?? alvo.larguraM : null,
@@ -1652,6 +1661,16 @@ export function aplicarMudancas(
       'Para pintar partes diferentes, use a edição avançada.';
     return { orcamento: o, feitas: [], recusadas: [aviso], supostas: [] };
   }
+  // Com a segunda ainda pendente, anote a correção nomeada da primeira antes de somar.
+  const corrigePrimeira = (m: De<'area-externa'>): number => {
+    if (m.acao !== 'mudar' || !m.nome?.trim() ||
+        (m.areaM2 === null && m.larguraM === null && m.alturaM === null)) return 0;
+    const [primeira, segunda] = areasSomaveis(inicial.externas, m.area);
+    return primeira && segunda && normalizarNomeDaArea(primeira.nome) === normalizarNomeDaArea(m.nome) &&
+      areaExterna(areaComMedidaAvancada(o, primeira)) > 0 &&
+      !(areaExterna(areaComMedidaAvancada(o, segunda)) > 0) ? 1 : 0;
+  };
+  mudancasDeArea.sort((a, b) => corrigePrimeira(b) - corrigePrimeira(a));
   // Marcar "muro" em elementos e dar a medida na mesma fala é uma única inclusão.
   const areas = new Set(inicial.externas.map((a) => a.elemento));
   const outras = outrasAreas(inicial);

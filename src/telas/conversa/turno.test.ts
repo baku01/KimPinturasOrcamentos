@@ -1318,6 +1318,36 @@ describe('desfazer', () => {
     expect(voltarObra(agora, passo.antes).conversa).toBe(agora.conversa);
   });
 
+  it('desfaz a soma e restaura as duas áreas e a primeira medida na edição avançada', () => {
+    const g = responder(novasRespostas(), 'elementos', ['muro']);
+    const o = montar(vazio(), {
+      ...g,
+      externas: [
+        { id: 'muro', elemento: 'muro', nome: 'Muro', larguraM: null, alturaM: null, areaM2: null, diagnostico: null },
+        { id: 'muro-2', elemento: 'muro', nome: 'Muro 2', larguraM: null, alturaM: null, areaM2: null, diagnostico: null },
+      ],
+    }, perfil);
+    const antes: Orcamento = {
+      ...o,
+      ambientes: o.ambientes.map((a) => a.id === 'muro'
+        ? { ...a, medidas: { tipo: 'area', areaM2: 16 } }
+        : a),
+    };
+    const { mudancas } = lerMudancas([
+      { tipo: 'area-externa', acao: 'mudar', area: 'muro', areaM2: 6 },
+    ]);
+    const t = turno(antes, resposta({ mudancas }));
+    expect(t.orcamento.ambientes).toEqual([
+      expect.objectContaining({ id: 'muro', medidas: { tipo: 'area', areaM2: 22 } }),
+    ]);
+    if (!t.passo) throw new Error('Faltou o passo da soma');
+    const volta = desfazerPasso(t.orcamento, t.passo, 'i9');
+    expect(volta.guia).toEqual(antes.guia);
+    expect(volta.ambientes).toEqual(antes.ambientes);
+    expect(volta.servicos).toEqual(antes.servicos);
+    expect(volta.insumos).toEqual(antes.insumos);
+  });
+
   it('nome digitado não conta como obra mudada; respostas contam', () => {
     const o = vazio();
     expect(mudouAObra(o, { ...o, cliente: { ...o.cliente, nome: 'Cliente' } })).toBe(false);
