@@ -97,10 +97,13 @@ O resto daqueles documentos continua valendo.
     navegador pode desistir por falta de dados (o Firefox, em 5 min) e a resposta paga se perde;
     todo pedido vai com `stream: true`, sem mudar a tela (`arquitetura.md`, seção 4.4).
 
-24. **Atualização automática (29/12/2026, a pedido do usuário):** sem faixa nem pergunta. A versão
-    nova é ativada e a página recarrega sozinha no primeiro momento seguro (`arquitetura.md`,
-    seção 5). Ela às vezes espera a troca de tela porque texto não enviado, chave digitada e
-    cotação ainda não aplicada (já paga) só existem na memória.
+24. **Atualização automática (29/12/2026, a pedido do usuário).** A versão entra sem perguntar.
+    A mesma regra vale para todas as abas, inclusive entre o pedido de ativação e a troca do
+    controlador. A recarga espera até que a tela esteja intocada e não haja trabalho só na memória.
+    Voltar após pelo menos 30 minutos com o app oculto pode liberar a recarga na mesma tela.
+    O cache da versão anterior fica disponível e cada aba conserva sua conversa ao recarregar
+    (`arquitetura.md`, seção 5).
+    Quem ainda usa a versão publicada antes desta vê o aviso antigo uma última vez.
 
 ## Tipos (`src/tipos.ts`)
 

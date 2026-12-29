@@ -371,22 +371,35 @@ Blocos do orçamento:
 Rascunho em `localStorage` (`decisoes.md`, 14), para recarregar sem perder. Carregamento, cancelamento e
 erros visíveis (`aria-live`); controles HTML nativos; a partir de 360 px, itens empilhados.
 
-**Atualização do app:** automática, sem faixa nem pergunta. O app procura versão nova ao abrir e
-ao voltar do segundo plano. Quando ela está pronta (ou já esperava ao abrir) e a cada troca de
-tela aceita, ele a ativa e recarrega, se as três condições valerem:
+**Atualização do app.** A versão nova entra sozinha, sem faixa nem pergunta. O app procura
+atualizações ao abrir e ao voltar do segundo plano. Ao encontrar uma versão pronta ou aceitar
+uma troca de tela, `atualizarSePuder` só prossegue se a tela estiver intocada e nenhum destes
+estados existir apenas na memória: pedido à IA em andamento, rascunho sem gravar, texto não
+enviado no campo da conversa, chave digitada e não guardada ou cotação pronta, ainda sem aplicar
+nem descartar.
 
-- a tela está intocada: nenhum `pointerdown`, `click`, `keydown` ou `input` desde que abriu (o
-  toque no menu que trocou de tela não conta);
-- não há pedido à IA em andamento;
-- o rascunho está gravado.
+`pointerdown`, `click`, `keydown` e `input` marcam a tela como tocada. O toque no menu que abriu
+a tela não conta. Em `controllerchange`, a mesma função decide se pode recarregar, tanto na aba
+que pediu `ATIVAR` quanto nas outras. Interações entre `ATIVAR` e `controllerchange` também adiam
+a recarga até o próximo momento seguro. Há no máximo uma recarga por página. A primeira
+instalação nunca recarrega.
 
-Senão, espera calado o próximo momento, porque texto não enviado, chave digitada e cotação não
-aplicada só existem na memória. Se outra aba ativou a versão, esta recarrega no seu próximo momento
-seguro. No máximo um recarregamento por página, e a primeira instalação não recarrega. O endereço
-e o rascunho não mudam.
+Ao voltar a `visible` por `visibilitychange` após pelo menos 30 minutos oculta, a tela deixa de
+contar como tocada se nenhum daqueles estados estiver presente. Isso permite que a atualização
+prossiga na mesma tela. Com menos de 30 minutos, a marca de toque permanece. Texto, chave e
+cotação adiam a atualização automática sem acionar `beforeunload` nem abrir novas perguntas.
 
-Limite conhecido: com duas abas, a ativação numa apaga o cache antigo que a outra usa. Até trocar
-de tela e recarregar, a outra pode falhar ao carregar o PDF ou o SDK.
+**Cache entre versões.** Ao ativar, `sw.js` mantém o cache da versão imediatamente anterior e
+apaga os mais velhos deste app. Para arquivos, procura primeiro no cache atual, depois nos outros
+caches com o mesmo `PREFIXO` e por fim na rede. Assim, uma aba na versão imediatamente anterior
+pode carregar offline arquivos que ainda não pediu, como PDF e SDK. A navegação para o início usa
+apenas o `index.html` atual. Se a instalação falhar, o service worker apaga o cache que criou.
+
+**Conversa por aba.** Cada aba grava a conversa aberta em `sessionStorage`, inclusive quando
+está vazia. O app usa `localStorage` como reserva ao abrir sem registro da aba. A recarga mantém
+o endereço, o rascunho e a seleção da própria aba, mesmo que outra aba tenha aberto outra conversa.
+
+Quem ainda usa a versão publicada antes desta vê o aviso antigo uma última vez.
 
 A conversa vazia tem um aviso curto com link para **Privacidade e fontes**.
 Ações que enviam localização, CEP ou cidade informam o destino perto do

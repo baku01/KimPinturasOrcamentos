@@ -427,12 +427,25 @@ h3 {
     flex: none;
     overflow: visible;
   }
+}
 
+/* Sem espaço para a marca, o botão e os cinco itens do menu recolhido. */
+@media (min-width: 64rem) and (max-height: 24rem) {
   .app.recolhido .lado {
-    overflow-y: auto;
+    overflow: hidden auto;
+    scrollbar-width: none;
+  }
+
+  .app.recolhido .lado nav .nome {
+    left: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
   }
 }
 
+/* Celular deitado ou teclado aberto: o topo não fica preso. */
 @media (max-height: 30rem) and (width < 64rem) {
   .topo {
     position: static;
@@ -614,6 +627,15 @@ select {
 @media (prefers-color-scheme: dark) {
   select {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bdbdbd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+}
+
+@media (forced-colors: active) {
+  select {
+    -webkit-appearance: auto;
+    appearance: auto;
+    padding-right: 0.75rem;
+    background-image: none;
   }
 }
 

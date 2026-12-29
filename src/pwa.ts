@@ -1,5 +1,5 @@
 // Instalação e atualização do aplicativo (PWA). O service worker está em public/sw.js.
-import { haOQuePerder } from './telas/comum';
+import { haPendenciaDeAtualizacao } from './telas/comum';
 
 interface PedidoDeInstalacao extends Event {
   prompt(): Promise<unknown>;
@@ -62,7 +62,7 @@ export function ehIosNaoInstalado(): boolean {
 
 // --- Atualização: automática, no primeiro momento em que recarregar não perde nada ---------
 
-// Texto não enviado, chave digitada e cotação por aplicar só existem na memória da tela.
+const TEMPO_ESCONDIDA = 30 * 60 * 1000;
 let telaTocada = false;
 let versaoNova: (() => void) | null = null; // o que fazer quando chegar a hora
 let recarregou = false;
@@ -89,19 +89,18 @@ export function abrirTela(): void {
   telaTocada = false;
 }
 
-/**
- * A única decisão de hora: tela intocada, nenhum pedido à IA e rascunho gravado. Sem isso,
- * espera calado. Com `haOQuePerder` falso o `beforeunload` está fora e nada pergunta.
- */
+/** A mesma decisão vale antes de ativar e antes de recarregar. */
 export function atualizarSePuder(): void {
-  if (!telaTocada && !haOQuePerder()) versaoNova?.();
+  if (recarregou || telaTocada || haPendenciaDeAtualizacao()) return;
+  const aplicar = versaoNova;
+  versaoNova = null;
+  aplicar?.();
 }
 
 /** Registra o service worker e aplica sozinho as versões novas. */
 export function registrarPwa(): void {
   if (!('serviceWorker' in navigator)) return;
   const trabalhadores = navigator.serviceWorker;
-  let ativadaAqui = false;
   let anterior = trabalhadores.controller;
 
   const esperarAHora = (aplicar: () => void) => {
@@ -111,29 +110,18 @@ export function registrarPwa(): void {
 
   trabalhadores.addEventListener('controllerchange', () => {
     const atual = trabalhadores.controller;
+    if (!atual) return;
     // A primeira instalação não é versão nova, mesmo que o aviso dela chegue em dobro (WebKit).
     const trocou = anterior !== null && atual !== anterior;
     anterior = atual;
-    if (ativadaAqui) {
-      // A hora já foi escolhida ao mandar ativar: só o que surgiu no meio segura.
-      ativadaAqui = false;
-      if (haOQuePerder()) versaoNova = recarregar;
-      else recarregar();
-    } else if (trocou) {
-      esperarAHora(recarregar); // outra aba ativou
-    }
+    if (trocou) esperarAHora(recarregar);
   });
 
   const preparar = (novo: ServiceWorker) => {
     // Na primeira instalação o `claim` pode chegar antes do aviso de "installed".
-    if (novo === trabalhadores.controller) return;
+    if (novo === trabalhadores.controller || versaoNova === recarregar) return;
     esperarAHora(() => {
-      if (novo.state !== 'installed') {
-        recarregar(); // já foi ativada em outra aba
-        return;
-      }
-      ativadaAqui = true;
-      novo.postMessage({ tipo: 'ATIVAR' });
+      if (novo.state === 'installed') novo.postMessage({ tipo: 'ATIVAR' });
     });
   };
 
@@ -144,16 +132,28 @@ export function registrarPwa(): void {
     });
   };
 
-  trabalhadores
-    .register('./sw.js')
+  const registro = trabalhadores.register('./sw.js');
+  let escondidaDesde = document.visibilityState === 'hidden' ? Date.now() : null;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      escondidaDesde ??= Date.now();
+    } else if (document.visibilityState === 'visible') {
+      const passouOIntervalo = escondidaDesde !== null && Date.now() - escondidaDesde >= TEMPO_ESCONDIDA;
+      escondidaDesde = null;
+      if (passouOIntervalo && !haPendenciaDeAtualizacao()) {
+        abrirTela();
+        atualizarSePuder();
+      }
+      // App instalado volta do segundo plano sem navegar: procura versão nova.
+      registro.then((r) => r.update()).catch(() => {});
+    }
+  });
+
+  registro
     .then((registro) => {
       if (registro.waiting && trabalhadores.controller) preparar(registro.waiting);
       acompanhar(registro.installing);
       registro.addEventListener('updatefound', () => acompanhar(registro.installing));
-      // App instalado volta do segundo plano sem navegar: procura versão nova.
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') registro.update().catch(() => {});
-      });
     })
     .catch(() => {
       // Sem service worker o aplicativo funciona normalmente, só não abre offline.
