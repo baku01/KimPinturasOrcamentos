@@ -904,6 +904,7 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
   await expect(anotei(page).getByRole('button')).toHaveCount(0);
   await expect(grupo(page, NOMES.inicio)).toBeVisible();
   await conta(page, 'não, a altura da sala é 2,80 m', 'Corrigi a altura.');
+  // O primeiro turno já definiu quem compra o material.
   expect(pedidos().map(mensagemOpenAI)[1]?.faltam).toEqual([
     { n: 1, pergunta: NOMES.inicio },
     { n: 2, pergunta: 'Qual o tipo de imóvel?' },
@@ -913,7 +914,6 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
     { n: 6, pergunta: 'O lugar tem móveis?' },
     { n: 7, pergunta: 'Precisa proteger o piso?' },
     { n: 8, pergunta: 'Como é para trabalhar lá?' },
-    { n: 9, pergunta: 'Quem compra o material?' },
   ]);
   await expect(anotei(page).last()).toContainText('Sala: 5 × 4 m, altura 2,8 m');
 

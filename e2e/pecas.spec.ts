@@ -190,8 +190,9 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
     await botao(page, 'Enviar').click();
   };
   const resultado = secao(page, 'Resultado');
-  const cartao = (nome: string) => resultado.locator('.lugar').filter({
-    has: resultado.getByText(nome, { exact: true }),
+  const cartoes = resultado.locator('.lugar');
+  const cartao = (nome: string) => cartoes.filter({
+    has: page.getByText(nome, { exact: true }),
   });
   const pdf = async (etapa: string) => {
     const arquivo = await gerarEBaixarPdf(page, resultado, artefato(info, `duas-areas-${etapa}.pdf`));
@@ -212,6 +213,7 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
   await enviar('Quero envernizar um pergolado de madeira de 12 m² em bom estado e pintar com esmalte uma estrutura de ferro de 8 m² com ferrugem. Acesso normal, sem andaime, o cliente compra tudo.');
   await page.locator('summary').filter({ hasText: /^Ver detalhes$/ }).click();
   await compras.getByText('Lista de compras', { exact: true }).click();
+  await expect(cartoes).toHaveCount(2);
   await expect(cartao(pergolado)).toContainText(/verniz/i);
   await expect(itemDoPergolado).toBeVisible();
   await resultado.getByRole('checkbox', { name: 'Mostrar detalhes dos custos' }).check();
@@ -222,6 +224,7 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
 
   await enviar('Corrija o pergolado para 15 m². A estrutura de ferro fica igual.');
   await expect(total(page)).not.toHaveText(valorInicial);
+  await expect(cartoes).toHaveCount(2);
   await expect(cartao(pergolado)).toContainText(/verniz/i);
   await expect(itemDoPergolado).toBeVisible();
   const corrigido = await pdf('corrigido');
@@ -230,11 +233,15 @@ test('a IA corrige e tira só a área de Outra coisa nomeada na mensagem', async
 
   await enviar('Tire só o pergolado. Mantenha a estrutura de ferro.');
   await expect(cartao(pergolado)).toHaveCount(0);
-  await expect(compras.getByRole('listitem').filter({ hasText: /Pergolado/ })).toHaveCount(0);
+  await expect(cartoes).toHaveCount(1);
+  await expect(compras).not.toContainText(pergolado);
   await expect(cartao(estrutura)).toBeVisible();
+  await expect(total(page)).toHaveText(/^R\$\s*[1-9]/);
+  const valorRestante = (await total(page).innerText()).replace(/\s/g, '');
   const restante = await pdf('restante');
   await conferirEstrutura(restante);
   expect(restante).not.toContain(pergolado);
+  expect(restante).toContain(valorRestante);
   expect(rede.pedidos.map((pedido) => pedido.origem)).toEqual(Array(3).fill(ORIGEM.openai));
 });
 
