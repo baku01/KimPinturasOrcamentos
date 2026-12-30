@@ -1156,6 +1156,13 @@ legend {
   cursor: pointer;
 }
 
+.partes-por-comodo {
+  display: grid;
+  justify-items: start;
+  gap: var(--esp-2);
+  margin-top: var(--esp-2);
+}
+
 /* --- seletor segmentado (2 ou 3 opções curtas) -------------------------------------- */
 
 .segmentado,
@@ -3224,6 +3231,11 @@ button.icone.enviar:hover:not(:disabled) {
   margin: var(--esp-2) 0;
   padding-left: 1.25rem;
   font-size: var(--fs-sm);
+}
+
+.lugar .motivo {
+  margin: 0 0 var(--esp-1);
+  font-size: var(--fs-xs);
 }
 
 .medidas {

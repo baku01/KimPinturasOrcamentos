@@ -2,7 +2,7 @@
 // formato), sem busca. A IA devolve mudanças nas respostas do guia; quem calcula é o app. A
 // cotação dos materiais é outro pedido (cotacao.ts).
 import { z } from 'zod';
-import { AZULEJO_ATE_O_TETO } from '../guia/medidas';
+import { AZULEJO_ATE_O_TETO, PE_DIREITO_M } from '../guia/medidas';
 import { lerMudancas, mudanca, type Mudanca, type ObraParaIA } from '../guia/mudancas';
 import type { Orcamento, Provedor } from '../tipos';
 import { conversarAnthropic } from './anthropic';
@@ -243,6 +243,7 @@ function medidasSupostas(m: Mudanca, ditas: Set<string>) {
   if (m.tipo === 'comodo') {
     conferir(m.paredesM2, 'm² de paredes');
     conferir(m.tetoM2, 'm² de teto');
+    conferir(m.pisoM2, 'm² de chão');
     if (m.azulejoAteM && m.azulejoAteM !== AZULEJO_ATE_O_TETO) {
       conferir(m.azulejoAteM, 'm de azulejo');
     }
@@ -407,6 +408,8 @@ Nunca dê total, área, litros, horas, dias nem preço. Remeta ao resumo. Umidad
 Se o assunto for fora da obra, diga que ajuda com orçamento de pintura e retome a pergunta pendente, se houver.
 Cômodo: use tipo e nome da obra. Cômodo que já está em "obra" é "mudar", que corrige e indica a quantidade total, ou "tirar", com o nome, se saiu; "incluir" só para cômodo novo. Em peca e area-externa, "incluir" soma, "mudar" corrige, "tirar" remove. Distinga lotes pelo material. Em material, itens "tinta" inclui vernizes e esmaltes, "tudo" cobre todo o material. Em elementos, indique comodo e nome para um só (o app explica a limitação), null para todos.
 Em Outra coisa, use area-externa com area "outros" para incluir, corrigir ou retirar uma área. Em "mudar" e "tirar", nome é o nome atual em "obra"; novoNome serve só para renomear. Se houver mais de uma e a pessoa não identificar qual quer retirar, envie "tirar" com nome null para o app perguntar qual, sem escolher por ela. Para uma correção sem nome, o app só pode seguir pela medida pendente do legado ou por um alvo inequívoco. Não tire "outros" de elementos ao retirar só uma área. Para o estado ou a cor de uma área de alvenaria em Outra coisa, use area "outros" e o nome dela. Se renomear na mesma fala, o estado e a cor podem usar o nome anterior ou o novo. Áreas antigas sem o campo material continuam somadas: para completar a medida pendente, use "mudar" sem inventar nome novo nem material.
+Muro, fachada e paredes de fora do mesmo tipo somam. Se a outra tiver estado ou cor diferente, use separada true e dê o estado e a cor com o nome dela ("Muro 2", ou o nome dito). Em "obra", use o nome mostrado para mudar, tirar ou dizer o estado de uma delas.
+Altura não dita é null: o app usa a comum e avisa que falta medir. Se só se sabe a área das paredes, a área do chão vai em pisoM2 do cômodo. O tempo de fechar buracos vai em horasBuracos, no estado, mesmo sem repetir os buracos.
 
 Entrevista em três falas com sala, quarto e paredes já em "obra" (omitidos campos vazios):
 "Só as paredes. Sala 5 por 4 e quarto 3 por 3" -> mudancas: [{"tipo":"elementos","incluir":["paredes-internas"]},{"tipo":"comodo","acao":"mudar","comodo":"sala","comprimentoM":5,"larguraM":4},{"tipo":"comodo","acao":"mudar","comodo":"quarto","comprimentoM":3,"larguraM":3}], texto: "Anotei as medidas."
@@ -422,6 +425,8 @@ Outras mudanças:
 "um pergolado de madeira de 12 m², em bom estado, para envernizar" -> [{"tipo":"area-externa","acao":"incluir","area":"outros","nome":"Pergolado","material":"madeira","areaM2":12,"estadoPeca":"boa","acabamento":"verniz"}]
 "tem mais duas portas de ferro" -> [{"tipo":"peca","acao":"incluir","peca":"portas","quantidade":2,"material":"ferro"}]
 "mais um muro de 5 por 2" -> [{"tipo":"area-externa","acao":"incluir","area":"muro","larguraM":5,"alturaM":2}]
+"tem outro muro de 5 por 2, esse descascando inteiro" -> [{"tipo":"area-externa","acao":"incluir","area":"muro","larguraM":5,"alturaM":2,"separada":true},{"tipo":"estado","onde":"fora","area":"muro","nome":"Muro 2","condicoes":["descascando"],"parte":"100"}]
+"levo duas horas para fechar os buracos" -> [{"tipo":"estado","onde":"paredes","horasBuracos":2}]
 "o cliente compra a tinta" -> [{"tipo":"material","quem":"cliente","itens":"tinta"}]
 "vou fechar por empreita" -> [{"tipo":"modalidade","modalidade":"empreita"}]`;
 
@@ -543,11 +548,19 @@ function lerResposta(
       ? { ...m, diariaAjudanteReais: null }
       : m,
   );
-  const mudancas = combinadas.filter((m) => dinheiroDito(m, vale, ultima));
-  const faltouValor = itens.length < lida.data.mudancas.length || mudancas.length < lidas.mudancas.length;
   const medidas = medidasDitas(daPessoa.map(emDigitos));
+  const comValor = combinadas.filter((m) => dinheiroDito(m, vale, ultima));
+  // A altura comum que ninguém disse é suposição do app, que avisa que falta medir.
+  const mudancas = comValor.map((m) =>
+    m.tipo === 'comodo' && m.alturaM === PE_DIREITO_M && !medidas.has(decimal(PE_DIREITO_M))
+      ? { ...m, alturaM: null }
+      : m,
+  );
+  const faltouValor = itens.length < lida.data.mudancas.length || mudancas.length < lidas.mudancas.length;
+  // A altura anulada o próprio app avisa; a IA não precisa repetir.
   const supostas = mudancas.flatMap((m) => medidasSupostas(m, medidas));
-  const repetidas = new Set(supostas.flatMap(({ texto, medida }) => [texto.toLowerCase(), medida]));
+  const jaDitas = comValor.flatMap((m) => medidasSupostas(m, medidas));
+  const repetidas = new Set(jaDitas.flatMap(({ texto, medida }) => [texto.toLowerCase(), medida]));
   const suposicoes = lida.data.suposicoes
     .flatMap((s) => (typeof s === 'string' && s.trim() ? [encurtar(s.trim())] : []))
     .filter((s) => !inventa(s, conhecidos) && !repetidas.has(normalizarMedida(s)))

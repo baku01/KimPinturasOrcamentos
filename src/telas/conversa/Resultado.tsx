@@ -7,6 +7,7 @@ import type { CSSProperties } from 'react';
 import { lerConfig, salvarConfig } from '../../armazenamento';
 import { calcular } from '../../calculo';
 import { verificar, type Alerta } from '../../guia/consistencia';
+import { comAlturaSuposta } from '../../guia/medidas';
 import { CATALOGO } from '../../padroes';
 import { avisosDoValor, efeitoDoValor } from '../../preco';
 import type {
@@ -177,6 +178,7 @@ export function ResultadoDaConversa({
 function Preco({ o, r, cor }: { o: Orcamento; r: Resultado; cor: string | undefined }) {
   const preliminar =
     r.incertezaPct > 0 ||
+    comAlturaSuposta(o).length > 0 ||
     [o.guia?.paredes, ...(o.guia?.comodos ?? []).map((c) => c.diagnostico)]
       .concat((o.guia?.externas ?? []).map((a) => a.diagnostico))
       .some((d) => d?.condicoes.some((c) => c.condicao === 'nao-sei'));
@@ -667,7 +669,13 @@ function Lugares({
     if (servicos.length === 0) return [];
     const pintura = desenhoDoLugar(o, id);
     const emOrdem = [...servicos].sort((a, b) => etapa(a) - etapa(b));
-    return [{ id, nome, pintura, feitos: [...new Set(emOrdem.map((s) => s.nome))] }];
+    const feitos = new Map<string, Set<string>>();
+    for (const s of emOrdem) {
+      const motivos = feitos.get(s.nome) ?? new Set();
+      if (s.motivo) motivos.add(s.motivo);
+      feitos.set(s.nome, motivos);
+    }
+    return [{ id, nome, pintura, feitos: [...feitos] }];
   });
   if (lugares.length === 0) return null;
 
@@ -705,8 +713,11 @@ function Lugares({
               </p>
             ) : null}
             <ul>
-              {feitos.map((feito) => (
-                <li key={feito}>{feito}</li>
+              {feitos.map(([feito, motivos]) => (
+                <li key={feito}>
+                  <span>{feito}</span>
+                  {motivos.size > 0 ? <span className="nota motivo">{[...motivos].join(' ')}</span> : null}
+                </li>
               ))}
             </ul>
             {pintura ? (

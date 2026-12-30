@@ -51,7 +51,7 @@ export function perguntaDaPendencia(
   const elemento = g.pecas.find((p) => p.id === lugar)?.elemento ?? lugar;
   const candidatas = lugar === 'paredes' || lugar === 'tetos'
     ? ['comodos']
-    : [`tamanho:${lugar}`, `area:${lugar}`, `peca:${elemento}`, lugar];
+    : [...(servico.superficie === 'piso' ? [`piso:${lugar}`] : []), `tamanho:${lugar}`, `area:${lugar}`, `peca:${elemento}`, lugar];
   return candidatas.find((id) => lista.some((p) => p.id === id)) ?? null;
 }
 
@@ -93,7 +93,11 @@ export function respostasDoFormulario(o: Orcamento, p: Pergunta): RespostasGuia 
       Object.is(larguraM, d.larguraM) &&
       Object.is(alturaM, d.alturaM)
     ) return g;
-    const ajuste = { comprimentoM, larguraM, alturaM };
+    const suposta = t.modo === 'medidas' ? t.alturaSuposta : t.modo === 'olho' && (!t.ajuste || t.ajuste.alturaSuposta);
+    const ajuste = {
+      comprimentoM, larguraM, alturaM,
+      ...(suposta && Object.is(alturaM, d.alturaM) ? { alturaSuposta: true as const } : {}),
+    };
     tamanho = t.modo === 'olho' ? { ...t, ajuste } : { modo: 'medidas', ...ajuste };
   }
   return { ...g, comodos: g.comodos.map((x) => (x === c ? { ...x, tamanho } : x)) };
@@ -238,7 +242,7 @@ const ROTULOS: Record<string, [string, string?]> = {
   diferente: ['Cômodos diferentes'],
   area: ['Tamanho', 'Tamanho'],
   peca: ['Medidas', 'Medidas'],
-  piso: ['Área do piso'],
+  piso: ['Área do piso', 'Área do chão'],
   moveis: ['Móveis'],
   'horas-moveis': ['Horas com os móveis'],
   'horas-buracos': ['Horas dos buracos'],

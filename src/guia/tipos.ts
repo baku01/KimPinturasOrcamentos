@@ -60,12 +60,13 @@ export type Tamanho =
       comprimentoM: number | null;
       larguraM: number | null;
       alturaM: number | null;
+      alturaSuposta?: true; // a comum, que ninguém mediu ainda
     }
   | { modo: 'direto'; paredesM2: number | null; tetoM2: number | null }
   | {
       modo: 'olho';
       referencia: string;
-      ajuste?: { comprimentoM: number; larguraM: number; alturaM: number };
+      ajuste?: { comprimentoM: number; larguraM: number; alturaM: number; alturaSuposta?: true };
     };
 
 export interface Vaos {
@@ -85,6 +86,7 @@ export interface Comodo {
   diagnostico?: Diagnostico; // só se diferente do geral
   teto?: Teto; // só no cômodo diferente
   tetoParte?: Parte;
+  pisoM2?: number | null; // só quando se sabe a área das paredes e não a do teto
   corNova?: string; // só deste cômodo, sem separar o diagnóstico; '' = definir depois
 }
 
@@ -96,6 +98,7 @@ export interface AreaExterna {
   alturaM: number | null;
   areaM2: number | null;
   diagnostico: Diagnostico | null;
+  separada?: true; // estado ou cor diferente da outra do mesmo elemento: não soma
   material?: 'alvenaria' | Peca['material'] | null; // só em "outros"; ausente = alvenaria antiga
   estadoPeca?: Peca['estado'];
   acabamento?: Peca['acabamento'];
@@ -126,7 +129,8 @@ export interface RespostasGuia {
   pisoM2: number | null; // sem cômodos
   moveis: 'vazio' | 'poucos' | 'muitos' | null;
   horasMoveis: number | null; // informada pelo pintor
-  consertoAntes: boolean; // umidade: o conserto será feito antes
+  consertoAntes: boolean; // umidade: o conserto de todas será feito antes
+  consertos?: string[]; // só de algumas: 'ambienteId:superficie'
   horasBuracos: number | null; // idem, só com 'buracos'
   protegerPiso: boolean | null;
   execucao: 'normal' | 'dificil' | 'muito-dificil' | null; // 1 / 1,3 / 1,6 (hipótese)

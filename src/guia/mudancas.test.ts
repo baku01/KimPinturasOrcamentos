@@ -7,6 +7,7 @@ import { INSTRUCOES_CONVERSA } from '../ia/conversa';
 import { aplicarRegiao, novoOrcamento } from '../padroes';
 import { gerarPdf, gerarPdfLista, montarDocumento, montarLista } from '../pdf';
 import type { Orcamento, PerfilProfissional, Servico } from '../tipos';
+import { verificar } from './consistencia';
 import { pinturaDoComodo } from './diagnostico';
 import {
   filaDaEntrevista,
@@ -15,9 +16,10 @@ import {
   pular,
   supostasDoPulo,
 } from './entrevista';
+import { comAlturaSuposta } from './medidas';
 import { montar } from './montar';
 import { aplicarMudancas, lerMudancas, mudanca, obraParaIA, type Mudanca } from './mudancas';
-import { MEDIDA_DITA, PULADA, novasRespostas, perguntas, proxima, responder, respostaEmTexto } from './perguntas';
+import { MEDIDA_DITA, PULADA, novasRespostas, perguntas, proxima, responder, respostaEmTexto, superficiesUmidas } from './perguntas';
 import type { Condicao, RespostasGuia, TipoComodo } from './tipos';
 
 const perfil: PerfilProfissional = {
@@ -51,6 +53,7 @@ const comodo = (tipo: TipoComodo, extra: Partial<De<'comodo'>> = {}): Mudanca =>
   alturaM: null,
   paredesM2: null,
   tetoM2: null,
+  pisoM2: null,
   porte: null,
   portas: null,
   janelas: null,
@@ -72,6 +75,7 @@ const estado = (condicoes: Condicao[], extra: Partial<De<'estado'>> = {}): Mudan
   parte: null,
   brilho: null,
   liso: null,
+  horasBuracos: null,
   ...extra,
 });
 
@@ -129,6 +133,7 @@ const muro: De<'area-externa'> = {
   material: null,
   estadoPeca: null,
   acabamento: null,
+  separada: null,
 };
 
 const cliente: De<'material'> = { tipo: 'material', quem: 'cliente', itens: 'tudo' };
@@ -1472,7 +1477,7 @@ describe('correções na mesma obra', () => {
 describe('o que vai e o que volta da IA', () => {
   it('os exemplos das instruções passam com os campos omitidos', () => {
     const listas = [...INSTRUCOES_CONVERSA.matchAll(/-> (?:mudancas: )?(\[\{.*?\}\])/g)];
-    expect(listas).toHaveLength(9);
+    expect(listas).toHaveLength(11);
     const itens = listas.flatMap(
       (achado) => JSON.parse(achado[1] ?? '[]') as unknown[],
     );
@@ -2129,4 +2134,105 @@ it('mantém as diárias individuais ao alterar apenas a condução', () => {
   const base = aplicar([{ tipo: 'diarias-ajudantes', valores: [150, 180] }]).orcamento;
   const depois = aplicar([equipe({ transporteReais: 25 })], base).orcamento;
   expect(depois.equipe?.outros.map(p => p.diaria)).toEqual([15000, 18000]);
+});
+
+describe('o que a obra tem de diferente em cada lugar', () => {
+  const guia = (o: Orcamento): RespostasGuia => o.guia ?? novasRespostas();
+  const novamente: De<'area-externa'> = { ...muro, larguraM: 5 };
+
+  it('altura não dita usa a comum e avisa que falta medir; dita ou corrigida, não', () => {
+    const o = casa(ambos);
+    expect(comAlturaSuposta(o).map((c) => c.nome)).toEqual(['Quarto', 'Sala']);
+    expect(verificar(o, calcular(o)).find((a) => a.id.startsWith('altura'))?.texto)
+      .toMatch(/2,6 m de altura sem medida \(Quarto, Sala\)/);
+    expect(JSON.stringify(montarDocumento(o, calcular(o), '2000-01-01'))).toMatch(/preliminar/i);
+
+    const medida = aplicar([comodo('quarto', { acao: 'mudar', alturaM: 2.6 })], o).orcamento;
+    expect(comAlturaSuposta(medida).map((c) => c.nome)).toEqual(['Sala']);
+    const outra = aplicar([comodo('quarto', { acao: 'mudar', comprimentoM: 4, larguraM: 3 })], medida);
+    expect(comAlturaSuposta(outra.orcamento).map((c) => c.nome)).toEqual(['Sala']);
+  });
+
+  it('só com a área das paredes, pede o chão para proteger e calcula com ele', () => {
+    const proteger: Mudanca = { tipo: 'piso', proteger: true, areaM2: null };
+    const o = aplicar([comodo('quarto', { paredesM2: 40 }), estado(['conservada']), proteger]).orcamento;
+    const id = guia(o).comodos[0]!.id;
+    expect(filaDaEntrevista(o, perfil).map((p) => p.id)).toContain(`piso:${id}`);
+    expect(o.servicos.some((s) => s.superficie === 'piso')).toBe(true);
+    expect(calcular(o).total).toBeNull();
+
+    const r = aplicar([comodo('quarto', { acao: 'mudar', pisoM2: 9 })], o);
+    expect(r.recusadas).toEqual([]);
+    expect(r.feitas).toContain('Quarto: chão de 9 m²');
+    const piso = r.orcamento.servicos.find((s) => s.superficie === 'piso')!;
+    expect(calcular(r.orcamento).areas.find((a) => a.servicoId === piso.id)?.areaM2).toBe(9);
+    expect(filaDaEntrevista(r.orcamento, perfil).map((p) => p.id)).not.toContain(`piso:${id}`);
+  });
+
+  it('a umidade é confirmada em cada superfície, e a nova volta a perguntar', () => {
+    const o = casa(
+      ambos,
+      estado(['umidade'], { comodo: 'quarto' }),
+      estado(['umidade'], { comodo: 'sala' }),
+    );
+    const g = guia(o);
+    const [quarto, sala] = g.comodos.map((c) => c.id) as [string, string];
+    const pergunta = perguntas(g, { perfil, temRegiao: true }).find((p) => p.id === 'conserto-umidade');
+    expect(pergunta?.tipo).toBe('varias');
+    expect(pergunta?.opcoes.map((x) => x.valor)).toEqual([`${quarto}:paredes`, `${sala}:paredes`]);
+
+    const depois = responder(g, 'conserto-umidade', [`${quarto}:paredes`]);
+    const pronto = montar(o, depois, perfil);
+    expect(doLugar(pronto, quarto, 'pintura-parede-interna')).toBeDefined();
+    expect(doLugar(pronto, sala, 'pintura-parede-interna')).toBeUndefined();
+    expect(respostaEmTexto(depois, pergunta!)).toBe('Quarto: paredes');
+
+    const todas = responder(g, 'conserto-umidade', 'sim');
+    const nova = aplicar([estado(['umidade'], { onde: 'teto' })], montar(o, todas, perfil));
+    const estados = superficiesUmidas(guia(nova.orcamento));
+    expect(estados.filter((x) => x.vai).map((x) => x.nome)).toEqual(['Quarto: paredes', 'Sala: paredes']);
+    expect(estados.filter((x) => !x.vai).map((x) => x.nome)).toEqual(['Quarto: teto', 'Sala: teto']);
+    expect(guia(nova.orcamento).respondidas).not.toContain('conserto-umidade');
+  });
+
+  it('outro muro com estado próprio não soma e recebe só o preparo dele', () => {
+    const o = aplicar([muro, estado(['conservada'], { onde: 'fora', area: 'muro' })]).orcamento;
+    const r = aplicar([
+      { ...novamente, separada: true },
+      estado(['descascando'], { onde: 'fora', area: 'muro', nome: 'Muro 2', parte: '100' }),
+    ], o);
+    expect(r.recusadas).toEqual([]);
+    const [um, dois] = guia(r.orcamento).externas;
+    expect([um?.nome, dois?.nome]).toEqual(['Muro', 'Muro 2']);
+    expect(dois?.separada).toBe(true);
+    expect(doLugar(r.orcamento, um!.id, 'raspagem')).toBeUndefined();
+    const raspagem = doLugar(r.orcamento, dois!.id, 'raspagem');
+    expect(raspagem).toBeDefined();
+    const dele = r.orcamento.servicos.filter((s) => s.ambienteId === dois!.id).map((s) => s.id);
+    const areas = calcular(r.orcamento).areas.filter((a) => dele.includes(a.servicoId));
+    expect(areas.length).toBeGreaterThan(0);
+    expect(areas.every((a) => a.areaM2 === 10)).toBe(true);
+
+    // Sem nome, medir não sabe qual; com nome, tira só a que foi dita.
+    expect(aplicar([{ ...muro, acao: 'mudar' }], r.orcamento).recusadas[0]).toMatch(/Qual área/);
+    const sem = aplicar([{ ...muro, acao: 'tirar', nome: 'Muro 2', larguraM: null, alturaM: null }], r.orcamento);
+    expect(guia(sem.orcamento).externas.map((a) => a.nome)).toEqual(['Muro']);
+  });
+
+  it('muros do mesmo jeito continuam somando, e o nome de um deles não separa sozinho', () => {
+    const o = aplicar([muro]).orcamento;
+    const somado = aplicar([novamente], o).orcamento;
+    expect(guia(somado).externas.some((a) => a.separada)).toBe(false);
+    const r = aplicar([estado(['mofo'], { onde: 'fora', area: 'muro', nome: 'Muro 2' })], somado);
+    expect(r.recusadas[0]).toMatch(/somado em Muro/);
+  });
+
+  it('as horas dos buracos entram sem repetir o estado, e só onde há buraco', () => {
+    const o = casa(ambos, estado(['buracos']));
+    const r = aplicar([estado([], { horasBuracos: 3 })], o);
+    expect(r.feitas).toContain('Fechar os buracos: 3 h');
+    expect(guia(r.orcamento).horasBuracos).toBe(3);
+    const sem = aplicar([estado([], { horasBuracos: 3 })], casa(ambos, estado(['conservada'])));
+    expect(sem.recusadas).toEqual(['Diga onde há buracos para eu somar as horas de fechar.']);
+  });
 });

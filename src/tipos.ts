@@ -84,7 +84,12 @@ export type Medidas =
   | { tipo: 'comodo'; comprimentoM: number; larguraM: number; peDireitoM: number }
   | { tipo: 'area'; areaM2: number } // fachada, porta, piso, metal...
   // Já líquida: os vãos não descontam. O piso tem a área do teto.
-  | { tipo: 'direto'; paredesM2: number | null; tetoM2: number | null };
+  | {
+      tipo: 'direto';
+      paredesM2: number | null;
+      tetoM2: number | null;
+      pisoM2?: number | null; // ausente = a do teto
+    };
 
 /**
  * `comodo`: 'paredes' (menos vãos), 'teto' e 'piso'. `area`: só 'area' (menos vãos).

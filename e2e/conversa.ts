@@ -47,11 +47,9 @@ export const medidas =
   async (turno) => {
     const atalho = botao(turno, 'Tenho as medidas');
     if ((await atalho.count()) > 0) await atalho.click();
-    await preencher({
-      'Comprimento (m)': comprimento,
-      'Largura (m)': largura,
-      'Altura (m)': altura,
-    })(turno);
+    await campo(turno, 'Altura (m)').fill(altura);
+    await turno.getByRole('checkbox', { name: 'Medi a altura' }).check();
+    await preencher({ 'Comprimento (m)': comprimento, 'Largura (m)': largura })(turno);
   };
 
 /** A mesma parte para cada condição perguntada. */
@@ -95,6 +93,7 @@ export const BASE: Roteiro = [
   [/tem móveis/, tocar('Está vazio')],
   [/quantas horas/i, preencher({ Horas: '3' })],
   [/proteger o piso/, tocar('Sim')],
+  [/metros quadrados de chão/, preencher({ 'Área do chão (m²)': '12' })],
   [/cantos apertados/, tocar('Normal')],
   [/andaime/i, tocar('Não')],
   [/empreita ou por diária/, tocar('Empreita')],

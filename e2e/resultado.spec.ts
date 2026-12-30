@@ -52,7 +52,7 @@ const FERRAMENTAS = [
   'Bandeja: 1 unidade',
 ];
 
-const AVISO_DE_COR = 'Tinta colorida pode custar mais';
+const AVISO_DE_COR = 'a cor pode mudar o valor';
 
 const listaDeCompras = (page: Page) =>
   page.locator('details').filter({ has: page.locator('summary', { hasText: 'Lista de compras' }) });

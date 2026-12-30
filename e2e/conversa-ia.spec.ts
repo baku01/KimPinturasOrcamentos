@@ -902,7 +902,7 @@ test('corrigir escrevendo e desfazer a última mensagem inteira sem perder o cli
   await conta(page, 'sala 5 por 4', 'Anotei a sala.');
 
   await expect(lista(page).getByText(/^Supus: /)).toHaveText(
-    'Supus: sala com 2,6 m de altura. Se não for assim, é só escrever.',
+    'Supus: Sala: pé-direito de 2,6 m. Se não for assim, é só escrever.',
   );
   await expect(anotei(page).getByRole('button')).toHaveCount(0);
   await expect(grupo(page, NOMES.inicio)).toBeVisible();
@@ -1307,6 +1307,7 @@ const LOJAS_DA_COTACAO = [
 function precos(provedor: Provedor): Resposta {
   const lata = {
     insumoId: 'sinapi:7356', tamanho: 3.6, produto: 'Tinta acrílica 3,6 L', unidade: 'L',
+    cores: ['Areia', 'Azul'],
   };
   const achados = [
     { ...lata, loja: 'Outra Loja', lojaId: null, precoReais: 108, fonteUrl: PAGINA_FORA },
@@ -1359,7 +1360,7 @@ test('duas cores exigem dois galões na conta e na lista de compras', async ({ p
   const detalhes = secao(page, 'Resultado');
   await detalhes.getByText('Composição do preço', { exact: true }).click();
   await expect(medida(page, 'Materiais')).toHaveText('R$ 180,00');
-  await expect(detalhes).toContainText('Tinta colorida pode custar mais');
+  await expect(detalhes).toContainText('a cor pode mudar o valor');
   await detalhes.getByText('Lista de compras', { exact: true }).click();
   for (const cor of ['Areia', 'Azul']) {
     await expect(detalhes.getByText(

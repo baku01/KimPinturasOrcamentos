@@ -5,7 +5,7 @@ import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { corDoComodo } from '../../guia/diagnostico';
 import { PECAS_PADRAO, PE_DIREITO_M, REFERENCIAS, vaosPadrao } from '../../guia/medidas';
-import { PARTES, marcadasDoEstado, type Pergunta } from '../../guia/perguntas';
+import { PARTES, marcadasDoEstado, superficiesUmidas, type Pergunta } from '../../guia/perguntas';
 import type { AreaExterna, Parte, Peca, RespostasGuia, Vaos } from '../../guia/tipos';
 import type { PerfilProfissional, Regiao } from '../../tipos';
 import { Localizar } from '../Localizar';
@@ -73,7 +73,8 @@ function marcadasDe(p: Pergunta, g: RespostasGuia): string[] {
     case 'materiais':
       return um(g.materiais);
     case 'conserto-umidade':
-      return [g.consertoAntes ? 'sim' : 'nao'];
+      if (p.tipo === 'uma') return [g.consertoAntes ? 'sim' : 'nao'];
+      return superficiesUmidas(g).filter((x) => x.vai).map((x) => x.chave);
     default:
       return [];
   }
@@ -115,7 +116,7 @@ export function Resposta(props: PropsDaPergunta) {
       return <Horas {...props} />;
     case 'numero':
       if (p.id === 'andaime') return <Andaime {...props} />;
-      if (p.id === 'piso') return <Piso {...props} />;
+      if (p.id === 'piso' || p.id.startsWith('piso:')) return <Piso {...props} />;
       return (
         <Escolhas
           opcoes={p.opcoes}
@@ -141,10 +142,12 @@ function Varias({ p, g, respondida, aoResponder }: PropsDaPergunta) {
       atuais.includes(valor) ? atuais.filter((x) => x !== valor) : [...atuais, valor],
     );
   const naOrdem = p.opcoes.map((o) => o.valor).filter((v) => marcadas.includes(v));
+  // Nestas, não marcar nada também é uma resposta.
+  const vazio = p.id === 'diferente' ? 'Todos iguais' : p.id === 'conserto-umidade' ? 'Nenhuma' : null;
   return (
     <Formulario
-      pode={p.opcional || naOrdem.length > 0}
-      rotulo={p.id === 'diferente' && naOrdem.length === 0 ? 'Todos iguais' : 'Continuar'}
+      pode={p.opcional || vazio !== null || naOrdem.length > 0}
+      rotulo={vazio !== null && naOrdem.length === 0 ? vazio : 'Continuar'}
       aoEnviar={() => aoResponder(naOrdem)}
     >
       <Escolhas opcoes={p.opcoes} marcadas={marcadas} aoTocar={tocar} desenho={mostraDe(p)} />
@@ -289,16 +292,34 @@ function Medidas({ p, g, aoResponder }: PropsDaPergunta) {
   const [comprimentoM, setComprimento] = useState(atual?.comprimentoM ?? null);
   const [larguraM, setLargura] = useState(atual?.larguraM ?? null);
   const [alturaM, setAltura] = useState<number | null>(atual?.alturaM ?? PE_DIREITO_M);
+  const [mediu, setMediu] = useState(atual !== null && !atual.alturaSuposta);
   return (
     <Formulario
       pode={positivo(comprimentoM) && positivo(larguraM) && positivo(alturaM)}
-      aoEnviar={() => aoResponder({ modo: 'medidas', comprimentoM, larguraM, alturaM })}
+      aoEnviar={() => aoResponder({
+        modo: 'medidas', comprimentoM, larguraM, alturaM, ...(mediu ? {} : { alturaSuposta: true }),
+      })}
     >
       <div className="grade-curta">
         <CampoNumero rotulo="Comprimento (m)" valor={comprimentoM} casas={2} aoMudar={setComprimento} />
         <CampoNumero rotulo="Largura (m)" valor={larguraM} casas={2} aoMudar={setLargura} />
-        <CampoNumero rotulo="Altura (m)" valor={alturaM} casas={2} aoMudar={setAltura} />
+        <CampoNumero
+          rotulo="Altura (m)"
+          valor={alturaM}
+          casas={2}
+          aoMudar={(v) => {
+            setAltura(v);
+            if (v !== alturaM) setMediu(true);
+          }}
+        />
       </div>
+      <label className="marcar">
+        <input type="checkbox" checked={mediu} onChange={(e) => setMediu(e.target.checked)} />
+        <span>Medi a altura</span>
+      </label>
+      {mediu ? null : (
+        <p className="nota">Sem medir, o orçamento sai como preliminar.</p>
+      )}
     </Formulario>
   );
 }
@@ -378,6 +399,7 @@ function NoOlho({ p, g, aoResponder }: PropsDaPergunta) {
               comprimentoM: referencia.comprimentoM,
               larguraM: referencia.larguraM,
               alturaM: PE_DIREITO_M,
+              alturaSuposta: true,
             }
           }
           aoResponder={aoResponder}
@@ -395,7 +417,7 @@ function Ajuste({
   aoResponder,
 }: {
   referencia: string;
-  inicial: { comprimentoM: number; larguraM: number; alturaM: number };
+  inicial: { comprimentoM: number; larguraM: number; alturaM: number; alturaSuposta?: true };
   aoResponder: (valor: unknown) => void;
 }) {
   const [comprimentoM, setComprimento] = useState<number | null>(inicial.comprimentoM);
@@ -408,7 +430,10 @@ function Ajuste({
         pode={positivo(comprimentoM) && positivo(larguraM) && positivo(alturaM)}
         rotulo="Usar estas medidas"
         aoEnviar={() =>
-          aoResponder({ modo: 'olho', referencia, ajuste: { comprimentoM, larguraM, alturaM } })
+          aoResponder({ modo: 'olho', referencia, ajuste: {
+            comprimentoM, larguraM, alturaM,
+            ...(inicial.alturaSuposta && alturaM === inicial.alturaM ? { alturaSuposta: true } : {}),
+          } })
         }
       >
         <div className="grade-curta">
@@ -565,11 +590,12 @@ function Andaime({ p, g, respondida, aoResponder }: PropsDaPergunta) {
   );
 }
 
-function Piso({ g, aoResponder }: PropsDaPergunta) {
-  const [area, setArea] = useState(g.pisoM2);
+function Piso({ p, g, aoResponder }: PropsDaPergunta) {
+  const comodo = g.comodos.find((c) => c.id === p.alvo);
+  const [area, setArea] = useState(comodo ? (comodo.pisoM2 ?? null) : g.pisoM2);
   return (
     <Formulario pode={positivo(area)} aoEnviar={() => aoResponder(area)}>
-      <CampoNumero rotulo="Área do piso (m²)" valor={area} casas={2} aoMudar={setArea} />
+      <CampoNumero rotulo={comodo ? 'Área do chão (m²)' : 'Área do piso (m²)'} valor={area} casas={2} aoMudar={setArea} />
     </Formulario>
   );
 }

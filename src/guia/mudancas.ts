@@ -14,6 +14,7 @@ import {
   areaExterna,
   areasSomaveis,
   dimensoes,
+  faltaAreaDoPiso,
 } from './medidas';
 import { comDiarias, diariasDaEquipe } from '../ajudantes';
 import { equipeDoPerfil, montar } from './montar';
@@ -136,6 +137,7 @@ export const mudanca = z.union([
     alturaM: metros.describe('Pé-direito.'),
     paredesM2: area.describe('Só se a pessoa informou a área das paredes em m².'),
     tetoM2: area,
+    pisoM2: area.describe('Área do chão a proteger, quando do cômodo só se sabe a área das paredes.'),
     porte: z.enum(['pequeno', 'medio', 'grande']).nullable().describe('Tamanho sem medidas.'),
     portas: inteiro(0, 20).nullable().describe('Vãos de porta do cômodo, para descontar.'),
     janelas: inteiro(0, 20).nullable(),
@@ -145,7 +147,7 @@ export const mudanca = z.union([
     tipo: z.literal('estado'),
     onde: z.enum(['paredes', 'teto', 'fora']),
     ...qualComodo,
-    nome: nomeDoComodo.describe('Nome do cômodo ou, com area "outros", o nome da área de alvenaria.'),
+    nome: nomeDoComodo.describe('Nome do cômodo ou, de fora, o nome da área em obra ("Muro 2").'),
     area: areaDeFora.nullable().describe('Só com onde "fora".'),
     condicoes: z.array(condicao).describe('O que passa a estar marcado.'),
     tirar: z.array(condicao).describe('O que a pessoa disse que não tem.'),
@@ -155,11 +157,12 @@ export const mudanca = z.union([
       .describe('Quanto está assim, em %; "pontos" é um canto ou alguns pontos.'),
     brilho: z.boolean().nullable(),
     liso: z.boolean().nullable(),
+    horasBuracos: numero(0, 200).nullable().describe('Horas para fechar os buracos, se a pessoa disse.'),
   }),
   z.strictObject({
     tipo: z.literal('cor'),
     ...qualComodo,
-    nome: nomeDoComodo.describe('Nome do cômodo ou, com area "outros", o nome da área de alvenaria.'),
+    nome: nomeDoComodo.describe('Nome do cômodo ou, de fora, o nome da área em obra ("Muro 2").'),
     area: areaDeFora.nullable(),
     corNova: texto.nullable().describe('Nome da cor como a pessoa disse.'),
     transicao: z
@@ -170,7 +173,7 @@ export const mudanca = z.union([
   z.strictObject({
     tipo: z.literal('area-externa'),
     acao: z.enum(['incluir', 'mudar', 'tirar']).describe(
-      'incluir soma outra área. mudar corrige a medida existente. tirar remove a área toda.',
+      'incluir soma outra área, salvo se separada. mudar corrige a medida existente. tirar remove a área toda ou, com o nome, só a separada.',
     ),
     area: areaDeFora,
     larguraM: metros.describe('Largura ou comprimento.'),
@@ -183,6 +186,9 @@ export const mudanca = z.union([
     material: z.enum(['alvenaria', 'madeira', 'ferro']).nullable(),
     estadoPeca: z.enum(['nova', 'boa', 'ruim', 'ferrugem']).nullable(),
     acabamento: z.enum(['esmalte', 'verniz']).nullable(),
+    separada: z.boolean().nullable().describe(
+      'Com incluir: true se esta área tem estado ou cor diferente da outra do mesmo tipo. Ela não soma e ganha nome próprio.',
+    ),
   }),
   z.strictObject({
     tipo: z.literal('peca'),
@@ -300,6 +306,7 @@ export interface ObraParaIA {
     nome: string;
     tamanho: string | null;
     estado: EstadoParaIA | null;
+    separada?: true;
     material?: AreaExterna['material'];
     estadoPeca?: AreaExterna['estadoPeca'];
     acabamento?: AreaExterna['acabamento'];
@@ -349,6 +356,7 @@ export function obraParaIA(r: RespostasGuia): ObraParaIA {
       nome: a.nome,
       tamanho: medidaDeFora(a),
       estado: estado(a.diagnostico),
+      ...(a.separada ? { separada: a.separada } : {}),
       ...(a.elemento === 'outros' ? {
         material: a.material,
         estadoPeca: a.estadoPeca,
@@ -527,6 +535,11 @@ function acharComodos(r: RespostasGuia, tipo: TipoComodo | null, nome: string | 
 
 // --- Aplicação ----------------------------------------------------------------------------
 
+/** A tela oferece a edição avançada junto deste aviso. */
+export const PARTES_POR_COMODO =
+  'O guia usa a mesma escolha de paredes e tetos para todos os cômodos. ' +
+  'Para pintar partes diferentes, use a edição avançada: inclua cada cômodo e só os serviços dele.';
+
 type De<T extends Mudanca['tipo']> = Extract<Mudanca, { tipo: T }>;
 
 interface Passo {
@@ -580,6 +593,7 @@ function renomear(p: Passo, ids: ReadonlyMap<string, string>): void {
     ...r,
     comodos: r.comodos.map((c) => ({ ...c, id: trocar(c.id) })),
     pecas: r.pecas.map((x) => ({ ...x, id: trocar(x.id) })),
+    ...(r.consertos ? { consertos: r.consertos.map(trocar) } : {}),
     respondidas: r.respondidas.map(trocar),
     descartados: r.descartados.map(trocar),
   });
@@ -682,6 +696,11 @@ function tamanhoPedido(p: Passo, c: Comodo, m: De<'comodo'>): Tamanho | null {
   const conhecido = (x: number | undefined): number | null =>
     x !== undefined && Number.isFinite(x) ? x : null;
   const alturaM = m.alturaM ?? conhecido(d?.alturaM) ?? PE_DIREITO_M;
+  // Ninguém mediu: nem agora, nem antes, nem na edição avançada.
+  const daAntes = t?.modo === 'medidas' ? t : t?.modo === 'olho' ? t.ajuste : undefined;
+  const suposta = m.alturaM === null &&
+    (!daAntes || daAntes.alturaM === null || !!daAntes.alturaSuposta) && alturaM === PE_DIREITO_M;
+  const comAltura = { alturaM, ...(suposta ? { alturaSuposta: true as const } : {}) };
   if (m.alturaM === null && conhecido(d?.alturaM) === null) {
     p.supostas.push(`${c.nome}: pé-direito de ${decimal(PE_DIREITO_M)} m`);
   }
@@ -696,7 +715,7 @@ function tamanhoPedido(p: Passo, c: Comodo, m: De<'comodo'>): Tamanho | null {
       ? {
           modo: 'olho',
           referencia,
-          ajuste: { comprimentoM: lados.comprimentoM, larguraM: lados.larguraM, alturaM },
+          ajuste: { comprimentoM: lados.comprimentoM, larguraM: lados.larguraM, ...comAltura },
         }
       : null;
   }
@@ -713,7 +732,7 @@ function tamanhoPedido(p: Passo, c: Comodo, m: De<'comodo'>): Tamanho | null {
         ajuste: {
           comprimentoM: m.comprimentoM ?? base.comprimentoM,
           larguraM: m.larguraM ?? base.larguraM,
-          alturaM,
+          ...comAltura,
         },
       };
     }
@@ -722,7 +741,7 @@ function tamanhoPedido(p: Passo, c: Comodo, m: De<'comodo'>): Tamanho | null {
     modo: 'medidas',
     comprimentoM: m.comprimentoM ?? conhecido(d?.comprimentoM),
     larguraM: m.larguraM ?? conhecido(d?.larguraM),
-    alturaM,
+    ...comAltura,
   };
 }
 
@@ -984,7 +1003,92 @@ function medidaVigente(p: Passo, a: AreaExterna): AreaExterna {
   return medidaDaAreaFoiDita(p.r.respondidas, a.id) ? a : areaComMedidaAvancada(p.o, a);
 }
 
-function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): void {
+const todasDe = (r: RespostasGuia, elemento: AreaExterna['elemento']): AreaExterna[] =>
+  r.externas.filter((a) => a.elemento === elemento);
+
+const nomesDasAreas = (areas: AreaExterna[]): string => listaOu(areas.map((a) => a.nome));
+
+/** Pelo nome mostrado; "Muro 1" é o próprio "Muro". */
+function areaPeloNome(areas: AreaExterna[], nome: string | null): AreaExterna | undefined {
+  const dito = normalizarNomeDaArea(nome ?? '');
+  if (!dito) return;
+  return areas.find((a) => normalizarNomeDaArea(a.nome) === dito) ??
+    areas.find((a) => `${normalizarNomeDaArea(a.nome)}1` === dito);
+}
+
+/** Com estado ou cor próprios, a área não soma com a outra do mesmo tipo. */
+function incluirSeparada(p: Passo, m: De<'area-externa'>): void {
+  const areas = todasDe(p.r, m.area);
+  const [primeira] = areas;
+  if (!primeira) return;
+  const livre = (n: number): boolean =>
+    !p.r.externas.some((a) => a.id === `${m.area}-${String(n)}` ||
+      normalizarNomeDaArea(a.nome) === normalizarNomeDaArea(`${primeira.nome} ${String(n)}`));
+  let n = 2;
+  while (!livre(n)) n += 1;
+  const dito = m.nome?.trim();
+  const nome = dito && !areaPeloNome(areas, dito) && numeroNoNome(dito) === null
+    ? maiuscula(dito)
+    : `${primeira.nome.replace(/ \d+$/, '')} ${String(n)}`;
+  const nova: AreaExterna = {
+    id: `${m.area}-${String(n)}`, elemento: m.area, nome, separada: true,
+    larguraM: null, alturaM: null, areaM2: null, diagnostico: null,
+  };
+  p.r = { ...p.r, externas: [...p.r.externas, nova] };
+  ajustarArea(p, m, nova);
+}
+
+/** Sai só esta. Se era a primeira, a que fica volta a receber as somas. */
+function tirarArea(p: Passo, alvo: AreaExterna): void {
+  const externas = p.r.externas.filter((a) => a !== alvo);
+  const semDono = areasSomaveis(externas, alvo.elemento).length === 0;
+  const herdeira = semDono ? externas.find((a) => a.elemento === alvo.elemento) : undefined;
+  const dela = (chave: string): boolean => chave.split(':').includes(alvo.id);
+  p.r = {
+    ...p.r,
+    externas: externas.map((a) => {
+      if (a !== herdeira) return a;
+      const comum = { ...a };
+      delete comum.separada;
+      return comum;
+    }),
+    respondidas: p.r.respondidas.filter((x) => !dela(x)),
+    descartados: p.r.descartados.filter((x) => !dela(x)),
+  };
+  p.feitas.push(`Sem ${alvo.nome}`);
+}
+
+function mudarAreaExterna(
+  p: Passo,
+  m: De<'area-externa'>,
+  existe: boolean,
+  separada: boolean,
+): void {
+  const areas = todasDe(p.r, m.area);
+  const comSeparada = areas.some((a) => a.separada);
+  if (m.acao === 'incluir' && existe && separada) {
+    incluirSeparada(p, m);
+    return;
+  }
+  if (m.acao !== 'incluir' && comSeparada) {
+    const semMedida = areas.filter((a) => !(areaExterna(medidaVigente(p, a)) > 0));
+    const alvo = m.nome?.trim()
+      ? areaPeloNome(areas, m.nome)
+      : m.acao === 'mudar' && semMedida.length === 1 ? semMedida[0] : undefined;
+    if (alvo && m.acao === 'tirar') {
+      tirarArea(p, alvo);
+      return;
+    }
+    if (alvo?.separada) {
+      ajustarArea(p, m, alvo);
+      return;
+    }
+    // Sem nome, tirar vale para todas; medir precisa saber qual.
+    if (!alvo && (m.acao === 'mudar' || m.nome?.trim())) {
+      p.recusadas.push(`Qual área você quer ${m.acao}: ${nomesDasAreas(areas)}?`);
+      return;
+    }
+  }
   if (m.acao === 'tirar') {
     if (!p.r.elementos.includes(m.area)) {
       p.recusadas.push(`Não há ${ELEMENTO[m.area]} no orçamento.`);
@@ -1017,7 +1121,7 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     }
     alvo = {
       ...atual,
-      id: m.area === 'outros' ? `outros-${crypto.randomUUID()}` : `${m.area}-2`,
+      id: m.area === 'outros' ? `outros-${crypto.randomUUID()}` : `${m.area}-${idLivre(p, m.area)}`,
       nome: `${atual.nome} 2`,
       larguraM: null,
       alturaM: null,
@@ -1027,6 +1131,12 @@ function mudarAreaExterna(p: Passo, m: De<'area-externa'>, existe: boolean): voi
     p.r = { ...p.r, externas: [...p.r.externas, alvo] };
   }
   ajustarArea(p, m, alvo);
+}
+
+function idLivre(p: Passo, elemento: AreaExterna['elemento']): string {
+  let n = 2;
+  while (p.r.externas.some((a) => a.id === `${elemento}-${String(n)}`)) n += 1;
+  return String(n);
 }
 
 function aproveitarMedidaDaOutraArea(p: Passo, alvo: AreaExterna): void {
@@ -1140,9 +1250,31 @@ function mudarPeca(p: Passo, m: De<'peca'>): void {
   p.feitas.push(`${nome}: ${texto.join(' e ')}`);
 }
 
+/** Só com a área das paredes não se sabe a do chão, que a proteção precisa. */
+function medirPiso(p: Passo, c: Comodo, areaM2: number): void {
+  if (!faltaAreaDoPiso(c)) {
+    p.recusadas.push(`${c.nome}: a área do chão já vem do tamanho.`);
+    return;
+  }
+  if (!p.r.protegerPiso) {
+    p.recusadas.push(`${c.nome}: a área do chão só entra com a proteção do piso.`);
+    return;
+  }
+  gravar(p, `piso:${c.id}`, areaM2);
+  p.feitas.push(`${c.nome}: chão de ${decimal(areaM2)} m²`);
+}
+
 function mudarPiso(p: Passo, m: De<'piso'>): void {
   if (m.areaM2 !== null) {
-    if (p.r.comodos.length > 0) {
+    const abertos = p.r.comodos.filter((c) => faltaAreaDoPiso(c) && !c.pisoM2);
+    const [aberto, outro] = abertos;
+    if (p.r.comodos.length > 0 && (m.proteger ?? p.r.protegerPiso) && aberto) {
+      if (outro) p.recusadas.push(`De qual cômodo é o chão: ${listaOu(abertos.map((c) => c.nome))}?`);
+      else {
+        if (m.proteger) gravar(p, 'proteger', 'sim');
+        medirPiso(p, aberto, m.areaM2);
+      }
+    } else if (p.r.comodos.length > 0) {
       p.recusadas.push('Com cômodos, a área do piso vem do tamanho de cada um.');
     } else {
       garantir(p, 'pisos');
@@ -1224,7 +1356,26 @@ function alvoDeFora(p: Passo, area: AreaExterna['elemento'] | null, nome: string
     return acharOutraArea(p, nome)?.id ?? null;
   }
   const lista = p.r.externas.filter((a) => area === null || a.elemento === area);
+  const achada = areaPeloNome(lista, nome);
+  if (achada) {
+    // Com estado ou cor só dela, deixa de esperar a medida para somar.
+    const [primeira, segunda] = areasSomaveis(p.r.externas, achada.elemento);
+    if (primeira && achada === segunda && achada.elemento !== 'outros') {
+      p.r = {
+        ...p.r,
+        externas: p.r.externas.map((a) => (a === achada ? { ...a, separada: true } : a)),
+      };
+    }
+    return achada.id;
+  }
   const [unica, outra] = lista;
+  const numerada = numeroNoNome(nome);
+  if (unica && !outra && unica.elemento !== 'outros' && numerada !== null && numerada > 1) {
+    p.recusadas.push(
+      `“${nome?.trim() ?? ''}” está somado em ${unica.nome}. Diga a medida de cada um para eu separar.`,
+    );
+    return null;
+  }
   if (unica && !outra) return unica.id;
   p.recusadas.push(
     unica
@@ -1665,10 +1816,7 @@ export function aplicarMudancas(
     if (m.comodo === null && (m.nome === null || simples(m.nome) === 'todos')) continue;
     const alvo = acharComodos(p.r, m.comodo, m.nome);
     if (p.r.comodos.length === 1 && 'comodos' in alvo && alvo.comodos.length === 1) continue;
-    const aviso =
-      'O guia usa a mesma escolha de paredes e tetos para todos os cômodos. ' +
-      'Para pintar partes diferentes, use a edição avançada.';
-    return { orcamento: o, feitas: [], recusadas: [aviso], supostas: [] };
+    return { orcamento: o, feitas: [], recusadas: [PARTES_POR_COMODO], supostas: [] };
   }
   // Com a segunda ainda pendente, anote a correção nomeada da primeira antes de somar.
   const corrigePrimeira = (m: De<'area-externa'>): number => {
@@ -1685,6 +1833,14 @@ export function aplicarMudancas(
   const outras = outrasAreas(inicial);
   const legadas = areasSomaveis(inicial.externas, 'outros');
   const nomeadas: De<'area-externa'>[] = [];
+  // Estado ou cor com o nome da segunda área também mostra que ela não soma com a primeira.
+  const nomeSeparado = (m: De<'area-externa'>): string | null => {
+    const primeira = todasDe(p.r, m.area)[0];
+    if (m.area === 'outros' || !primeira) return null;
+    return [...de('estado'), ...de('cor')].find((x) =>
+      x.area === m.area && !!x.nome?.trim() && !areaPeloNome(todasDe(p.r, m.area), x.nome),
+    )?.nome ?? null;
+  };
   for (const m of mudancasDeArea) {
     const semIdentificacao = !m.nome?.trim() && !m.material && !m.novoNome && !m.estadoPeca && !m.acabamento;
     const medidaLegada = semIdentificacao && (
@@ -1695,7 +1851,9 @@ export function aplicarMudancas(
       nomeadas.push(m);
       continue;
     }
-    mudarAreaExterna(p, m, areas.has(m.area));
+    const outroNome = m.acao === 'incluir' ? nomeSeparado(m) : null;
+    const comNome = outroNome && !m.nome?.trim() ? { ...m, nome: outroNome } : m;
+    mudarAreaExterna(p, comNome, areas.has(m.area), m.separada === true || outroNome !== null);
     if (p.r.elementos.includes(m.area)) areas.add(m.area);
     else areas.delete(m.area);
   }
@@ -1715,11 +1873,27 @@ export function aplicarMudancas(
   }
   for (const m of de('peca')) mudarPeca(p, m);
   for (const m of de('piso')) mudarPiso(p, m);
+  for (const m of comodos) {
+    if (m.pisoM2 === null || m.acao === 'tirar') continue;
+    const achado = acharComodos(p.r, m.comodo, m.nome);
+    if ('pergunta' in achado) p.recusadas.push(achado.pergunta);
+    else for (const c of achado.comodos) medirPiso(p, c, m.pisoM2);
+  }
 
   // Paredes antes do teto: um cômodo que vira diferente pelo teto copia as paredes.
   const estados = de('estado');
-  for (const m of estados) if (m.onde !== 'teto') mudarEstado(p, m);
-  for (const m of estados) if (m.onde === 'teto') mudarEstado(p, m);
+  // Só as horas dos buracos: o estado não foi dito de novo.
+  const soHoras = (m: De<'estado'>): boolean =>
+    m.horasBuracos !== null && !m.condicoes.length && !m.tirar.length &&
+    m.parte === null && m.brilho === null && m.liso === null;
+  for (const m of estados) if (m.onde !== 'teto' && !soHoras(m)) mudarEstado(p, m);
+  for (const m of estados) if (m.onde === 'teto' && !soHoras(m)) mudarEstado(p, m);
+  const horas = estados.findLast((m) => m.horasBuracos !== null)?.horasBuracos ?? null;
+  if (horas !== null) {
+    gravar(p, 'horas-buracos', horas);
+    if (p.r.horasBuracos === horas) p.feitas.push(`Fechar os buracos: ${decimal(horas)} h`);
+    else p.recusadas.push('Diga onde há buracos para eu somar as horas de fechar.');
+  }
   for (const m of de('cor')) mudarCor(p, m);
   // Por último: tirar renumera os cômodos, e o resto da mensagem usa os nomes de antes.
   const demaos = de('demaos').map((m) => ({ m, alvos: alvoDasDemaos(p, m) }));

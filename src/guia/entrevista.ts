@@ -276,6 +276,9 @@ export function supostasDoPulo(
       case 'moveis':
         dizer(depois.moveis === 'vazio' ? 'lugar sem móveis' : `móveis: ${depois.moveis ?? ''}`);
         break;
+      case 'piso':
+        if (comodo) dizer('sem proteção de piso', lugar);
+        break;
       case 'proteger':
         dizer(depois.protegerPiso ? 'piso protegido' : 'sem proteção de piso');
         break;

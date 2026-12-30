@@ -51,7 +51,7 @@ export function temMedidas({ medidas }: Ambiente): boolean {
     medidas.tipo === 'area'
       ? [medidas.areaM2]
       : medidas.tipo === 'direto'
-        ? [medidas.paredesM2 ?? 0, medidas.tetoM2 ?? 0]
+        ? [medidas.paredesM2 ?? 0, medidas.tetoM2 ?? 0, medidas.pisoM2 ?? 0]
         : [medidas.comprimentoM, medidas.larguraM, medidas.peDireitoM];
   return valores.some((v) => v > 0);
 }
@@ -229,13 +229,17 @@ export function planejarServicos(
           continue;
         }
         superficie = escolhe ? onde : primeira;
-        // Medido em m²: sem a área daquela parte não há o que calcular. O piso usa a do teto.
+        // Medido em m²: sem a área daquela parte não há o que calcular. O piso sem área própria usa a do teto.
         if (medidas.tipo === 'direto') {
           if (superficie === 'paredes' && medidas.paredesM2 === null) {
             ignorar('o ambiente não tem área de parede informada');
             continue;
           }
-          if (superficie !== 'paredes' && medidas.tetoM2 === null) {
+          if (superficie === 'piso' && (medidas.pisoM2 ?? medidas.tetoM2) === null) {
+            ignorar('o ambiente não tem área de piso informada');
+            continue;
+          }
+          if (superficie === 'teto' && medidas.tetoM2 === null) {
             ignorar('o ambiente não tem área de teto informada');
             continue;
           }
